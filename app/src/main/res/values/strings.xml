@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Zar</string>
+    <string name="command_hint">Yaz veya . ile komut ver</string>
+    <string name="studio_title">Komut Stüdyosu</string>
+    <string name="settings_content_desc">Komut Stüdyosu ve Ayarlar</string>
+    <string name="complete_content_desc">Öneriyi tamamla</string>
+    <string name="run_content_desc">Komutu çalıştır</string>
+    <string name="clear_content_desc">Girişi temizle</string>
+    <string name="close_content_desc">Kapat</string>
+    <string name="back_content_desc">Geri dön</string>
+    <string name="fullscreen_content_desc">Tam ekranı aç veya kapat</string>
+    <string name="share_content_desc">Paylaş</string>
+    <string name="delete_content_desc">Sil</string>
+    <string name="move_content_desc">Taşı</string>
+    <string name="wifi_serve_content_desc">Yerel Wi-Fi üzerinden paylaş</string>
+    <string name="copy_content_desc">Panoya kopyala</string>
+    <string name="contacts_permission_title">Rehber Erişimi</string>
+    <string name="contacts_permission_desc">Kişileri aramak ve tek dokunuşla mesaj/arama başlatmak için rehber izni gerekir.</string>
+    <string name="grant_permission">İzin Ver</string>
+    <string name="mount_folder">Klasör Bağla</string>
+    <string name="set_default_launcher">Varsayılan Başlatıcı Yap</string>
+</resources>

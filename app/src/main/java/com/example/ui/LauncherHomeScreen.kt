@@ -1,0 +1,792 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.grammar.CommandDomain
+import com.example.system.CapabilityGrantState
+import com.example.system.SafFileItem
+import com.example.system.ZarCapability
+import com.example.ui.components.CalculatorLiveCard
+import com.example.ui.components.CommandCapsuleBar
+import com.example.ui.components.ContactCommandRow
+import com.example.ui.components.GestureFileRow
+import com.example.ui.components.InlineFeedbackCardView
+import com.example.ui.components.OsCreaturePreviewSheet
+import com.example.ui.components.OsCreatureRow
+import com.example.ui.components.UniversalMatchRow
+import com.example.ui.components.WifiShareLiveCard
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LauncherHomeScreen(
+    state: ZarUiState,
+    focusRequester: FocusRequester,
+    viewModel: ZarViewModel
+) {
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
+
+    val isZeroState = state.inputText.isBlank() &&
+        state.feedbackCard == null &&
+        !state.wifiSession.isRunning
+
+    val calmCanvasBrush = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f),
+            MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.background
+        )
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(calmCanvasBrush)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isExpanded = maxWidth >= 820.dp
+
+            if (isExpanded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.4f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        SereneClockHero(nowMillis, state, viewModel)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.6f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        ActiveContentArea(
+                            state = state,
+                            isZeroState = isZeroState,
+                            nowMillis = nowMillis,
+                            showCenterClock = false,
+                            viewModel = viewModel,
+                            focusRequester = focusRequester,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CommandCapsuleBar(
+                            inputText = state.inputText,
+                            prediction = state.prediction,
+                            focusRequester = focusRequester,
+                            hapticEnabled = state.preferences.hapticFeedback,
+                            onInputChange = viewModel::onInputChanged,
+                            onChipClick = viewModel::applyTokenChip,
+                            onAcceptGhost = viewModel::acceptGhostCompletion,
+                            onExecute = viewModel::executePrimary,
+                            onClear = viewModel::clearInput,
+                            onOpenStudio = viewModel::openStudio
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp)
+                        .align(Alignment.Center)
+                ) {
+                    // Pure open top canvas — Studio trigger now lives inside the bottom thumb capsule!
+                    ActiveContentArea(
+                        state = state,
+                        isZeroState = isZeroState,
+                        nowMillis = nowMillis,
+                        showCenterClock = true,
+                        viewModel = viewModel,
+                        focusRequester = focusRequester,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    CommandCapsuleBar(
+                        inputText = state.inputText,
+                        prediction = state.prediction,
+                        focusRequester = focusRequester,
+                        hapticEnabled = state.preferences.hapticFeedback,
+                        onInputChange = viewModel::onInputChanged,
+                        onChipClick = viewModel::applyTokenChip,
+                        onAcceptGhost = viewModel::acceptGhostCompletion,
+                        onExecute = viewModel::executePrimary,
+                        onClear = viewModel::clearInput,
+                        onOpenStudio = viewModel::openStudio
+                    )
+                }
+            }
+        }
+    }
+
+    // OS Creature Preview Sheet (Intents, System Settings, App Packages, Contacts)
+    state.activeCreaturePreview?.let { creature ->
+        OsCreaturePreviewSheet(
+            item = creature,
+            onDismiss = viewModel::dismissCreaturePreview,
+            onExecute = { viewModel.executeCreature(creature) },
+            onSecondaryCommand = { cmd ->
+                viewModel.dismissCreaturePreview()
+                viewModel.executeRawCommand(cmd)
+            },
+            onFillCommand = { cmd ->
+                viewModel.dismissCreaturePreview()
+                viewModel.onInputChanged(cmd)
+                runCatching { focusRequester.requestFocus() }
+            },
+            onCopy = { txt -> viewModel.copyText(txt) },
+            onShowQr = { title, content ->
+                viewModel.dismissCreaturePreview()
+                viewModel.showQr(title, content)
+            }
+        )
+    }
+
+    // Hold (Long-Press) Ergonomic Bottom Sheet for Files (most frequent actions closest to thumb)
+    state.fileActionMenuTarget?.let { file ->
+        FileHoldActionSheet(
+            file = file,
+            hasMountedFolders = state.mountedFolders.isNotEmpty(),
+            onDismiss = viewModel::dismissFileHoldMenu,
+            onPreview = { viewModel.openFilePreview(file) },
+            onWifiServe = { viewModel.serveSingleFileWifi(file) },
+            onShare = { viewModel.dismissFileHoldMenu(); viewModel.shareFile(file) },
+            onMove = { viewModel.requestMoveFile(file) },
+            onOpenExternal = { viewModel.dismissFileHoldMenu(); viewModel.openFileExternal(file) },
+            onDelete = { viewModel.requestDeleteFile(file) }
+        )
+    }
+
+    // Move File Target Folder Bottom Sheet (thumb-zone reachable)
+    state.moveDialogFile?.let { file ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissMoveDialog,
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Dosyayı Taşı", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "'${file.name}' için hedef klasörü seçin:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val targets = state.mountedFolders.filter { it.uri != file.treeUri.toString() }
+                if (targets.isEmpty()) {
+                    Text(
+                        "Taşıma için bir başka klasör bağlayın.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = { viewModel.dismissMoveDialog(); viewModel.triggerMountFolder() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Klasör Bağla")
+                    }
+                } else {
+                    targets.forEach { folder ->
+                        Surface(
+                            onClick = { viewModel.confirmMoveFile(file, folder) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(folder.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+
+    // Delete File Confirmation Dialog
+    state.deleteConfirmFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDeleteDialog,
+            title = { Text("Dosyayı Sil") },
+            text = { Text("'${file.name}' silinsin mi?") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmDeleteFile(file) }) {
+                    Text("Sil", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = viewModel::dismissDeleteDialog) { Text("İptal") } }
+        )
+    }
+}
+
+@Composable
+private fun SereneClockHero(
+    nowMillis: Long,
+    state: ZarUiState,
+    viewModel: ZarViewModel,
+    modifier: Modifier = Modifier
+) {
+    val timeText = remember(nowMillis) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
+    }
+    val dateText = remember(nowMillis) {
+        SimpleDateFormat("d MMMM EEEE", Locale.forLanguageTag("tr")).format(Date(nowMillis))
+    }
+    val batterySuffix = state.telemetry?.let { " · %${it.batteryPercent}" }.orEmpty()
+
+    Column(
+        modifier = modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { viewModel.executeRawCommand(".k.durum") },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = timeText,
+            fontSize = 64.sp,
+            lineHeight = 68.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = (-2.0).sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "$dateText$batterySuffix",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ActiveContentArea(
+    state: ZarUiState,
+    isZeroState: Boolean,
+    nowMillis: Long,
+    showCenterClock: Boolean,
+    viewModel: ZarViewModel,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier
+) {
+    if (isZeroState) {
+        // ZERO-BURDEN SERENE CANVAS: Huge calm breathing room, one quiet clock,
+        // and at most 4 whisper-light quick pills sitting softly above the capsule.
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { runCatching { focusRequester.requestFocus() } },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.weight(1f))
+            if (showCenterClock) {
+                SereneClockHero(nowMillis, state, viewModel)
+            }
+            Spacer(Modifier.weight(1.3f))
+
+            // Whisper-quiet row of at most 4 pinned shortcuts (no header, no borders, zero noise)
+            val pinned = remember(state.customCommands) { state.customCommands.filter { it.isPinned }.take(4) }
+            if (pinned.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    itemsIndexed(pinned) { _, macro ->
+                        Surface(
+                            onClick = { viewModel.executeRawCommand(macro.expansion, "macro:${macro.trigger}") },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.testTag("pinned_macro_${macro.trigger}")
+                        ) {
+                            Text(
+                                text = macro.trigger,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // PROGRESSIVE DISCLOSURE + THUMB-FIRST ERGONOMICS:
+    // reverseLayout = true anchors the MOST RELEVANT item (#0) directly above the Command Capsule
+    // so one-handed thumb reach hits the #1 match effortlessly every time.
+    val intent = state.commandPlan?.primary
+    val activity = LocalContext.current as? Activity
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(
+        state.inputText,
+        state.universalMatches.firstOrNull()?.id,
+        state.fileMatches.firstOrNull()?.documentUri,
+        state.contactActionMatches.firstOrNull()?.id,
+        state.osCreatureMatches.firstOrNull()?.id
+    ) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        reverseLayout = true,
+        contentPadding = PaddingValues(top = 12.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
+    ) {
+        // 1. Contextual permission / folder prompts — closest to thumb when action is blocked
+        if (!state.hasContactsPermission &&
+            intent?.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
+        ) {
+            val contactsAudit = state.permissionAudit.itemFor(ZarCapability.CONTACTS)
+            val isPermDenied = contactsAudit?.state == CapabilityGrantState.PERMANENTLY_DENIED
+            item(key = "contacts_perm_contextual") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isPermDenied) "Rehber izni Android ayarlarından kapatılmış"
+                            else "Kişileri listelemek için rehber izni gerekli",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = { viewModel.requestCapability(ZarCapability.CONTACTS, activity) },
+                            modifier = Modifier.testTag("grant_contacts_button")
+                        ) {
+                            Text(contactsAudit?.actionLabel ?: stringResource(R.string.grant_permission))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Live calculator result right above thumb capsule
+        state.calcResult?.let { calc ->
+            item(key = "calc_live_card") {
+                CalculatorLiveCard(
+                    calc = calc,
+                    onCopy = { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") },
+                    onQr = { viewModel.showQr("Hesap", calc.formattedValue) }
+                )
+            }
+        }
+
+        // 3. Scenario 1: Universal search — #1 best match sits at the VERY BOTTOM closest to thumb
+        if (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) {
+            val topMatches = state.universalMatches.take(10)
+            item(key = "universal_unified_sheet") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        for (idx in topMatches.lastIndex downTo 0) {
+                            val match = topMatches[idx]
+                            UniversalMatchRow(
+                                match = match,
+                                isSelected = idx == state.selectedIndex,
+                                onSelect = { viewModel.launchUniversalMatch(match) },
+                                onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
+                                onAppShortcutClick = viewModel::launchAppShortcut,
+                                onLongPressPreview = when (match) {
+                                    is UniversalMatch.AppMatch -> ({ viewModel.previewApp(match.app) })
+                                    is UniversalMatch.ContactMatch -> ({ viewModel.previewContact(match.contact) })
+                                    else -> null
+                                }
+                            )
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3b. OS Creatures (Android Intents & System Settings) — #1 match sits closest to thumb
+        if (state.osCreatureMatches.isNotEmpty()) {
+            val topCreatures = state.osCreatureMatches.take(10)
+            item(key = "os_creatures_unified_sheet") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("os_creatures_sheet")
+                ) {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        for (idx in topCreatures.lastIndex downTo 0) {
+                            val creature = topCreatures[idx]
+                            OsCreatureRow(
+                                item = creature,
+                                isSelected = idx == state.selectedIndex,
+                                onExecute = { viewModel.executeCreature(creature) },
+                                onPreview = { viewModel.openCreaturePreview(creature) }
+                            )
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Scenario 3: Contact action sheet — #1 matching contact sits at the VERY BOTTOM closest to thumb
+        if (state.contactActionMatches.isNotEmpty() && intent != null) {
+            val activeDomain = when {
+                intent.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL) -> intent.domain
+                else -> CommandDomain.SMS
+            }
+            val msgBody = intent.calcResult?.formattedValue ?: intent.messageBody
+            val topContacts = state.contactActionMatches.take(8)
+            item(key = "contacts_unified_sheet") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        for (idx in topContacts.lastIndex downTo 0) {
+                            val contact = topContacts[idx]
+                            ContactCommandRow(
+                                contact = contact,
+                                domain = activeDomain,
+                                messagePreview = msgBody,
+                                isSelected = idx == state.selectedIndex,
+                                onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
+                                onLongPressPreview = { viewModel.previewContact(contact) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Scenario 2: File matches — index 0 (#1 matched/sorted file) sits directly above the thumb!
+        if (intent?.domain == CommandDomain.FILES) {
+            if (state.mountedFolders.isEmpty()) {
+                item(key = "mount_contextual") {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Dosyalar için bir klasör bağlayın",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = viewModel::triggerMountFolder,
+                                modifier = Modifier.testTag("mount_folder_home_btn")
+                            ) {
+                                Text("Bağla")
+                            }
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(state.fileMatches, key = { _, f -> f.documentUri.toString() }) { idx, file ->
+                    GestureFileRow(
+                        file = file,
+                        isSelected = idx == state.selectedIndex,
+                        hapticEnabled = state.preferences.hapticFeedback,
+                        onTapPreview = { viewModel.openFilePreview(file) },
+                        onDoubleTapOpen = { viewModel.openFileExternal(file) },
+                        onLongPressMenu = { viewModel.openFileHoldMenu(file) },
+                        onSwipeShare = { viewModel.shareFile(file) },
+                        onSwipeDelete = { viewModel.requestDeleteFile(file) }
+                    )
+                }
+
+                item(key = "file_bar") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (state.isIndexingFiles) "Taranıyor..." else "${state.fileMatches.size} dosya",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (state.fileMatches.isNotEmpty()) {
+                            TextButton(
+                                onClick = viewModel::serveFilteredFilesWifi,
+                                modifier = Modifier.testTag("serve_filtered_wifi_btn")
+                            ) {
+                                Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Wi-Fi'a Aç")
+                            }
+                        }
+                    }
+                }
+
+                if (state.permissionAudit.revokedFolderCount > 0) {
+                    item(key = "revoked_folder_notice") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${state.permissionAudit.revokedFolderCount} bağlı klasörün erişim izni iptal edilmiş",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { viewModel.requestCapability(ZarCapability.STORAGE_FOLDERS, activity) }) {
+                                    Text("Yeniden Bağla")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Inline Feedback Card (Permissions, History, Notes, QR, Telemetry, Help, Status)
+        state.feedbackCard?.let { card ->
+            item(key = "feedback_card") {
+                InlineFeedbackCardView(
+                    card = card,
+                    onDismiss = viewModel::dismissFeedbackCard,
+                    onActionCommand = { cmd -> viewModel.executeRawCommand(cmd) },
+                    onFillInput = { text ->
+                        viewModel.onInputChanged(text)
+                        runCatching { focusRequester.requestFocus() }
+                    },
+                    onCopyText = { viewModel.copyText(it) },
+                    onShareText = { viewModel.shareText(it) },
+                    onShowQr = { title, content -> viewModel.showQr(title, content) },
+                    onDeleteNote = viewModel::deleteNote,
+                    onDeleteGrammarRule = viewModel::deleteCustomCommand,
+                    onOpenStudio = viewModel::openStudio,
+                    onRequestCapability = { cap -> viewModel.requestCapability(cap, activity) },
+                    onRequestMissingPermissions = { viewModel.requestNextMissingPermission(activity) },
+                    onRefreshPermissions = { viewModel.refreshPermissions(activity) }
+                )
+            }
+        }
+
+        // 7. Live Wi-Fi Share Session Card
+        if (state.wifiSession.isRunning) {
+            item(key = "wifi_live_card") {
+                WifiShareLiveCard(
+                    session = state.wifiSession,
+                    onCopyUrl = { viewModel.copyText(it, "Kısa link kopyalandı") },
+                    onShareUrl = { viewModel.shareText(it) },
+                    onToggleProtocol = { viewModel.toggleWifiProtocol() },
+                    onStop = { viewModel.stopWifiServer() }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileHoldActionSheet(
+    file: SafFileItem,
+    hasMountedFolders: Boolean,
+    onDismiss: () -> Unit,
+    onPreview: () -> Unit,
+    onWifiServe: () -> Unit,
+    onShare: () -> Unit,
+    onMove: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = file.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${file.formattedSize} · ${file.folderLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            // Destructive & secondary actions higher up (prevent accidental taps),
+            // primary frequent actions at the BOTTOM closest to thumb!
+            HoldActionRow(Icons.Default.DeleteOutline, "Sil", tint = MaterialTheme.colorScheme.error, onClick = onDelete)
+            if (hasMountedFolders) {
+                HoldActionRow(Icons.Default.DriveFileMove, "Taşı", onClick = onMove)
+            }
+            HoldActionRow(Icons.AutoMirrored.Filled.OpenInNew, "Dış Uygulamada Aç", onClick = onOpenExternal)
+            HoldActionRow(Icons.Default.Share, "Paylaş", onClick = onShare)
+            HoldActionRow(Icons.Default.WifiTethering, "Wi-Fi HTTPS ile Paylaş (QR)", tint = MaterialTheme.colorScheme.primary, onClick = onWifiServe)
+            HoldActionRow(Icons.Default.Preview, "Önizle", tint = MaterialTheme.colorScheme.primary, onClick = onPreview)
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun HoldActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+        }
+    }
+}

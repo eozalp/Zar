@@ -1,0 +1,6 @@
+{
+  "name": "Zar",
+  "description": "Klavye odakli, sira-bagimsiz komut gramerli, yerel Wi-Fi HTTPS sunuculu ve tam ekran onizleyicili modern Android Launcher.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

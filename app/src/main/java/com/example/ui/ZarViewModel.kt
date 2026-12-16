@@ -1,0 +1,2058 @@
+package com.example.ui
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.CustomCommandEntity
+import com.example.data.MountedFolderEntity
+import com.example.data.UsageStatEntity
+import com.example.data.ZarBackupManager
+import com.example.data.ZarDatabase
+import com.example.data.ZarPreferencesStore
+import com.example.data.ZarRepository
+import com.example.grammar.AppFilterFacet
+import com.example.grammar.CommandDomain
+import com.example.grammar.CommutativeGrammar
+import com.example.grammar.CommutativeIntent
+import com.example.grammar.ContactFilterFacet
+import com.example.grammar.PipeActionFacet
+import com.example.grammar.PowerActionFacet
+import com.example.grammar.ProactiveSuggester
+import com.example.grammar.RuleCliAction
+import com.example.grammar.RuleValidationResult
+import com.example.grammar.SortFacet
+import com.example.grammar.ThemeActionFacet
+import com.example.grammar.TimeKindFacet
+import com.example.grammar.TokenChip
+import com.example.grammar.UserGrammarEngine
+import com.example.grammar.UserGrammarRule
+import com.example.grammar.VolumeActionFacet
+import com.example.grammar.VolumeChannelFacet
+import com.example.grammar.ZarTokenizer
+import com.example.preview.FilePreviewContent
+import com.example.preview.FilePreviewLoader
+import com.example.server.LocalWifiFileServer
+import com.example.server.QrCodeGenerator
+import com.example.system.AndroidPermissionManager
+import com.example.system.AppBridge
+import com.example.system.AppShortcutAction
+import com.example.system.CapabilityGrantState
+import com.example.system.ContactEntry
+import com.example.system.ContactsBridge
+import com.example.system.HardwareSystemBridge
+import com.example.system.InstalledApp
+import com.example.system.IntentBridge
+import com.example.system.OsCreatureExplorer
+import com.example.system.OsCreatureItem
+import com.example.system.SafFileBridge
+import com.example.system.SafFileItem
+import com.example.system.ZarCapability
+import com.example.ui.theme.ZarThemeMode
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.util.Locale
+
+class ZarViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = ZarDatabase.getInstance(application)
+    private val prefsStore = ZarPreferencesStore(application)
+    private val repository = ZarRepository(db, prefsStore)
+    private val appBridge = AppBridge(application)
+    private val contactsBridge = ContactsBridge(application)
+    private val hardwareBridge = HardwareSystemBridge(application)
+    private val intentBridge = IntentBridge(application, appBridge, contactsBridge, hardwareBridge)
+    private val fileBridge = SafFileBridge(application)
+    private val wifiServer = LocalWifiFileServer(application)
+    private val previewLoader = FilePreviewLoader(application)
+    private val backupManager = ZarBackupManager(application)
+    private val permissionManager = AndroidPermissionManager(application)
+
+    private val _uiState = MutableStateFlow(ZarUiState())
+    val uiState: StateFlow<ZarUiState> = _uiState.asStateFlow()
+
+    private val _events = MutableSharedFlow<ZarUiEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<ZarUiEvent> = _events.asSharedFlow()
+
+    private var installedApps: List<InstalledApp> = emptyList()
+    private var contacts: List<ContactEntry> = emptyList()
+    private var indexedFiles: List<SafFileItem> = emptyList()
+    private var usageMap: Map<String, UsageStatEntity> = emptyMap()
+    private var customCommandsCache: List<CustomCommandEntity> = emptyList()
+    private var lastAuditActivity: WeakReference<Activity>? = null
+
+    init {
+        viewModelScope.launch {
+            repository.ensureStarterCommands()
+        }
+        observeStreams()
+        refreshSystemData()
+    }
+
+    private fun observeStreams() {
+        viewModelScope.launch {
+            repository.customCommands.collect { list ->
+                customCommandsCache = list
+                _uiState.update { state ->
+                    state.copy(
+                        customCommands = list,
+                        feedbackCard = if (state.feedbackCard is InlineFeedbackCard.GrammarRulesCard) {
+                            InlineFeedbackCard.GrammarRulesCard(
+                                list.filter { UserGrammarEngine.isDotGrammarTrigger(it.trigger) }
+                            )
+                        } else state.feedbackCard
+                    )
+                }
+                recomputeSuggestions(_uiState.value.inputText)
+            }
+        }
+        viewModelScope.launch {
+            repository.usageStats.collect { stats ->
+                usageMap = stats.associateBy { it.targetKey }
+                recomputeSuggestions(_uiState.value.inputText)
+            }
+        }
+        viewModelScope.launch {
+            repository.mountedFolders.collect { folders ->
+                _uiState.update { it.copy(mountedFolders = folders) }
+                refreshPermissions()
+                reindexFiles(folders)
+            }
+        }
+        viewModelScope.launch {
+            repository.quickNotes.collect { notes ->
+                _uiState.update { it.copy(quickNotes = notes) }
+            }
+        }
+        viewModelScope.launch {
+            repository.recentHistory.collect { history ->
+                _uiState.update { it.copy(recentHistory = history) }
+            }
+        }
+        viewModelScope.launch {
+            repository.preferences.collect { prefs ->
+                _uiState.update { it.copy(preferences = prefs) }
+                refreshPermissions()
+            }
+        }
+        viewModelScope.launch {
+            wifiServer.session.collect { session ->
+                _uiState.update { it.copy(wifiSession = session) }
+            }
+        }
+    }
+
+    fun refreshSystemData() {
+        viewModelScope.launch {
+            installedApps = appBridge.loadInstalledApps()
+            val hasContacts = contactsBridge.hasPermission()
+            if (hasContacts) {
+                contacts = contactsBridge.loadContacts()
+            }
+            val telemetry = hardwareBridge.readTelemetry()
+            val audit = permissionManager.auditAll(
+                activity = lastAuditActivity?.get(),
+                mountedFolders = _uiState.value.mountedFolders,
+                contactsAskedBefore = _uiState.value.preferences.contactsPermissionAskedBefore
+            )
+            _uiState.update {
+                it.copy(
+                    hasContactsPermission = hasContacts,
+                    permissionAudit = audit,
+                    installedAppCount = installedApps.size,
+                    contactCount = contacts.size,
+                    telemetry = telemetry,
+                    feedbackCard = if (it.feedbackCard is InlineFeedbackCard.PermissionsCard) {
+                        InlineFeedbackCard.PermissionsCard(audit)
+                    } else it.feedbackCard
+                )
+            }
+            recomputeSuggestions(_uiState.value.inputText)
+        }
+    }
+
+    fun onHostResumed(activity: Activity) {
+        val wasLauncher = _uiState.value.permissionAudit.itemFor(ZarCapability.DEFAULT_LAUNCHER)?.isGranted == true
+        refreshPermissions(activity)
+        val isNowLauncher = permissionManager.isDefaultLauncher()
+        if (isNowLauncher != wasLauncher) {
+            refreshSystemData()
+        } else {
+            viewModelScope.launch {
+                val telemetry = hardwareBridge.readTelemetry()
+                _uiState.update { it.copy(telemetry = telemetry) }
+            }
+        }
+    }
+
+    fun refreshPermissions(activity: Activity? = null) {
+        if (activity != null) {
+            lastAuditActivity = WeakReference(activity)
+        }
+        val act = activity ?: lastAuditActivity?.get()
+        val state = _uiState.value
+        val wasContactsGranted = state.hasContactsPermission
+        val audit = permissionManager.auditAll(
+            activity = act,
+            mountedFolders = state.mountedFolders,
+            contactsAskedBefore = state.preferences.contactsPermissionAskedBefore
+        )
+        val isContactsGranted = audit.itemFor(ZarCapability.CONTACTS)?.isGranted == true
+
+        _uiState.update {
+            it.copy(
+                hasContactsPermission = isContactsGranted,
+                permissionAudit = audit,
+                feedbackCard = if (it.feedbackCard is InlineFeedbackCard.PermissionsCard) {
+                    InlineFeedbackCard.PermissionsCard(audit)
+                } else it.feedbackCard
+            )
+        }
+
+        if (isContactsGranted && (!wasContactsGranted || contacts.isEmpty())) {
+            viewModelScope.launch {
+                contacts = contactsBridge.loadContacts()
+                _uiState.update { it.copy(contactCount = contacts.size) }
+                recomputeSuggestions(_uiState.value.inputText)
+            }
+        }
+    }
+
+    fun requestCapability(capability: ZarCapability, activity: Activity? = null) {
+        if (activity != null) {
+            lastAuditActivity = WeakReference(activity)
+        }
+        val act = activity ?: lastAuditActivity?.get()
+        val audit = permissionManager.auditAll(
+            activity = act,
+            mountedFolders = _uiState.value.mountedFolders,
+            contactsAskedBefore = _uiState.value.preferences.contactsPermissionAskedBefore
+        )
+        _uiState.update {
+            it.copy(
+                permissionAudit = audit,
+                hasContactsPermission = audit.itemFor(ZarCapability.CONTACTS)?.isGranted == true
+            )
+        }
+        val item = audit.itemFor(capability) ?: return
+
+        when (capability) {
+            ZarCapability.CONTACTS -> {
+                when (item.state) {
+                    CapabilityGrantState.GRANTED -> {
+                        refreshPermissions(act)
+                        showStatus("Rehber izni zaten aktif (${contacts.size} kişi).")
+                    }
+                    CapabilityGrantState.NOT_REQUESTED -> {
+                        viewModelScope.launch { repository.preferencesStore.markContactsPermissionAsked() }
+                        _events.tryEmit(ZarUiEvent.RequestContactsPermission)
+                    }
+                    CapabilityGrantState.RATIONALE_NEEDED,
+                    CapabilityGrantState.PERMANENTLY_DENIED,
+                    CapabilityGrantState.SETTINGS_REQUIRED,
+                    CapabilityGrantState.REVOKED -> {
+                        _uiState.update { it.copy(pendingPermissionDialog = item) }
+                    }
+                }
+            }
+
+            ZarCapability.DEFAULT_LAUNCHER, ZarCapability.APP_SHORTCUTS_HOST -> {
+                if (item.isGranted) {
+                    showStatus("Zar zaten varsayılan başlatıcı.")
+                } else {
+                    _events.tryEmit(ZarUiEvent.RequestRoleHome)
+                }
+            }
+
+            ZarCapability.STORAGE_FOLDERS -> {
+                _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
+            }
+
+            ZarCapability.DND_SILENT_POLICY -> {
+                if (item.isGranted) {
+                    showStatus("Rahatsız Etme / Sessiz Mod izni zaten aktif.")
+                } else {
+                    _uiState.update { it.copy(pendingPermissionDialog = item) }
+                }
+            }
+        }
+    }
+
+    fun confirmPermissionDialog() {
+        val item = _uiState.value.pendingPermissionDialog ?: return
+        _uiState.update { it.copy(pendingPermissionDialog = null) }
+        when (item.capability) {
+            ZarCapability.CONTACTS -> {
+                if (item.state == CapabilityGrantState.PERMANENTLY_DENIED) {
+                    _events.tryEmit(ZarUiEvent.OpenAppPermissionSettings)
+                } else {
+                    viewModelScope.launch { repository.preferencesStore.markContactsPermissionAsked() }
+                    _events.tryEmit(ZarUiEvent.RequestContactsPermission)
+                }
+            }
+            ZarCapability.DND_SILENT_POLICY -> {
+                _events.tryEmit(ZarUiEvent.OpenDndPolicySettings)
+            }
+            ZarCapability.DEFAULT_LAUNCHER, ZarCapability.APP_SHORTCUTS_HOST -> {
+                _events.tryEmit(ZarUiEvent.RequestRoleHome)
+            }
+            ZarCapability.STORAGE_FOLDERS -> {
+                _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
+            }
+        }
+    }
+
+    fun dismissPermissionDialog() {
+        _uiState.update { it.copy(pendingPermissionDialog = null) }
+    }
+
+    fun requestNextMissingPermission(activity: Activity? = null) {
+        refreshPermissions(activity)
+        val items = _uiState.value.permissionAudit.items
+        val next = items.firstOrNull { it.isEssential && !it.isGranted }
+            ?: items.firstOrNull { !it.isGranted }
+        if (next == null) {
+            showStatus("Tüm Android izinleri ve yetkileri aktif.")
+        } else {
+            requestCapability(next.capability, activity)
+        }
+    }
+
+    fun onContactsPermissionResult(granted: Boolean, activity: Activity? = null) {
+        if (activity != null) {
+            lastAuditActivity = WeakReference(activity)
+        }
+        viewModelScope.launch {
+            repository.preferencesStore.markContactsPermissionAsked()
+            val audit = permissionManager.auditAll(
+                activity = activity ?: lastAuditActivity?.get(),
+                mountedFolders = _uiState.value.mountedFolders,
+                contactsAskedBefore = true
+            )
+            if (granted) {
+                contacts = contactsBridge.loadContacts()
+                _uiState.update {
+                    it.copy(
+                        hasContactsPermission = true,
+                        permissionAudit = audit,
+                        contactCount = contacts.size,
+                        feedbackCard = if (it.feedbackCard is InlineFeedbackCard.PermissionsCard) {
+                            InlineFeedbackCard.PermissionsCard(audit)
+                        } else {
+                            InlineFeedbackCard.StatusBanner("${contacts.size} kişi rehberden senkronize edildi.")
+                        }
+                    )
+                }
+                recomputeSuggestions(_uiState.value.inputText)
+            } else {
+                val permDenied = audit.itemFor(ZarCapability.CONTACTS)?.state == CapabilityGrantState.PERMANENTLY_DENIED
+                _uiState.update {
+                    it.copy(
+                        hasContactsPermission = false,
+                        permissionAudit = audit,
+                        feedbackCard = if (it.feedbackCard is InlineFeedbackCard.PermissionsCard) {
+                            InlineFeedbackCard.PermissionsCard(audit)
+                        } else {
+                            InlineFeedbackCard.StatusBanner(
+                                message = if (permDenied) {
+                                    "Rehber izni Android ayarlarından kapatılmış. Ayarlardan açabilir veya numara yazarak devam edebilirsiniz."
+                                } else {
+                                    "Rehber izni verilmedi. Numara yazarak yine de arama veya mesaj başlatabilirsiniz."
+                                },
+                                isError = true,
+                                actionLabel = if (permDenied) "İzinler" else null,
+                                actionCommand = if (permDenied) ".izin" else null
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestContactsPermission(activity: Activity? = null) {
+        requestCapability(ZarCapability.CONTACTS, activity)
+    }
+
+    fun createRoleHomeIntent(): Intent? = permissionManager.createRoleHomeIntent()
+    fun createHomeSettingsIntent(): Intent = permissionManager.createHomeSettingsIntent()
+    fun createAppDetailsSettingsIntent(): Intent = permissionManager.createAppDetailsSettingsIntent()
+    fun createDndPolicySettingsIntent(): Intent = permissionManager.createDndPolicySettingsIntent()
+
+    fun onFolderMounted(uri: Uri) {
+        viewModelScope.launch {
+            val label = fileBridge.persistTreePermission(uri)
+            repository.addMountedFolder(uri.toString(), label)
+            _uiState.update {
+                it.copy(
+                    feedbackCard = InlineFeedbackCard.StatusBanner("'$label' klasörü bağlandı ve indekslendi.")
+                )
+            }
+        }
+    }
+
+    fun removeMountedFolder(uri: String) {
+        viewModelScope.launch {
+            repository.removeMountedFolder(uri)
+        }
+    }
+
+    fun onExternalFilePicked(uri: Uri) {
+        val item = fileBridge.inspectSingleUri(uri)
+        if (item != null) {
+            openFilePreview(item)
+        } else {
+            showStatus("Seçilen dosya açılamadı.", isError = true)
+        }
+    }
+
+    private fun reindexFiles(folders: List<MountedFolderEntity>) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isIndexingFiles = true) }
+            indexedFiles = fileBridge.indexMountedFolders(folders)
+            _uiState.update {
+                it.copy(
+                    isIndexingFiles = false,
+                    indexedFileCount = indexedFiles.size
+                )
+            }
+            recomputeSuggestions(_uiState.value.inputText)
+        }
+    }
+
+    fun onInputChanged(newText: String) {
+        _uiState.update { it.copy(inputText = newText, selectedIndex = 0) }
+        recomputeSuggestions(newText)
+    }
+
+    fun clearInput() {
+        _uiState.update {
+            it.copy(
+                inputText = "",
+                selectedIndex = 0,
+                feedbackCard = null
+            )
+        }
+        recomputeSuggestions("")
+    }
+
+    private fun activeUserGrammarRules(): List<UserGrammarRule> {
+        return customCommandsCache
+            .filter { UserGrammarEngine.isDotGrammarTrigger(it.trigger) }
+            .map { UserGrammarRule(it.trigger, it.expansion, it.description) }
+    }
+
+    fun validateGrammarRule(trigger: String, expansion: String): RuleValidationResult {
+        return UserGrammarEngine.validate(
+            trigger = trigger,
+            expansion = expansion,
+            existingRules = activeUserGrammarRules()
+        )
+    }
+
+    fun applyTokenChip(chip: TokenChip) {
+        val current = _uiState.value.inputText
+        val plan = CommutativeGrammar.parsePlan(current, activeUserGrammarRules())
+        val updated = when {
+            current.isBlank() -> chip.insertText
+            chip.replacesActiveToken && plan.tokenized.activeDotPrefix != null -> {
+                current.dropLast(plan.tokenized.activeDotPrefix.length) + chip.insertText
+            }
+            chip.replacesActiveToken && current.trim() == "." -> chip.insertText
+            plan.tokenized.hasTrailingDot && chip.insertText.startsWith(".") -> {
+                current.dropLast(1) + chip.insertText
+            }
+            chip.insertText.startsWith(".") && !current.endsWith(" ") && plan.primary.isCommandMode -> {
+                current + chip.insertText
+            }
+            !current.endsWith(" ") && !chip.insertText.startsWith(" ") && !chip.insertText.startsWith(".") -> {
+                "$current ${chip.insertText}"
+            }
+            else -> current + chip.insertText
+        }
+        onInputChanged(updated)
+    }
+
+    fun acceptGhostCompletion(): Boolean {
+        val next = _uiState.value.prediction.acceptCompletionText ?: return false
+        if (next == _uiState.value.inputText) return false
+        onInputChanged(next)
+        return true
+    }
+
+    fun moveSelection(delta: Int) {
+        val state = _uiState.value
+        val count = when {
+            state.fileMatches.isNotEmpty() -> state.fileMatches.size
+            state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size
+            state.contactActionMatches.isNotEmpty() -> state.contactActionMatches.size
+            else -> state.universalMatches.size
+        }
+        if (count <= 0) return
+        val next = (state.selectedIndex + delta).coerceIn(0, count - 1)
+        _uiState.update { it.copy(selectedIndex = next) }
+    }
+
+    fun openStudio() {
+        _uiState.update { it.copy(currentScreen = ZarScreen.STUDIO) }
+    }
+
+    fun closeStudio() {
+        _uiState.update { it.copy(currentScreen = ZarScreen.HOME) }
+    }
+
+    fun openCreaturePreview(item: OsCreatureItem) {
+        _uiState.update { it.copy(activeCreaturePreview = item) }
+    }
+
+    fun previewApp(app: InstalledApp) {
+        openCreaturePreview(OsCreatureExplorer.buildAppPreview(app))
+    }
+
+    fun previewContact(contact: ContactEntry) {
+        openCreaturePreview(OsCreatureExplorer.buildContactPreview(contact))
+    }
+
+    fun dismissCreaturePreview() {
+        _uiState.update { it.copy(activeCreaturePreview = null) }
+    }
+
+    fun executeCreature(item: OsCreatureItem) {
+        dismissCreaturePreview()
+        executeRawCommand(item.executeCommand)
+    }
+
+    fun handleEscape() {
+        val state = _uiState.value
+        when {
+            state.activePreviewFile != null -> closeFilePreview()
+            state.activeCreaturePreview != null -> dismissCreaturePreview()
+            state.fileActionMenuTarget != null -> _uiState.update { it.copy(fileActionMenuTarget = null) }
+            state.moveDialogFile != null -> _uiState.update { it.copy(moveDialogFile = null) }
+            state.deleteConfirmFile != null -> _uiState.update { it.copy(deleteConfirmFile = null) }
+            state.currentScreen == ZarScreen.STUDIO -> closeStudio()
+            state.inputText.isNotEmpty() -> clearInput()
+            state.feedbackCard != null -> _uiState.update { it.copy(feedbackCard = null) }
+        }
+    }
+
+    fun executePinnedSlot(slotIndex: Int) {
+        val pinned = _uiState.value.customCommands.filter { it.isPinned }
+        val cmd = pinned.getOrNull(slotIndex) ?: return
+        executeRawCommand(cmd.expansion, recordTriggerKey = "macro:${cmd.trigger}")
+    }
+
+    private fun recomputeSuggestions(raw: String) {
+        val userRules = activeUserGrammarRules()
+        val plan = CommutativeGrammar.parsePlan(raw, userRules)
+        val intent = plan.primary
+        val boosts = usageMap.mapValues { ZarRepository.computeAdaptiveScore(it.value) }
+
+        val universal = if (!intent.isCommandMode) {
+            buildUniversalMatches(raw.trim())
+        } else if (intent.domain == CommandDomain.APPS) {
+            buildAppCommandMatches(intent)
+        } else {
+            emptyList()
+        }
+
+        val files = if (intent.domain == CommandDomain.FILES) {
+            fileBridge.filterAndSort(indexedFiles, intent)
+        } else {
+            emptyList()
+        }
+
+        val contactCandidates = if (
+            intent.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
+        ) {
+            searchContacts(intent.contactQuery, intent.contactFilters, intent.sort)
+        } else if (intent.pipeActions.any { it in setOf(PipeActionFacet.PIPE_SMS, PipeActionFacet.PIPE_WHATSAPP, PipeActionFacet.PIPE_TELEGRAM, PipeActionFacet.PIPE_EMAIL) }) {
+            searchContacts(intent.pipeTargetQuery.orEmpty(), intent.contactFilters, intent.sort)
+        } else {
+            emptyList()
+        }
+
+        val osCreatures = when (intent.domain) {
+            CommandDomain.INTENT -> OsCreatureExplorer.queryIntentCreatures(getApplication(), intent)
+            CommandDomain.CONNECTIVITY -> OsCreatureExplorer.querySettingCreatures(getApplication(), intent)
+            else -> emptyList()
+        }
+
+        val prediction = ProactiveSuggester.predict(
+            rawInput = raw,
+            plan = plan,
+            topUniversalSuggestionLabel = universal.firstOrNull()?.displayTitle,
+            topContactName = contactCandidates.firstOrNull()?.displayName,
+            usageBoosts = boosts,
+            userGrammarRules = userRules
+        )
+
+        _uiState.update {
+            it.copy(
+                commandPlan = plan,
+                prediction = prediction,
+                calcResult = intent.calcResult,
+                universalMatches = universal,
+                fileMatches = files,
+                contactActionMatches = contactCandidates,
+                osCreatureMatches = osCreatures
+            )
+        }
+    }
+
+    private fun buildUniversalMatches(query: String): List<UniversalMatch> {
+        val normQ = ZarTokenizer.normalize(query)
+        val now = System.currentTimeMillis()
+        val results = mutableListOf<UniversalMatch>()
+
+        if (normQ.isBlank()) {
+            // Zero-state: show top adaptive apps (frequent + newly installed)
+            installedApps.forEach { app ->
+                val stat = usageMap["app:${app.packageName}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+                val isNew = app.firstInstallTime > 0L && (now - app.firstInstallTime) < 7L * 86_400_000L
+                val isFreq = (stat?.useCount ?: 0) >= 3
+                results += UniversalMatch.AppMatch(app, adaptive, isStartsWith = false, isFrequent = isFreq, isNew = isNew)
+            }
+            return results.sortedByDescending { it.score }.take(12)
+        }
+
+        // Scenario 1: Starts-with AND Contains across Apps, Contacts, Custom Macros, and App Shortcuts
+        // Weighted dynamically by New (install/recent) + Frequent usage stats!
+        for (macro in customCommandsCache) {
+            val normTrigger = ZarTokenizer.normalize(macro.trigger)
+            val normDesc = ZarTokenizer.normalize(macro.description)
+            val starts = normTrigger.startsWith(normQ)
+            val contains = !starts && (normTrigger.contains(normQ) || normDesc.contains(normQ))
+            if (starts || contains) {
+                val stat = usageMap["macro:${macro.trigger}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, macro.createdAt, now)
+                val base = if (normTrigger == normQ) 220.0 else if (starts) 125.0 else 45.0
+                results += UniversalMatch.MacroMatch(
+                    command = macro,
+                    score = base + adaptive,
+                    isStartsWith = starts,
+                    isFrequent = (stat?.useCount ?: 0) >= 2,
+                    isNew = (now - macro.createdAt) < 3L * 86_400_000L
+                )
+            }
+        }
+
+        for (app in installedApps) {
+            val starts = app.normalizedLabel.startsWith(normQ)
+            val wordStarts = !starts && app.normalizedLabel.split(' ').any { it.startsWith(normQ) }
+            val contains = !starts && !wordStarts && app.normalizedLabel.contains(normQ)
+            if (starts || wordStarts || contains) {
+                val stat = usageMap["app:${app.packageName}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+                val base = when {
+                    app.normalizedLabel == normQ -> 210.0
+                    starts -> 120.0
+                    wordStarts -> 85.0
+                    else -> 40.0
+                }
+                val isNew = app.firstInstallTime > 0L && (now - app.firstInstallTime) < 7L * 86_400_000L
+                results += UniversalMatch.AppMatch(
+                    app = app,
+                    score = base + adaptive,
+                    isStartsWith = starts || wordStarts,
+                    isFrequent = (stat?.useCount ?: 0) >= 3,
+                    isNew = isNew
+                )
+            }
+            // Match app shortcuts too
+            for (sc in app.shortcuts) {
+                val scNorm = ZarTokenizer.normalize("${app.label} ${sc.shortLabel}")
+                if (scNorm.contains(normQ) && normQ.length >= 3) {
+                    results += UniversalMatch.ShortcutMatch(
+                        appLabel = app.label,
+                        shortcut = sc,
+                        score = 50.0,
+                        isStartsWith = ZarTokenizer.normalize(sc.shortLabel).startsWith(normQ),
+                        isFrequent = false,
+                        isNew = false
+                    )
+                }
+            }
+        }
+
+        for (contact in contacts) {
+            val starts = contact.normalizedName.startsWith(normQ)
+            val wordStarts = !starts && contact.normalizedName.split(' ').any { it.startsWith(normQ) }
+            val contains = !starts && !wordStarts && (
+                contact.normalizedName.contains(normQ) ||
+                    contact.phones.any { it.number.filter { c -> c.isDigit() }.contains(normQ) }
+                )
+            if (starts || wordStarts || contains) {
+                val stat = usageMap["contact:${contact.id}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, 0L, now)
+                val base = when {
+                    contact.normalizedName == normQ -> 205.0
+                    starts -> 115.0
+                    wordStarts -> 82.0
+                    else -> 38.0
+                }
+                val isNew = stat != null && (now - stat.lastUsedAt) < 24L * 3_600_000L
+                results += UniversalMatch.ContactMatch(
+                    contact = contact,
+                    score = base + adaptive,
+                    isStartsWith = starts || wordStarts,
+                    isFrequent = (stat?.useCount ?: 0) >= 2,
+                    isNew = isNew
+                )
+            }
+        }
+
+        return results.sortedByDescending { it.score }.take(24)
+    }
+
+    private fun buildAppCommandMatches(intent: CommutativeIntent): List<UniversalMatch> {
+        val normQ = ZarTokenizer.normalize(intent.freeText)
+        val now = System.currentTimeMillis()
+        val filtered = installedApps.filter { app ->
+            val textOk = normQ.isBlank() || app.normalizedLabel.contains(normQ) || app.packageName.lowercase().contains(normQ)
+            val scOk = intent.appFilter != AppFilterFacet.HAS_SHORTCUTS || app.shortcuts.isNotEmpty()
+            textOk && scOk
+        }
+        val mapped = filtered.map { app ->
+            val stat = usageMap["app:${app.packageName}"]
+            val score = when (intent.appFilter) {
+                AppFilterFacet.NEWEST -> app.firstInstallTime.toDouble()
+                AppFilterFacet.FREQUENT -> (stat?.useCount ?: 0).toDouble() * 100.0 + ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+                AppFilterFacet.HAS_SHORTCUTS -> app.shortcuts.size * 50.0 + ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+                null -> ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+            }
+            UniversalMatch.AppMatch(
+                app = app,
+                score = score,
+                isStartsWith = normQ.isNotBlank() && app.normalizedLabel.startsWith(normQ),
+                isFrequent = (stat?.useCount ?: 0) >= 3,
+                isNew = app.firstInstallTime > 0L && (now - app.firstInstallTime) < 7L * 86_400_000L
+            )
+        }
+        return when (intent.sort) {
+            SortFacet.AZ -> mapped.sortedBy { it.app.normalizedLabel }
+            SortFacet.ZA -> mapped.sortedByDescending { it.app.normalizedLabel }
+            SortFacet.NEWEST -> mapped.sortedByDescending { it.app.firstInstallTime }
+            SortFacet.OLDEST -> mapped.sortedBy { it.app.firstInstallTime }
+            else -> mapped.sortedByDescending { it.score }
+        }.take(30)
+    }
+
+    private fun searchContacts(
+        query: String,
+        filters: Set<ContactFilterFacet> = emptySet(),
+        sort: SortFacet? = null
+    ): List<ContactEntry> {
+        val normQ = ZarTokenizer.normalize(query.trim())
+        val now = System.currentTimeMillis()
+        val baseList = contacts.filter { c ->
+            (ContactFilterFacet.STARRED !in filters || c.isStarred) &&
+                (ContactFilterFacet.HAS_EMAIL !in filters || c.emails.isNotEmpty()) &&
+                (ContactFilterFacet.HAS_PHONE !in filters || c.phones.isNotEmpty()) &&
+                (ContactFilterFacet.MOBILE !in filters || c.phones.any { it.typeLabel == "Mobil" }) &&
+                (ContactFilterFacet.HOME !in filters || c.phones.any { it.typeLabel == "Ev" }) &&
+                (ContactFilterFacet.WORK !in filters || c.phones.any { it.typeLabel == "İş" })
+        }
+        val matched = if (normQ.isBlank()) {
+            baseList.sortedByDescending { c ->
+                (if (c.isStarred) 20.0 else 0.0) +
+                    ZarRepository.computeAdaptiveScore(usageMap["contact:${c.id}"], 0L, now)
+            }
+        } else {
+            baseList
+                .mapNotNull { c ->
+                    val starts = c.normalizedName.startsWith(normQ)
+                    val wordStarts = !starts && c.normalizedName.split(' ').any { it.startsWith(normQ) }
+                    val contains = !starts && !wordStarts && (
+                        c.normalizedName.contains(normQ) ||
+                            c.phones.any { it.number.filter { ch -> ch.isDigit() }.contains(normQ) } ||
+                            c.emails.any { ZarTokenizer.normalize(it).contains(normQ) }
+                        )
+                    if (!starts && !wordStarts && !contains) return@mapNotNull null
+                    val base = if (starts) 100.0 else if (wordStarts) 75.0 else 35.0
+                    val adaptive = ZarRepository.computeAdaptiveScore(usageMap["contact:${c.id}"], 0L, now)
+                    c to (base + adaptive + if (c.isStarred) 10.0 else 0.0)
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
+        }
+        return when (sort) {
+            SortFacet.AZ -> matched.sortedBy { it.normalizedName }
+            SortFacet.ZA -> matched.sortedByDescending { it.normalizedName }
+            else -> matched
+        }.take(16)
+    }
+
+    fun executePrimary() {
+        val raw = _uiState.value.inputText.trim()
+        if (raw.isBlank()) return
+
+        // Direct custom macro trigger match for non-dot shortcuts (dot rules expand cleanly via CommutativeGrammar)
+        val exactMacro = customCommandsCache.firstOrNull {
+            !UserGrammarEngine.isDotGrammarTrigger(it.trigger) &&
+                ZarTokenizer.normalize(it.trigger) == ZarTokenizer.normalize(raw)
+        }
+        if (exactMacro != null) {
+            executeRawCommand(exactMacro.expansion, recordTriggerKey = "macro:${exactMacro.trigger}")
+            return
+        }
+
+        executeRawCommand(raw)
+    }
+
+    fun executeRawCommand(raw: String, recordTriggerKey: String? = null) {
+        viewModelScope.launch {
+            repository.addHistory(raw)
+            recordTriggerKey?.let { repository.recordUsage(it) }
+
+            val plan = CommutativeGrammar.parsePlan(raw, activeUserGrammarRules())
+            plan.appliedUserRules.forEach { trig -> repository.recordUsage("macro:$trig") }
+            val messages = mutableListOf<String>()
+
+            for (stage in plan.stages) {
+                val msg = executeSingleStage(stage)
+                if (!msg.isNullOrBlank()) messages.add(msg)
+            }
+
+            if (messages.isNotEmpty() && plan.isMultiStep) {
+                showStatus(messages.joinToString(" · "))
+            }
+            _uiState.update { it.copy(telemetry = hardwareBridge.readTelemetry()) }
+        }
+    }
+
+    private suspend fun executeSingleStage(intent: CommutativeIntent): String? {
+        // 1. Instant calculator (with optional pipe!)
+        intent.calcResult?.let { calc ->
+            val pipe = intent.pipeActions.firstOrNull()
+            return when (pipe) {
+                PipeActionFacet.TO_QR -> {
+                    showQr("Hesap Sonucu", calc.formattedValue)
+                    null
+                }
+                PipeActionFacet.PIPE_NOTE -> {
+                    repository.addNote("${calc.expression} = ${calc.formattedValue}")
+                    showStatus("Hesap sonucu nota kaydedildi: ${calc.formattedValue}")
+                    "Not kaydedildi"
+                }
+                PipeActionFacet.PIPE_SMS -> {
+                    val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+                    if (target?.primaryPhone != null) {
+                        contactsBridge.sendSms(target.primaryPhone!!, calc.formattedValue)
+                        repository.recordUsage("contact:${target.id}")
+                        showStatus("${target.displayName} için mesaj hazırlandı")
+                        "Mesaj açıldı"
+                    } else {
+                        hardwareBridge.copyToClipboard("Hesap", calc.formattedValue)
+                        showStatus("Kişi bulunamadı, sonuç kopyalandı: ${calc.formattedValue}")
+                        null
+                    }
+                }
+                PipeActionFacet.PIPE_WHATSAPP -> {
+                    val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+                    if (target?.primaryPhone != null) {
+                        contactsBridge.openWhatsApp(target.primaryPhone!!, calc.formattedValue)
+                        repository.recordUsage("contact:${target.id}")
+                        showStatus("${target.displayName} için WhatsApp açıldı")
+                        "WhatsApp açıldı"
+                    } else null
+                }
+                else -> {
+                    hardwareBridge.copyToClipboard("Hesap", calc.formattedValue)
+                    showStatus("Panoya kopyalandı: ${calc.formattedValue}")
+                    "Kopyalandı"
+                }
+            }
+        }
+
+        // 2. Universal mode -> launch selected item or web/url
+        if (!intent.isCommandMode) {
+            val matches = _uiState.value.universalMatches
+            val selected = matches.getOrNull(_uiState.value.selectedIndex) ?: matches.firstOrNull()
+            if (selected != null) {
+                launchUniversalMatch(selected)
+                return selected.displayTitle
+            }
+            // Fallback: URL or Web search
+            hardwareBridge.openWeb(null, intent.raw)
+            clearInput()
+            return "Web açıldı"
+        }
+
+        repository.recordUsage("cmd:${intent.domain.code}")
+
+        return when (intent.domain) {
+            CommandDomain.FLASHLIGHT -> {
+                val res = when (intent.powerAction) {
+                    PowerActionFacet.ON -> hardwareBridge.setTorch(true)
+                    PowerActionFacet.OFF -> hardwareBridge.setTorch(false)
+                    PowerActionFacet.TOGGLE, null -> hardwareBridge.toggleTorch()
+                }
+                res.fold(
+                    onSuccess = { on ->
+                        val msg = if (on) "El feneri açıldı" else "El feneri kapatıldı"
+                        showStatus(msg)
+                        msg
+                    },
+                    onFailure = { e ->
+                        showStatus(e.localizedMessage ?: "El feneri açılamadı", isError = true)
+                        null
+                    }
+                )
+            }
+
+            CommandDomain.VOLUME -> {
+                if (intent.volumeAction == VolumeActionFacet.SILENT &&
+                    intent.volumeChannel != VolumeChannelFacet.MEDIA &&
+                    !permissionManager.isDndPolicyGranted()
+                ) {
+                    requestCapability(ZarCapability.DND_SILENT_POLICY)
+                    return "Rahatsız Etme izni gerekli"
+                }
+                val res = hardwareBridge.setVolume(intent.volumeChannel, intent.volumeLevel, intent.volumeAction)
+                res.fold(
+                    onSuccess = { msg -> showStatus(msg); msg },
+                    onFailure = { e -> showStatus(e.localizedMessage ?: "Ses ayarlanamadı", isError = true); null }
+                )
+            }
+
+            CommandDomain.MEDIA -> {
+                val action = intent.mediaAction
+                if (action != null) {
+                    hardwareBridge.dispatchMedia(action)
+                    showStatus("Medya: ${action.label}")
+                    action.label
+                } else {
+                    showStatus("Medya: .oynat, .dur, .pp, .ileri, .geri, .durdur, .sar")
+                    null
+                }
+            }
+
+            CommandDomain.CAMERA -> {
+                hardwareBridge.launchCamera(intent.cameraAction).fold(
+                    onSuccess = { msg -> showStatus(msg); msg },
+                    onFailure = { e -> showStatus(e.localizedMessage ?: "Kamera açılamadı", isError = true); null }
+                )
+            }
+
+            CommandDomain.CONNECTIVITY -> {
+                val target = intent.connectivityTarget
+                val creatures = OsCreatureExplorer.querySettingCreatures(getApplication(), intent)
+                val selected = creatures.getOrNull(_uiState.value.selectedIndex) ?: creatures.firstOrNull()
+                if (PipeActionFacet.PREVIEW in intent.pipeActions && selected != null) {
+                    openCreaturePreview(selected)
+                    return "Önizleme"
+                }
+                if (target != null) {
+                    hardwareBridge.openConnectivity(target)
+                    showStatus("${target.label} ayarları açıldı")
+                    target.label
+                } else if (selected != null) {
+                    executeRawCommand(selected.executeCommand)
+                    selected.title
+                } else {
+                    showStatus("Hedef seçin: .wifi, .bildirimgecmisi, .bt, .ekran, .pil, .dnd, .dev...")
+                    null
+                }
+            }
+
+            CommandDomain.FILES -> executeFilesStage(intent)
+
+            CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL -> {
+                executeCommunicationStage(intent)
+            }
+
+            CommandDomain.CONTACTS -> executeContactsStage(intent)
+
+            CommandDomain.APPS -> {
+                val top = _uiState.value.universalMatches.getOrNull(_uiState.value.selectedIndex) as? UniversalMatch.AppMatch
+                    ?: _uiState.value.universalMatches.firstOrNull() as? UniversalMatch.AppMatch
+                if (top != null) {
+                    when {
+                        PipeActionFacet.PREVIEW in intent.pipeActions -> {
+                            previewApp(top.app)
+                        }
+                        PipeActionFacet.INFO in intent.pipeActions -> {
+                            appBridge.openAppInfo(top.app.packageName)
+                            showStatus("${top.app.label} bilgisi açıldı")
+                        }
+                        PipeActionFacet.DELETE in intent.pipeActions -> {
+                            appBridge.uninstallApp(top.app.packageName)
+                            showStatus("${top.app.label} kaldırma açıldı")
+                        }
+                        PipeActionFacet.STORE in intent.pipeActions -> {
+                            appBridge.openInPlayStore(top.app.packageName)
+                            showStatus("${top.app.label} Play Store'da açıldı")
+                        }
+                        PipeActionFacet.SHARE in intent.pipeActions -> {
+                            appBridge.shareAppLink(top.app)
+                            showStatus("${top.app.label} bağlantısı paylaşıldı")
+                        }
+                        else -> launchApp(top.app)
+                    }
+                    top.app.label
+                } else {
+                    showStatus("Eşleşen uygulama bulunamadı", isError = true)
+                    null
+                }
+            }
+
+            CommandDomain.TIME -> executeTimeStage(intent)
+
+            CommandDomain.WEB -> {
+                val q = intent.freeText
+                if (q.isBlank()) {
+                    showStatus("Aramak veya gitmek istediğiniz ifadeyi yazın")
+                    null
+                } else {
+                    hardwareBridge.openWeb(intent.webKind, q)
+                    showStatus("${intent.webKind?.label ?: "Web"}: $q")
+                    q
+                }
+            }
+
+            CommandDomain.INTENT -> {
+                val creatures = OsCreatureExplorer.queryIntentCreatures(getApplication(), intent)
+                val selected = creatures.getOrNull(_uiState.value.selectedIndex) ?: creatures.firstOrNull()
+                if ((PipeActionFacet.PREVIEW in intent.pipeActions || (intent.intentAction == null && intent.freeText.isBlank())) && selected != null) {
+                    openCreaturePreview(selected)
+                    return "Intent Önizleme"
+                }
+                intentBridge.executeIntentCommand(
+                    intent = intent,
+                    installedApps = installedApps,
+                    onFallbackNote = { text -> viewModelScope.launch { repository.addNote(text) } }
+                ).fold(
+                    onSuccess = { msg -> showStatus(msg); msg },
+                    onFailure = { e -> showStatus(e.localizedMessage ?: "Intent çalıştırılamadı", isError = true); null }
+                )
+            }
+
+            CommandDomain.NOTES -> executeNotesStage(intent)
+
+            CommandDomain.CLIPBOARD -> executeClipboardStage(intent)
+
+            CommandDomain.QR -> {
+                val payload = intent.freeText.ifBlank { hardwareBridge.readClipboard().orEmpty() }
+                if (payload.isBlank()) {
+                    showStatus("QR için metin yazın veya panoda metin olsun")
+                } else {
+                    showQr("QR Kod", payload)
+                }
+                null
+            }
+
+            CommandDomain.SYSTEM -> executeSystemStage(intent)
+
+            CommandDomain.UNIVERSAL -> null
+        }
+    }
+
+    private suspend fun executeContactsStage(intent: CommutativeIntent): String? {
+        if (PipeActionFacet.NEW_ITEM in intent.pipeActions) {
+            val parts = intent.freeWords
+            val email = parts.firstOrNull { it.contains('@') }.orEmpty()
+            val phone = parts.firstOrNull { it.count { c -> c.isDigit() } >= 6 }.orEmpty()
+            val name = parts.filterNot { it == email || it == phone }.joinToString(" ")
+            contactsBridge.insertContact(name, phone, email)
+            showStatus("Yeni kişi ekleme ekranı açıldı")
+            return "Kişi ekle"
+        }
+        if (!contactsBridge.hasPermission()) {
+            requestContactsPermission()
+            return null
+        }
+        val matches = searchContacts(intent.contactQuery, intent.contactFilters, intent.sort)
+        val target = matches.getOrNull(_uiState.value.selectedIndex) ?: matches.firstOrNull()
+        if (target == null) {
+            showStatus("Rehberde eşleşen kişi bulunamadı.")
+            return null
+        }
+        repository.recordUsage("contact:${target.id}")
+        return when {
+            PipeActionFacet.PREVIEW in intent.pipeActions -> {
+                previewContact(target)
+                "Önizleme"
+            }
+            PipeActionFacet.EDIT in intent.pipeActions -> {
+                contactsBridge.editContact(target)
+                showStatus("${target.displayName} düzenleme açıldı")
+                "Düzenle"
+            }
+            PipeActionFacet.VIEW_CARD in intent.pipeActions -> {
+                contactsBridge.viewContactCard(target)
+                showStatus("${target.displayName} kişi kartı açıldı")
+                "Kişi kartı"
+            }
+            PipeActionFacet.TO_QR in intent.pipeActions -> {
+                showQr(target.displayName, target.toMeCardPayload())
+                "MECARD QR"
+            }
+            PipeActionFacet.COPY in intent.pipeActions -> {
+                val phone = target.preferredPhone(intent.contactFilters) ?: target.primaryEmail ?: target.displayName
+                hardwareBridge.copyToClipboard(target.displayName, phone)
+                showStatus("${target.displayName} kopyalandı: $phone")
+                "Kopyalandı"
+            }
+            PipeActionFacet.SHARE in intent.pipeActions -> {
+                hardwareBridge.shareText(target.toShareSummary(), target.displayName)
+                "Paylaşıldı"
+            }
+            else -> {
+                contactsBridge.viewContactCard(target)
+                showStatus("${target.displayName} kişi kartı açıldı")
+                target.displayName
+            }
+        }
+    }
+
+    private suspend fun executeFilesStage(intent: CommutativeIntent): String? {
+        if (PipeActionFacet.STOP_WIFI in intent.pipeActions) {
+            wifiServer.stop()
+            showStatus("Yerel Wi-Fi dosya yayını durduruldu.")
+            return "Yayın durduruldu"
+        }
+        if (PipeActionFacet.MOUNT_FOLDER in intent.pipeActions) {
+            _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
+            return "Klasör seçici"
+        }
+        if (PipeActionFacet.PICK_FILE in intent.pipeActions) {
+            _events.tryEmit(ZarUiEvent.LaunchFilePicker)
+            return "Dosya seçici"
+        }
+        if (PipeActionFacet.PICK_PHOTO in intent.pipeActions) {
+            _events.tryEmit(ZarUiEvent.LaunchPhotoPicker)
+            return "Fotoğraf seçici"
+        }
+        if (PipeActionFacet.REFRESH in intent.pipeActions) {
+            reindexFiles(_uiState.value.mountedFolders)
+            showStatus("Bağlı klasörler yeniden taranıyor...")
+            return "Yenile"
+        }
+
+        val matches = fileBridge.filterAndSort(indexedFiles, intent)
+        val wantsServe = PipeActionFacet.SERVE_WIFI in intent.pipeActions ||
+            PipeActionFacet.SERVE_HTTP in intent.pipeActions ||
+            PipeActionFacet.SERVE_HTTPS in intent.pipeActions ||
+            PipeActionFacet.SERVE_PIN in intent.pipeActions
+
+        if (wantsServe) {
+            if (matches.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackCard = InlineFeedbackCard.StatusBanner(
+                            message = if (indexedFiles.isEmpty()) "Wi-Fi yayını için önce bir klasör bağlayın." else "Filtreye uyan dosya bulunamadı.",
+                            isError = true,
+                            actionLabel = if (indexedFiles.isEmpty()) "Klasör Bağla" else null,
+                            actionCommand = if (indexedFiles.isEmpty()) ".d.bağla" else null
+                        )
+                    )
+                }
+                return null
+            }
+            val title = intent.toBadges().joinToString(" · ") { it.label }.ifBlank { "Paylaşılan Dosyalar" }
+            val prefs = _uiState.value.preferences
+            val useHttps = when {
+                PipeActionFacet.SERVE_HTTP in intent.pipeActions -> false
+                PipeActionFacet.SERVE_HTTPS in intent.pipeActions -> true
+                else -> prefs.wifiPreferHttps
+            }
+            val requirePin = PipeActionFacet.SERVE_PIN in intent.pipeActions || prefs.wifiRequirePin
+            wifiServer.start(
+                title = title,
+                files = matches,
+                useHttps = useHttps,
+                requirePin = requirePin
+            )
+            return "Wi-Fi yayını başlatıldı"
+        }
+
+        val selected = matches.getOrNull(_uiState.value.selectedIndex) ?: matches.firstOrNull()
+
+        if (PipeActionFacet.SHARE in intent.pipeActions && matches.isNotEmpty()) {
+            if (matches.size > 1 && intent.fileFilters.isNotEmpty()) {
+                fileBridge.shareMultipleFiles(matches)
+                showStatus("${matches.size.coerceAtMost(20)} dosya paylaşılıyor")
+            } else {
+                fileBridge.shareFile(selected ?: matches.first())
+            }
+            return "Paylaşım açıldı"
+        }
+
+        if (selected != null) {
+            return when {
+                PipeActionFacet.OPEN_EXTERNAL in intent.pipeActions -> {
+                    fileBridge.openExternal(selected)
+                    selected.name
+                }
+                PipeActionFacet.MOVE in intent.pipeActions -> {
+                    requestMoveFile(selected)
+                    selected.name
+                }
+                PipeActionFacet.DELETE in intent.pipeActions -> {
+                    requestDeleteFile(selected)
+                    selected.name
+                }
+                PipeActionFacet.INFO in intent.pipeActions -> {
+                    val info = fileBridge.computeFileInfoSummary(selected)
+                    showStatus(info)
+                    "Bilgi"
+                }
+                PipeActionFacet.COPY in intent.pipeActions -> {
+                    hardwareBridge.copyToClipboard(selected.name, "${selected.name} (${selected.formattedSize})")
+                    showStatus("Dosya bilgisi panoya kopyalandı: ${selected.name}")
+                    "Kopyalandı"
+                }
+                PipeActionFacet.RENAME in intent.pipeActions -> {
+                    val newName = intent.quotedPayloads.firstOrNull()
+                    if (newName.isNullOrBlank()) {
+                        showStatus("Yeni adı tırnak içinde yazın: .d.yeniden 'yeni_ad.pdf'")
+                        null
+                    } else {
+                        fileBridge.renameFile(selected, newName).fold(
+                            onSuccess = {
+                                reindexFiles(_uiState.value.mountedFolders)
+                                showStatus("'${selected.name}' → '$newName' olarak adlandırıldı")
+                                newName
+                            },
+                            onFailure = { e -> showStatus("Yeniden adlandırılamadı: ${e.localizedMessage}", isError = true); null }
+                        )
+                    }
+                }
+                else -> {
+                    openFilePreview(selected)
+                    selected.name
+                }
+            }
+        }
+
+        if (indexedFiles.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    feedbackCard = InlineFeedbackCard.StatusBanner(
+                        message = "Henüz bağlı klasör yok. Dosyaları aramak, önizlemek ve Wi-Fi'a açmak için klasör bağlayın.",
+                        actionLabel = "Klasör Bağla",
+                        actionCommand = ".d.bağla"
+                    )
+                )
+            }
+        } else {
+            showStatus("Bu filtrelere uyan dosya bulunamadı.")
+        }
+        return null
+    }
+
+    private suspend fun executeCommunicationStage(intent: CommutativeIntent): String? {
+        val query = intent.contactQuery
+        val body = intent.messageBody
+        val matches = searchContacts(query, intent.contactFilters)
+        val directDigits = query.filter { it.isDigit() || it == '+' }
+
+        val targetContact = matches.getOrNull(_uiState.value.selectedIndex) ?: matches.firstOrNull()
+        val phone = targetContact?.preferredPhone(intent.contactFilters) ?: directDigits.takeIf { it.length >= 4 }
+
+        // Support piping contact action to copy/QR/share directly e.g. `.a Ahmet .kopyala` or `.a Ahmet .qr`
+        if (targetContact != null && PipeActionFacet.COPY in intent.pipeActions) {
+            val copyVal = if (intent.domain == CommandDomain.EMAIL) targetContact.primaryEmail ?: "" else phone.orEmpty()
+            if (copyVal.isNotBlank()) {
+                hardwareBridge.copyToClipboard(targetContact.displayName, copyVal)
+                showStatus("${targetContact.displayName} kopyalandı: $copyVal")
+                return "Kopyalandı"
+            }
+        }
+        if (targetContact != null && PipeActionFacet.TO_QR in intent.pipeActions) {
+            showQr(targetContact.displayName, targetContact.toMeCardPayload())
+            return "QR"
+        }
+
+        if (intent.domain == CommandDomain.EMAIL) {
+            val email = targetContact?.primaryEmail ?: query.takeIf { it.contains('@') }
+            if (email != null) {
+                val subj = intent.quotedPayloads.getOrNull(0) ?: body
+                val mailBody = intent.quotedPayloads.getOrNull(1).orEmpty()
+                contactsBridge.sendEmail(email, subj, mailBody)
+                targetContact?.let { repository.recordUsage("contact:${it.id}") }
+                showStatus("E-posta hazırlandı: ${targetContact?.displayName ?: email}")
+                return "E-posta"
+            }
+            showStatus("E-posta adresi bulunamadı.", isError = true)
+            return null
+        }
+
+        if (intent.domain == CommandDomain.TELEGRAM && query.startsWith("@")) {
+            contactsBridge.openTelegram(query, body)
+            showStatus("Telegram açıldı: $query")
+            return query
+        }
+
+        if (phone == null) {
+            if (intent.domain == CommandDomain.SMS && query.isBlank() && body.isBlank()) {
+                hardwareBridge.openDefaultSmsApp()
+                showStatus("Varsayılan SMS uygulaması açıldı")
+                return "SMS"
+            }
+            if (!contactsBridge.hasPermission()) {
+                requestContactsPermission()
+            } else {
+                showStatus("Eşleşen kişi veya numara bulunamadı.", isError = true)
+            }
+            return null
+        }
+
+        targetContact?.let { repository.recordUsage("contact:${it.id}") }
+        when (intent.domain) {
+            CommandDomain.SMS -> {
+                contactsBridge.sendSms(phone, body)
+                showStatus("${targetContact?.displayName ?: phone} için mesaj hazırlandı")
+            }
+            CommandDomain.WHATSAPP -> {
+                contactsBridge.openWhatsApp(phone, body)
+                showStatus("${targetContact?.displayName ?: phone} için WhatsApp açıldı")
+            }
+            CommandDomain.TELEGRAM -> {
+                contactsBridge.openTelegram(phone, body)
+                showStatus("${targetContact?.displayName ?: phone} için Telegram açıldı")
+            }
+            CommandDomain.CALL -> {
+                contactsBridge.dial(phone)
+                showStatus("Arama ekranı açıldı: ${targetContact?.displayName ?: phone}")
+            }
+            else -> Unit
+        }
+        return targetContact?.displayName ?: phone
+    }
+
+    private fun executeTimeStage(intent: CommutativeIntent): String? {
+        val text = intent.freeText
+        val nums = Regex("""\d+""").findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
+        val label = text.replace(Regex("""\d+[:.]?\d*"""), "")
+            .replace(Regex("""\b(dk|dakika|sn|saniye|saat|min|sec|h|yarın|yarin|bugün|bugun)\b""", RegexOption.IGNORE_CASE), "")
+            .trim()
+
+        return when (intent.timeKind) {
+            TimeKindFacet.SHOW_ALARMS -> {
+                hardwareBridge.showAlarms()
+                showStatus("Alarmlar açıldı")
+                "Alarmlar"
+            }
+            TimeKindFacet.SHOW_TIMERS -> {
+                hardwareBridge.showTimers()
+                showStatus("Sayaçlar açıldı")
+                "Sayaçlar"
+            }
+            TimeKindFacet.CALENDAR_OPEN -> {
+                hardwareBridge.openCalendarAgenda()
+                showStatus("Takvim açıldı")
+                "Takvim"
+            }
+            TimeKindFacet.TIMER -> {
+                val baseVal = nums.firstOrNull() ?: 5
+                val norm = ZarTokenizer.normalize(text)
+                val seconds = when {
+                    norm.contains("sn") || norm.contains("saniye") || norm.contains("sec") -> baseVal
+                    norm.contains("saat") -> baseVal * 3600
+                    else -> baseVal * 60
+                }
+                hardwareBridge.setTimer(seconds, label)
+                showStatus("Sayaç kuruldu (${seconds / 60} dk ${seconds % 60} sn)")
+                "Sayaç"
+            }
+            TimeKindFacet.CALENDAR -> {
+                val tomorrow = ZarTokenizer.normalize(text).contains("yarin")
+                val hour = nums.getOrNull(0)
+                val minute = nums.getOrNull(1)
+                hardwareBridge.createCalendarEvent(label.ifBlank { text }, tomorrow, hour, minute)
+                showStatus("Takvim etkinliği açıldı")
+                "Takvim"
+            }
+            TimeKindFacet.ALARM, null -> {
+                val hour = nums.getOrNull(0) ?: 8
+                val minute = nums.getOrNull(1) ?: 0
+                hardwareBridge.setAlarm(hour, minute, label)
+                showStatus(String.format(Locale.US, "Alarm kuruldu: %02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
+                "Alarm"
+            }
+        }
+    }
+
+    private suspend fun executeNotesStage(intent: CommutativeIntent): String? {
+        val notes = repository.getNotesOnce()
+        val latest = notes.firstOrNull()
+        val pipe = intent.pipeActions.firstOrNull()
+
+        if (pipe == PipeActionFacet.COPY && latest != null) {
+            hardwareBridge.copyToClipboard("Not", latest.content)
+            showStatus("Son not panoya kopyalandı")
+            return "Kopyalandı"
+        }
+        if (pipe == PipeActionFacet.TO_QR && latest != null) {
+            showQr("Son Not", latest.content)
+            return null
+        }
+        if (pipe == PipeActionFacet.SHARE && latest != null) {
+            hardwareBridge.shareText(latest.content, "Not")
+            return "Paylaşıldı"
+        }
+        if (pipe == PipeActionFacet.PIPE_SMS && latest != null) {
+            val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+            if (target?.primaryPhone != null) {
+                contactsBridge.sendSms(target.primaryPhone!!, latest.content)
+                showStatus("Son not ${target.displayName} mesajına aktarıldı")
+                return "Aktarıldı"
+            }
+        }
+        if (pipe == PipeActionFacet.PIPE_WHATSAPP && latest != null) {
+            val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+            if (target?.primaryPhone != null) {
+                contactsBridge.openWhatsApp(target.primaryPhone!!, latest.content)
+                showStatus("Son not ${target.displayName} WhatsApp'a aktarıldı")
+                return "Aktarıldı"
+            }
+        }
+
+        if (PipeActionFacet.LIST in intent.pipeActions || intent.sort != null || intent.freeText.isBlank()) {
+            val normQ = ZarTokenizer.normalize(intent.freeText)
+            val filteredNotes = if (normQ.isBlank()) notes else notes.filter { ZarTokenizer.normalize(it.content).contains(normQ) }
+            val sortedNotes = when (intent.sort) {
+                SortFacet.AZ -> filteredNotes.sortedBy { ZarTokenizer.normalize(it.content) }
+                SortFacet.ZA -> filteredNotes.sortedByDescending { ZarTokenizer.normalize(it.content) }
+                SortFacet.OLDEST -> filteredNotes.sortedBy { it.createdAt }
+                else -> filteredNotes.sortedByDescending { it.createdAt }
+            }
+            _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.NotesCard(sortedNotes)) }
+            return null
+        }
+
+        repository.addNote(intent.freeText)
+        val updated = repository.getNotesOnce()
+        _uiState.update {
+            it.copy(
+                inputText = "",
+                feedbackCard = InlineFeedbackCard.NotesCard(updated)
+            )
+        }
+        recomputeSuggestions("")
+        return "Not kaydedildi"
+    }
+
+    private suspend fun executeClipboardStage(intent: CommutativeIntent): String? {
+        val clip = hardwareBridge.readClipboard()
+        if (clip.isNullOrBlank()) {
+            showStatus("Pano şu an boş.")
+            return null
+        }
+        return when (intent.pipeActions.firstOrNull()) {
+            PipeActionFacet.TO_QR -> { showQr("Pano QR", clip); null }
+            PipeActionFacet.PIPE_NOTE -> {
+                repository.addNote(clip)
+                showStatus("Pano içeriği nota kaydedildi")
+                "Nota kaydedildi"
+            }
+            PipeActionFacet.PIPE_TRANSLATE -> {
+                hardwareBridge.openWeb(com.example.grammar.WebKindFacet.TRANSLATE, clip)
+                showStatus("Pano çeviriye gönderildi")
+                "Çeviri"
+            }
+            PipeActionFacet.SHARE -> {
+                hardwareBridge.shareText(clip)
+                "Paylaşıldı"
+            }
+            PipeActionFacet.PIPE_SMS -> {
+                val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+                if (target?.primaryPhone != null) {
+                    contactsBridge.sendSms(target.primaryPhone!!, clip)
+                    showStatus("Pano ${target.displayName} mesajına aktarıldı")
+                }
+                null
+            }
+            PipeActionFacet.PIPE_WHATSAPP -> {
+                val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
+                if (target?.primaryPhone != null) {
+                    contactsBridge.openWhatsApp(target.primaryPhone!!, clip)
+                    showStatus("Pano ${target.displayName} WhatsApp'a aktarıldı")
+                }
+                null
+            }
+            else -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardCard(clip)) }
+                null
+            }
+        }
+    }
+
+    private suspend fun executeSystemStage(intent: CommutativeIntent): String? {
+        intent.themeAction?.let { theme ->
+            val mode = when (theme) {
+                ThemeActionFacet.LIGHT -> ZarThemeMode.LIGHT
+                ThemeActionFacet.DARK -> ZarThemeMode.DARK
+                ThemeActionFacet.SYSTEM -> ZarThemeMode.SYSTEM
+            }
+            repository.preferencesStore.setThemeMode(mode)
+            showStatus("Tema değiştirildi: ${theme.label}")
+            return theme.label
+        }
+
+        val action = intent.pipeActions.firstOrNull()
+        return when (action) {
+            PipeActionFacet.STATUS, null -> {
+                val t = hardwareBridge.readTelemetry()
+                when {
+                    PipeActionFacet.COPY in intent.pipeActions -> {
+                        hardwareBridge.copyToClipboard("Cihaz Durumu", t.toSummaryText())
+                        showStatus("Cihaz raporu panoya kopyalandı")
+                    }
+                    PipeActionFacet.SHARE in intent.pipeActions -> {
+                        hardwareBridge.shareText(t.toSummaryText(), "Cihaz Durumu")
+                    }
+                    PipeActionFacet.TO_QR in intent.pipeActions -> {
+                        showQr("Cihaz Durumu", t.toSummaryText())
+                    }
+                    else -> {
+                        _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
+                    }
+                }
+                "Durum"
+            }
+            PipeActionFacet.REFRESH -> {
+                refreshSystemData()
+                reindexFiles(_uiState.value.mountedFolders)
+                showStatus("Uygulamalar, rehber ve dosyalar yenilendi.")
+                "Yenilendi"
+            }
+            PipeActionFacet.HISTORY -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HistoryCard(it.recentHistory)) }
+                "Geçmiş"
+            }
+            PipeActionFacet.EXPORT_JSON -> {
+                _events.tryEmit(ZarUiEvent.LaunchExportJsonPicker)
+                "Dışa aktar"
+            }
+            PipeActionFacet.IMPORT_JSON -> {
+                _events.tryEmit(ZarUiEvent.LaunchImportJsonPicker)
+                "İçe aktar"
+            }
+            PipeActionFacet.DEFAULT_LAUNCHER -> {
+                requestCapability(ZarCapability.DEFAULT_LAUNCHER)
+                "Başlatıcı ayarları"
+            }
+            PipeActionFacet.PERMISSIONS -> {
+                refreshPermissions()
+                _uiState.update {
+                    it.copy(feedbackCard = InlineFeedbackCard.PermissionsCard(it.permissionAudit))
+                }
+                "İzinler"
+            }
+            PipeActionFacet.GRAMMAR_RULE -> executeGrammarRuleCli(intent.raw)
+            PipeActionFacet.HELP -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HelpCard) }
+                null
+            }
+            PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.LIST -> {
+                openStudio()
+                null
+            }
+            else -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.TelemetryCard(hardwareBridge.readTelemetry())) }
+                null
+            }
+        }
+    }
+
+    private suspend fun executeGrammarRuleCli(raw: String): String? {
+        return when (val action = UserGrammarEngine.parseRuleCliCommand(raw)) {
+            RuleCliAction.ListRules -> {
+                val dotRules = customCommandsCache.filter { UserGrammarEngine.isDotGrammarTrigger(it.trigger) }
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.GrammarRulesCard(dotRules)) }
+                "Gramer Kuralları"
+            }
+
+            is RuleCliAction.DeleteRule -> {
+                val targetNorm = ZarTokenizer.normalize(action.trigger)
+                val existing = customCommandsCache.firstOrNull { ZarTokenizer.normalize(it.trigger) == targetNorm }
+                if (existing != null) {
+                    repository.deleteCustomCommand(existing.trigger)
+                    showStatus("'${existing.trigger}' gramer kuralı silindi.")
+                    "Kural silindi"
+                } else {
+                    showStatus("'${action.trigger}' adında kayıtlı gramer kuralı bulunamadı.", isError = true)
+                    null
+                }
+            }
+
+            is RuleCliAction.CreateRule -> {
+                val cleanTrigger = action.trigger.trim().lowercase(Locale.getDefault())
+                val cleanExp = action.expansion.trim()
+                val validation = UserGrammarEngine.validate(cleanTrigger, cleanExp, activeUserGrammarRules())
+                if (!validation.isValid) {
+                    showStatus(validation.errorSummary ?: "Kural tutarlılık denetiminden geçemedi.", isError = true)
+                    null
+                } else {
+                    repository.saveCustomCommand(
+                        CustomCommandEntity(
+                            trigger = cleanTrigger,
+                            expansion = cleanExp,
+                            description = action.description.ifBlank { "${validation.kind.label} · ${validation.inferredDomain.label}" },
+                            isPinned = false,
+                            pinOrder = 0
+                        )
+                    )
+                    showStatus("'$cleanTrigger' kuralı eklendi (${validation.kind.label}) → $cleanExp")
+                    clearInputPreserveFeedback()
+                    "Kural eklendi"
+                }
+            }
+
+            is RuleCliAction.InvalidUsage -> {
+                showStatus(action.hint, isError = true)
+                null
+            }
+        }
+    }
+
+    private fun clearInputPreserveFeedback() {
+        _uiState.update { it.copy(inputText = "", selectedIndex = 0) }
+        recomputeSuggestions("")
+    }
+
+    // --- Direct Interactive Actions from UI ---
+
+    fun launchUniversalMatch(match: UniversalMatch) {
+        viewModelScope.launch {
+            when (match) {
+                is UniversalMatch.AppMatch -> launchApp(match.app)
+                is UniversalMatch.ContactMatch -> {
+                    val phone = match.contact.primaryPhone
+                    if (phone != null) {
+                        repository.recordUsage("contact:${match.contact.id}")
+                        contactsBridge.dial(phone)
+                    }
+                }
+                is UniversalMatch.MacroMatch -> {
+                    executeRawCommand(match.command.expansion, recordTriggerKey = "macro:${match.command.trigger}")
+                }
+                is UniversalMatch.ShortcutMatch -> {
+                    appBridge.launchShortcut(match.shortcut)
+                }
+            }
+        }
+    }
+
+    fun launchApp(app: InstalledApp) {
+        viewModelScope.launch {
+            repository.recordUsage("app:${app.packageName}")
+            appBridge.launchApp(app)
+            clearInput()
+        }
+    }
+
+    fun launchAppShortcut(shortcut: AppShortcutAction) {
+        appBridge.launchShortcut(shortcut)
+        clearInput()
+    }
+
+    fun openAppInfo(packageName: String) {
+        appBridge.openAppInfo(packageName)
+    }
+
+    fun executeContactTap(contact: ContactEntry, phoneOverride: String? = null) {
+        viewModelScope.launch {
+            repository.recordUsage("contact:${contact.id}")
+            val intent = _uiState.value.commandPlan?.primary
+            val pipes = intent?.pipeActions.orEmpty()
+            val phone = phoneOverride ?: contact.preferredPhone(intent?.contactFilters.orEmpty())
+            val body = intent?.messageBody.orEmpty()
+            val pipedCalc = intent?.calcResult?.formattedValue
+            val finalBody = pipedCalc ?: body
+
+            when {
+                PipeActionFacet.EDIT in pipes -> {
+                    contactsBridge.editContact(contact)
+                    showStatus("${contact.displayName} düzenleme açıldı")
+                }
+                PipeActionFacet.VIEW_CARD in pipes -> {
+                    contactsBridge.viewContactCard(contact)
+                }
+                PipeActionFacet.TO_QR in pipes -> {
+                    showQr(contact.displayName, contact.toMeCardPayload())
+                }
+                PipeActionFacet.COPY in pipes -> {
+                    val value = if (intent?.domain == CommandDomain.EMAIL) contact.primaryEmail ?: "" else phone.orEmpty()
+                    if (value.isNotBlank()) {
+                        hardwareBridge.copyToClipboard(contact.displayName, value)
+                        showStatus("${contact.displayName} kopyalandı: $value")
+                    }
+                }
+                PipeActionFacet.SHARE in pipes -> {
+                    hardwareBridge.shareText(contact.toShareSummary(), contact.displayName)
+                }
+                intent?.domain == CommandDomain.SMS || PipeActionFacet.PIPE_SMS in pipes -> {
+                    if (phone != null) {
+                        contactsBridge.sendSms(phone, finalBody)
+                        showStatus("${contact.displayName} için mesaj gönderime hazır açıldı")
+                    }
+                }
+                intent?.domain == CommandDomain.WHATSAPP || PipeActionFacet.PIPE_WHATSAPP in pipes -> {
+                    if (phone != null) {
+                        contactsBridge.openWhatsApp(phone, finalBody)
+                        showStatus("${contact.displayName} WhatsApp sohbeti açıldı")
+                    }
+                }
+                intent?.domain == CommandDomain.TELEGRAM || PipeActionFacet.PIPE_TELEGRAM in pipes -> {
+                    if (phone != null) {
+                        contactsBridge.openTelegram(phone, finalBody)
+                        showStatus("${contact.displayName} Telegram sohbeti açıldı")
+                    }
+                }
+                intent?.domain == CommandDomain.EMAIL || PipeActionFacet.PIPE_EMAIL in pipes -> {
+                    val email = contact.primaryEmail
+                    if (email != null) {
+                        contactsBridge.sendEmail(email, finalBody)
+                    } else {
+                        showStatus("${contact.displayName} için kayıtlı e-posta yok", isError = true)
+                    }
+                }
+                intent?.domain == CommandDomain.CONTACTS -> {
+                    contactsBridge.viewContactCard(contact)
+                }
+                else -> {
+                    if (phone != null) contactsBridge.dial(phone)
+                }
+            }
+        }
+    }
+
+    fun quickContactAction(contact: ContactEntry, kind: CommandDomain) {
+        viewModelScope.launch {
+            repository.recordUsage("contact:${contact.id}")
+            val phone = contact.primaryPhone
+            when (kind) {
+                CommandDomain.CALL -> phone?.let { contactsBridge.dial(it) }
+                CommandDomain.SMS -> phone?.let { contactsBridge.sendSms(it, "") }
+                CommandDomain.WHATSAPP -> phone?.let { contactsBridge.openWhatsApp(it, "") }
+                CommandDomain.EMAIL -> contact.primaryEmail?.let { contactsBridge.sendEmail(it, "") }
+                else -> Unit
+            }
+        }
+    }
+
+    // --- File Preview & Gesture Actions (Scenario 2) ---
+
+    fun openFilePreview(file: SafFileItem) {
+        _uiState.update {
+            it.copy(
+                activePreviewFile = file,
+                previewContent = FilePreviewContent.Loading,
+                isPreviewFullScreen = false,
+                fileActionMenuTarget = null
+            )
+        }
+        viewModelScope.launch {
+            val content = previewLoader.load(file, pdfPage = 0)
+            _uiState.update { it.copy(previewContent = content) }
+        }
+    }
+
+    fun selectPdfPage(pageIndex: Int) {
+        val file = _uiState.value.activePreviewFile ?: return
+        viewModelScope.launch {
+            val content = previewLoader.load(file, pdfPage = pageIndex)
+            _uiState.update { it.copy(previewContent = content) }
+        }
+    }
+
+    fun togglePreviewFullScreen() {
+        _uiState.update { it.copy(isPreviewFullScreen = !it.isPreviewFullScreen) }
+    }
+
+    fun closeFilePreview() {
+        _uiState.update {
+            it.copy(
+                activePreviewFile = null,
+                previewContent = FilePreviewContent.Loading,
+                isPreviewFullScreen = false
+            )
+        }
+    }
+
+    fun openFileExternal(file: SafFileItem) {
+        fileBridge.openExternal(file)
+    }
+
+    fun shareFile(file: SafFileItem) {
+        fileBridge.shareFile(file)
+    }
+
+    fun serveSingleFileWifi(file: SafFileItem) {
+        closeFilePreview()
+        val prefs = _uiState.value.preferences
+        wifiServer.start(
+            title = file.name,
+            files = listOf(file),
+            useHttps = prefs.wifiPreferHttps,
+            requirePin = prefs.wifiRequirePin
+        )
+    }
+
+    fun serveFilteredFilesWifi() {
+        val list = _uiState.value.fileMatches.ifEmpty { indexedFiles }
+        val prefs = _uiState.value.preferences
+        wifiServer.start(
+            title = "${list.size} dosya",
+            files = list,
+            useHttps = prefs.wifiPreferHttps,
+            requirePin = prefs.wifiRequirePin
+        )
+    }
+
+    fun toggleWifiProtocol() = wifiServer.toggleProtocol()
+
+    fun stopWifiServer() = wifiServer.stop()
+
+    fun openFileHoldMenu(file: SafFileItem) {
+        _uiState.update { it.copy(fileActionMenuTarget = file) }
+    }
+
+    fun dismissFileHoldMenu() {
+        _uiState.update { it.copy(fileActionMenuTarget = null) }
+    }
+
+    fun requestMoveFile(file: SafFileItem) {
+        _uiState.update { it.copy(fileActionMenuTarget = null, moveDialogFile = file) }
+    }
+
+    fun dismissMoveDialog() {
+        _uiState.update { it.copy(moveDialogFile = null) }
+    }
+
+    fun confirmMoveFile(file: SafFileItem, targetFolder: MountedFolderEntity) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(moveDialogFile = null) }
+            val res = fileBridge.moveFile(file, targetFolder)
+            res.fold(
+                onSuccess = {
+                    if (_uiState.value.activePreviewFile?.documentUri == file.documentUri) {
+                        closeFilePreview()
+                    }
+                    reindexFiles(_uiState.value.mountedFolders)
+                    showStatus("'${file.name}' → '${targetFolder.label}' klasörüne taşındı.")
+                },
+                onFailure = { e ->
+                    showStatus("Taşıma başarısız: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun requestDeleteFile(file: SafFileItem) {
+        _uiState.update { it.copy(fileActionMenuTarget = null, deleteConfirmFile = file) }
+    }
+
+    fun dismissDeleteDialog() {
+        _uiState.update { it.copy(deleteConfirmFile = null) }
+    }
+
+    fun confirmDeleteFile(file: SafFileItem) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(deleteConfirmFile = null) }
+            val res = fileBridge.deleteFile(file)
+            res.fold(
+                onSuccess = { deleted ->
+                    if (deleted) {
+                        if (_uiState.value.activePreviewFile?.documentUri == file.documentUri) {
+                            closeFilePreview()
+                        }
+                        reindexFiles(_uiState.value.mountedFolders)
+                        showStatus("'${file.name}' silindi.")
+                    } else {
+                        showStatus("Dosya silinemedi.", isError = true)
+                    }
+                },
+                onFailure = { e ->
+                    showStatus("Silme hatası: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    // --- Quick Tools, Notes, QR, Export/Import & Studio ---
+
+    fun toggleTorchDirect() {
+        hardwareBridge.toggleTorch().fold(
+            onSuccess = { on ->
+                _uiState.update { it.copy(telemetry = hardwareBridge.readTelemetry()) }
+                showStatus(if (on) "El feneri açıldı" else "El feneri kapatıldı")
+            },
+            onFailure = { e -> showStatus(e.localizedMessage ?: "El feneri açılamadı", isError = true) }
+        )
+    }
+
+    fun copyText(text: String, message: String = "Panoya kopyalandı") {
+        hardwareBridge.copyToClipboard("Zar", text)
+        showStatus(message)
+    }
+
+    fun shareText(text: String) {
+        hardwareBridge.shareText(text)
+    }
+
+    fun showQr(title: String, content: String) {
+        val bmp = QrCodeGenerator.generate(content)
+        if (bmp != null) {
+            _uiState.update {
+                it.copy(feedbackCard = InlineFeedbackCard.QrCard(title, content, bmp))
+            }
+        } else {
+            showStatus("QR kod üretilemedi.", isError = true)
+        }
+    }
+
+    fun dismissFeedbackCard() {
+        _uiState.update { it.copy(feedbackCard = null) }
+    }
+
+    fun deleteNote(id: Long) {
+        viewModelScope.launch {
+            repository.deleteNote(id)
+            val notes = repository.getNotesOnce()
+            if (_uiState.value.feedbackCard is InlineFeedbackCard.NotesCard) {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.NotesCard(notes)) }
+            }
+        }
+    }
+
+    fun saveCustomCommand(trigger: String, expansion: String, description: String, isPinned: Boolean): Boolean {
+        val cleanTrigger = trigger.trim().lowercase(Locale.getDefault())
+        val cleanExp = expansion.trim()
+        if (cleanTrigger.isBlank() || cleanExp.isBlank()) return false
+
+        if (UserGrammarEngine.isDotGrammarTrigger(cleanTrigger)) {
+            val validation = UserGrammarEngine.validate(cleanTrigger, cleanExp, activeUserGrammarRules())
+            if (!validation.isValid) {
+                showStatus(validation.errorSummary ?: "Kural tutarlılık denetiminden geçemedi.", isError = true)
+                return false
+            }
+        }
+
+        viewModelScope.launch {
+            repository.saveCustomCommand(
+                CustomCommandEntity(
+                    trigger = cleanTrigger,
+                    expansion = cleanExp,
+                    description = description.trim(),
+                    isPinned = isPinned,
+                    pinOrder = if (isPinned) customCommandsCache.count { it.isPinned } + 1 else 0
+                )
+            )
+            val kindLabel = if (UserGrammarEngine.isDotGrammarTrigger(cleanTrigger)) "gramer kuralı" else "kısayolu"
+            showStatus("'$cleanTrigger' $kindLabel kaydedildi.")
+        }
+        return true
+    }
+
+    fun deleteCustomCommand(trigger: String) {
+        viewModelScope.launch {
+            repository.deleteCustomCommand(trigger)
+        }
+    }
+
+    fun togglePinCommand(cmd: CustomCommandEntity) {
+        viewModelScope.launch {
+            repository.saveCustomCommand(cmd.copy(isPinned = !cmd.isPinned))
+        }
+    }
+
+    fun setThemeMode(mode: ZarThemeMode) {
+        viewModelScope.launch { repository.preferencesStore.setThemeMode(mode) }
+    }
+
+    fun setHapticFeedback(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setHapticFeedback(enabled) }
+    }
+
+    fun setWifiPreferHttps(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setWifiPreferHttps(enabled) }
+    }
+
+    fun setWifiRequirePin(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setWifiRequirePin(enabled) }
+    }
+
+    fun triggerExportJson() {
+        _events.tryEmit(ZarUiEvent.LaunchExportJsonPicker)
+    }
+
+    fun triggerImportJson() {
+        _events.tryEmit(ZarUiEvent.LaunchImportJsonPicker)
+    }
+
+    fun triggerMountFolder() {
+        _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
+    }
+
+    fun openDefaultLauncherChooser(activity: Activity? = null) {
+        requestCapability(ZarCapability.DEFAULT_LAUNCHER, activity)
+    }
+
+    fun onExportUriSelected(uri: Uri) {
+        viewModelScope.launch {
+            backupManager.exportToUri(uri, repository).fold(
+                onSuccess = { count ->
+                    showStatus("Yedek dışa aktarıldı ($count öğe JSON olarak kaydedildi).")
+                },
+                onFailure = { e ->
+                    showStatus("Dışa aktarma hatası: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun onImportUriSelected(uri: Uri) {
+        viewModelScope.launch {
+            backupManager.parseFromUri(uri).fold(
+                onSuccess = { preview ->
+                    _uiState.update { it.copy(backupImportPreview = preview) }
+                },
+                onFailure = { e ->
+                    showStatus("Yedek okunamadı: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun confirmImportBackup(replaceExisting: Boolean) {
+        val preview = _uiState.value.backupImportPreview ?: return
+        viewModelScope.launch {
+            repository.applyBackup(preview.payload, replaceExisting)
+            _uiState.update { it.copy(backupImportPreview = null) }
+            showStatus(
+                if (replaceExisting) "Yedek tam olarak yüklendi (${preview.commandCount} kısayol)."
+                else "Yedek mevcut verilerle birleştirildi (${preview.commandCount} kısayol)."
+            )
+        }
+    }
+
+    fun dismissImportPreview() {
+        _uiState.update { it.copy(backupImportPreview = null) }
+    }
+
+    private fun showStatus(msg: String, isError: Boolean = false) {
+        _uiState.update {
+            it.copy(feedbackCard = InlineFeedbackCard.StatusBanner(msg, isError = isError))
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        wifiServer.stop()
+    }
+}

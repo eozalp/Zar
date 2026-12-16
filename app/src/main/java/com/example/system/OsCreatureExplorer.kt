@@ -1,0 +1,361 @@
+package com.example.system
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import com.example.grammar.CommutativeIntent
+import com.example.grammar.ConnectivityFacet
+import com.example.grammar.IntentActionFacet
+import com.example.grammar.SortFacet
+import com.example.grammar.ZarTokenizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class OsCreatureKind(val label: String) {
+    INTENT("Intent"),
+    SETTING("Sistem Ayarı"),
+    APP_PACKAGE("Uygulama Paketi"),
+    CONTACT("Kişi")
+}
+
+/**
+ * Unified searchable, filterable, sortable, and previewable OS entity ("OS creature")
+ * built strictly with Google Play Creator Program-compliant Android APIs.
+ */
+data class OsCreatureItem(
+    val id: String,
+    val kind: OsCreatureKind,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val commandHint: String,
+    val executeCommand: String,
+    val androidAction: String? = null,
+    val dataUri: String? = null,
+    val details: List<Pair<String, String>> = emptyList(),
+    val resolvedHandlers: List<String> = emptyList(),
+    val primaryActionLabel: String = "Çalıştır",
+    val secondaryActionCommand: String? = null,
+    val secondaryActionLabel: String? = null,
+    val qrPayload: String? = null
+)
+
+object OsCreatureExplorer {
+
+    /**
+     * Searches, filters, and sorts Android Intent creatures for `.i` commands,
+     * resolving actual on-device Activity handlers via PackageManager (zero extra permissions).
+     */
+    fun queryIntentCreatures(
+        context: Context?,
+        intent: CommutativeIntent
+    ): List<OsCreatureItem> {
+        val rawText = intent.freeText.trim()
+        val normQuery = ZarTokenizer.normalize(rawText)
+        val selectedAction = intent.intentAction
+
+        val catalog = buildIntentCatalog(rawText)
+
+        // If user typed a raw Android action like `.i android.settings.WIFI_SETTINGS` or a URI, prepend a live preview item!
+        val liveCustom = buildLiveRawIntentCreature(context, intent)
+
+        val filtered = catalog.filter { item ->
+            val actionMatch = selectedAction == null || selectedAction == IntentActionFacet.RAW ||
+                item.id == "intent:${selectedAction.name}"
+            val textMatch = normQuery.isBlank() ||
+                selectedAction != null ||
+                ZarTokenizer.normalize("${item.title} ${item.subtitle} ${item.category} ${item.commandHint} ${item.androidAction.orEmpty()}")
+                    .contains(normQuery)
+            actionMatch && textMatch
+        }
+
+        val sorted = applySort(filtered, intent.sort)
+        val combined = if (liveCustom != null) listOf(liveCustom) + sorted else sorted
+        return combined.take(24).map { item ->
+            if (context != null && item.resolvedHandlers.isEmpty() && item.androidAction != null) {
+                item.copy(resolvedHandlers = resolveHandlers(context, item.androidAction, item.dataUri))
+            } else {
+                item
+            }
+        }
+    }
+
+    /**
+     * Searches, filters, and sorts Android System Settings & OS Panels (including Notification History) for `.b`.
+     */
+    fun querySettingCreatures(
+        context: Context?,
+        intent: CommutativeIntent
+    ): List<OsCreatureItem> {
+        val normQuery = ZarTokenizer.normalize(intent.freeText.trim())
+        val selectedTarget = intent.connectivityTarget
+
+        val allSettings = ConnectivityFacet.entries.map { facet ->
+            val (category, actionConst) = settingMetadata(facet)
+            OsCreatureItem(
+                id = "setting:${facet.name}",
+                kind = OsCreatureKind.SETTING,
+                title = facet.label,
+                subtitle = "${facet.token} · $category",
+                category = category,
+                commandHint = ".b${facet.token}",
+                executeCommand = ".b${facet.token}",
+                androidAction = actionConst,
+                details = listOf(
+                    "Komut" to ".b${facet.token}",
+                    "Kategori" to category,
+                    "Android Action" to actionConst
+                ),
+                resolvedHandlers = if (context != null) resolveHandlers(context, actionConst, null) else emptyList(),
+                primaryActionLabel = "Ayar Ekranını Aç"
+            )
+        }
+
+        val filtered = allSettings.filter { item ->
+            val targetMatch = selectedTarget == null || item.id == "setting:${selectedTarget.name}"
+            val textMatch = normQuery.isBlank() ||
+                ZarTokenizer.normalize("${item.title} ${item.subtitle} ${item.category} ${item.androidAction.orEmpty()}")
+                    .contains(normQuery)
+            targetMatch && textMatch
+        }
+
+        return applySort(filtered, intent.sort)
+    }
+
+    /**
+     * Builds a rich preview model for an installed Android App package.
+     */
+    fun buildAppPreview(app: InstalledApp): OsCreatureItem {
+        val dateFmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+        val installed = if (app.firstInstallTime > 0L) dateFmt.format(Date(app.firstInstallTime)) else "Bilinmiyor"
+        val updated = if (app.lastUpdateTime > 0L) dateFmt.format(Date(app.lastUpdateTime)) else "Bilinmiyor"
+        val details = buildList {
+            add("Paket ID" to app.packageName)
+            add("Aktivite" to app.activityName.substringAfterLast('.'))
+            if (app.versionName.isNotBlank()) add("Sürüm" to app.versionName)
+            add("Kurulum" to installed)
+            add("Son Güncelleme" to updated)
+            if (app.shortcuts.isNotEmpty()) {
+                add("Kısayollar" to app.shortcuts.joinToString(", ") { it.shortLabel })
+            }
+        }
+        return OsCreatureItem(
+            id = "app:${app.packageName}",
+            kind = OsCreatureKind.APP_PACKAGE,
+            title = app.label,
+            subtitle = app.packageName,
+            category = "Uygulama",
+            commandHint = ".u ${app.label}",
+            executeCommand = ".i.pkg ${app.packageName}",
+            androidAction = Intent.ACTION_MAIN,
+            dataUri = "package:${app.packageName}",
+            details = details,
+            primaryActionLabel = "Uygulamayı Aç",
+            secondaryActionCommand = ".i.appinfo ${app.packageName}",
+            secondaryActionLabel = "Sistem Bilgisi",
+            qrPayload = "https://play.google.com/store/apps/details?id=${app.packageName}"
+        )
+    }
+
+    /**
+     * Builds a rich preview model for an Android Contact entry.
+     */
+    fun buildContactPreview(contact: ContactEntry): OsCreatureItem {
+        val details = buildList {
+            contact.phones.forEach { p -> add("Telefon (${p.typeLabel})" to p.number) }
+            contact.emails.forEach { e -> add("E-posta" to e) }
+            if (contact.isStarred) add("Durum" to "Favori Kişi")
+        }
+        return OsCreatureItem(
+            id = "contact:${contact.id}",
+            kind = OsCreatureKind.CONTACT,
+            title = contact.displayName,
+            subtitle = contact.primaryPhone ?: contact.primaryEmail ?: "Kişi kartı",
+            category = if (contact.isStarred) "Favori Kişi" else "Rehber",
+            commandHint = ".c ${contact.displayName}",
+            executeCommand = ".c.kart ${contact.displayName}",
+            androidAction = Intent.ACTION_VIEW,
+            details = details,
+            primaryActionLabel = "Kişi Kartını Aç",
+            secondaryActionCommand = if (contact.primaryPhone != null) ".m ${contact.displayName}" else null,
+            secondaryActionLabel = if (contact.primaryPhone != null) "SMS Hazırla" else null,
+            qrPayload = contact.toMeCardPayload()
+        )
+    }
+
+    private fun applySort(items: List<OsCreatureItem>, sort: SortFacet?): List<OsCreatureItem> {
+        return when (sort) {
+            SortFacet.AZ -> items.sortedBy { ZarTokenizer.normalize(it.title) }
+            SortFacet.ZA -> items.sortedByDescending { ZarTokenizer.normalize(it.title) }
+            SortFacet.TYPE -> items.sortedWith(
+                compareBy<OsCreatureItem> { ZarTokenizer.normalize(it.category) }
+                    .thenBy { ZarTokenizer.normalize(it.title) }
+            )
+            else -> items
+        }
+    }
+
+    private fun buildLiveRawIntentCreature(
+        context: Context?,
+        intent: CommutativeIntent
+    ): OsCreatureItem? {
+        val text = intent.freeText.trim()
+        if (text.isBlank()) return null
+
+        val firstWord = intent.freeWords.firstOrNull().orEmpty()
+        val isExplicitRawAction = firstWord.contains('.') && !firstWord.startsWith("http") && intent.intentAction in setOf(null, IntentActionFacet.RAW)
+        val isUrlOrUri = firstWord.contains("://") || firstWord.startsWith("geo:") || firstWord.startsWith("tel:") || firstWord.startsWith("mailto:")
+
+        if (!isExplicitRawAction && !isUrlOrUri && intent.intentAction == null) return null
+
+        val actionName = when {
+            isExplicitRawAction -> firstWord
+            isUrlOrUri -> Intent.ACTION_VIEW
+            else -> intentFacetMeta(intent.intentAction!!).second
+        }
+        val uriPreview = when {
+            isUrlOrUri -> firstWord
+            intent.intentAction == IntentActionFacet.VIEW -> if (text.contains("://")) text else "https://$text"
+            intent.intentAction == IntentActionFacet.MAP -> "geo:0,0?q=$text"
+            intent.intentAction == IntentActionFacet.NAVIGATE -> "google.navigation:q=$text"
+            intent.intentAction == IntentActionFacet.PLAY_STORE -> "market://search?q=$text&c=apps"
+            else -> intent.freeWords.firstOrNull { it.startsWith("uri=", ignoreCase = true) }?.substringAfter('=')
+        }
+        val handlers = if (context != null) resolveHandlers(context, actionName, uriPreview) else emptyList()
+        val details = buildList {
+            add("Action" to actionName)
+            if (!uriPreview.isNullOrBlank()) add("Data URI" to uriPreview)
+            if (intent.quotedPayloads.isNotEmpty()) add("EXTRA_TEXT" to intent.quotedPayloads.joinToString(" "))
+            if (handlers.isNotEmpty()) add("Karşılayanlar" to handlers.joinToString(", "))
+        }
+        return OsCreatureItem(
+            id = "intent:live:$actionName:$text",
+            kind = OsCreatureKind.INTENT,
+            title = if (intent.intentAction != null) "${intent.intentAction.label}: $text" else actionName,
+            subtitle = uriPreview ?: "Canlı Android Intent Önizlemesi",
+            category = "Canlı Intent",
+            commandHint = intent.raw.trim(),
+            executeCommand = intent.raw.trim(),
+            androidAction = actionName,
+            dataUri = uriPreview,
+            details = details,
+            resolvedHandlers = handlers,
+            primaryActionLabel = "Intent'i Çalıştır"
+        )
+    }
+
+    private fun buildIntentCatalog(queryArg: String): List<OsCreatureItem> {
+        val sampleSuffix = if (queryArg.isNotBlank()) " $queryArg" else ""
+        return IntentActionFacet.entries
+            .filter { it != IntentActionFacet.RAW }
+            .map { facet ->
+                val (category, actionConst, sampleUri) = intentFacetMeta(facet)
+                val exec = if (sampleSuffix.isNotBlank()) ".i${facet.token}$sampleSuffix" else ".i${facet.token}"
+                OsCreatureItem(
+                    id = "intent:${facet.name}",
+                    kind = OsCreatureKind.INTENT,
+                    title = facet.label,
+                    subtitle = ".i${facet.token} · $actionConst",
+                    category = category,
+                    commandHint = ".i${facet.token}",
+                    executeCommand = exec,
+                    androidAction = actionConst,
+                    dataUri = sampleUri,
+                    details = listOf(
+                        "Komut" to ".i${facet.token}",
+                        "Kategori" to category,
+                        "Android Action" to actionConst
+                    ) + if (sampleUri != null) listOf("URI Şablonu" to sampleUri) else emptyList(),
+                    primaryActionLabel = "Intent'i Çalıştır"
+                )
+            }
+    }
+
+    private fun intentFacetMeta(facet: IntentActionFacet): Triple<String, String, String?> = when (facet) {
+        IntentActionFacet.VIEW -> Triple("Web & URI", Intent.ACTION_VIEW, "https://...")
+        IntentActionFacet.SHARE -> Triple("Paylaşım", Intent.ACTION_SEND, null)
+        IntentActionFacet.WEB_SEARCH -> Triple("Web & URI", Intent.ACTION_WEB_SEARCH, null)
+        IntentActionFacet.DIAL -> Triple("İletişim", Intent.ACTION_DIAL, "tel:")
+        IntentActionFacet.SMS -> Triple("İletişim", Intent.ACTION_SENDTO, "smsto:")
+        IntentActionFacet.EMAIL -> Triple("İletişim", Intent.ACTION_SENDTO, "mailto:")
+        IntentActionFacet.CAMERA -> Triple("Medya & Kamera", MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA, null)
+        IntentActionFacet.VIDEO_CAM -> Triple("Medya & Kamera", MediaStore.INTENT_ACTION_VIDEO_CAMERA, null)
+        IntentActionFacet.VOICE -> Triple("Medya & Kamera", MediaStore.Audio.Media.RECORD_SOUND_ACTION, null)
+        IntentActionFacet.MAP -> Triple("Konum", Intent.ACTION_VIEW, "geo:0,0?q=")
+        IntentActionFacet.NAVIGATE -> Triple("Konum", Intent.ACTION_VIEW, "google.navigation:q=")
+        IntentActionFacet.PLAY_STORE -> Triple("Uygulama", Intent.ACTION_VIEW, "market://search?q=")
+        IntentActionFacet.MUSIC_SEARCH -> Triple("Medya & Kamera", MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, null)
+        IntentActionFacet.CREATE_NOTE -> Triple("Üretkenlik", "com.google.android.gms.actions.CREATE_NOTE", null)
+        IntentActionFacet.SETTINGS -> Triple("Sistem", Settings.ACTION_SETTINGS, null)
+        IntentActionFacet.APP_INFO -> Triple("Uygulama", Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:")
+        IntentActionFacet.UNINSTALL -> Triple("Uygulama", Intent.ACTION_DELETE, "package:")
+        IntentActionFacet.HOME_SETTINGS -> Triple("Sistem", Settings.ACTION_HOME_SETTINGS, null)
+        IntentActionFacet.PACKAGE_LAUNCH -> Triple("Uygulama", Intent.ACTION_MAIN, null)
+        IntentActionFacet.RAW -> Triple("Sistem", "CUSTOM_INTENT", null)
+    }
+
+    private fun settingMetadata(facet: ConnectivityFacet): Pair<String, String> = when (facet) {
+        ConnectivityFacet.WIFI -> "Ağ & Bağlantı" to Settings.ACTION_WIFI_SETTINGS
+        ConnectivityFacet.INTERNET -> "Ağ & Bağlantı" to "android.settings.panel.action.INTERNET_CONNECTIVITY"
+        ConnectivityFacet.BLUETOOTH -> "Ağ & Bağlantı" to Settings.ACTION_BLUETOOTH_SETTINGS
+        ConnectivityFacet.AIRPLANE -> "Ağ & Bağlantı" to Settings.ACTION_AIRPLANE_MODE_SETTINGS
+        ConnectivityFacet.LOCATION -> "Gizlilik & Konum" to Settings.ACTION_LOCATION_SOURCE_SETTINGS
+        ConnectivityFacet.HOTSPOT -> "Ağ & Bağlantı" to Settings.ACTION_WIRELESS_SETTINGS
+        ConnectivityFacet.NFC -> "Ağ & Bağlantı" to Settings.ACTION_NFC_SETTINGS
+        ConnectivityFacet.VPN -> "Ağ & Bağlantı" to Settings.ACTION_VPN_SETTINGS
+        ConnectivityFacet.MOBILE_DATA -> "Ağ & Bağlantı" to Settings.ACTION_DATA_ROAMING_SETTINGS
+        ConnectivityFacet.SIM -> "Ağ & Bağlantı" to Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+        ConnectivityFacet.DISPLAY -> "Cihaz & Donanım" to Settings.ACTION_DISPLAY_SETTINGS
+        ConnectivityFacet.SOUND -> "Bildirim & Ses" to Settings.ACTION_SOUND_SETTINGS
+        ConnectivityFacet.BATTERY -> "Cihaz & Donanım" to Intent.ACTION_POWER_USAGE_SUMMARY
+        ConnectivityFacet.BATTERY_SAVER -> "Cihaz & Donanım" to Settings.ACTION_BATTERY_SAVER_SETTINGS
+        ConnectivityFacet.STORAGE -> "Cihaz & Donanım" to Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+        ConnectivityFacet.NOTIFICATIONS -> "Bildirim & Ses" to "android.settings.ALL_APPS_NOTIFICATION_SETTINGS"
+        ConnectivityFacet.NOTIFICATION_HISTORY -> "Bildirim & Ses" to "android.settings.NOTIFICATION_HISTORY"
+        ConnectivityFacet.DND -> "Bildirim & Ses" to Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
+        ConnectivityFacet.SECURITY -> "Gizlilik & Konum" to Settings.ACTION_SECURITY_SETTINGS
+        ConnectivityFacet.PRIVACY -> "Gizlilik & Konum" to Settings.ACTION_PRIVACY_SETTINGS
+        ConnectivityFacet.LANGUAGE -> "Sistem" to Settings.ACTION_LOCALE_SETTINGS
+        ConnectivityFacet.DATE_TIME -> "Sistem" to Settings.ACTION_DATE_SETTINGS
+        ConnectivityFacet.APPS_MANAGE -> "Uygulama" to Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS
+        ConnectivityFacet.DEFAULT_APPS -> "Uygulama" to Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+        ConnectivityFacet.KEYBOARD -> "Sistem" to Settings.ACTION_INPUT_METHOD_SETTINGS
+        ConnectivityFacet.DEVELOPER -> "Sistem" to Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+        ConnectivityFacet.ABOUT_DEVICE -> "Cihaz & Donanım" to Settings.ACTION_DEVICE_INFO_SETTINGS
+        ConnectivityFacet.ACCESSIBILITY -> "Sistem" to Settings.ACTION_ACCESSIBILITY_SETTINGS
+        ConnectivityFacet.CAST -> "Cihaz & Donanım" to Settings.ACTION_CAST_SETTINGS
+        ConnectivityFacet.ACCOUNTS -> "Sistem" to Settings.ACTION_SYNC_SETTINGS
+        ConnectivityFacet.PRINT -> "Cihaz & Donanım" to Settings.ACTION_PRINT_SETTINGS
+        ConnectivityFacet.GENERAL_SETTINGS -> "Sistem" to Settings.ACTION_SETTINGS
+    }
+
+    private fun resolveHandlers(context: Context, action: String, dataUri: String?): List<String> {
+        return runCatching {
+            val probe = Intent(action).apply {
+                if (!dataUri.isNullOrBlank() && !dataUri.endsWith("...")) {
+                    val safeUri = when {
+                        dataUri.endsWith(":") -> Uri.parse("${dataUri}0")
+                        dataUri.endsWith("=") -> Uri.parse("${dataUri}test")
+                        else -> Uri.parse(dataUri)
+                    }
+                    data = safeUri
+                }
+            }
+            val pm = context.packageManager
+            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            list.mapNotNull { it.loadLabel(pm)?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                .distinct()
+                .take(4)
+        }.getOrDefault(emptyList())
+    }
+}

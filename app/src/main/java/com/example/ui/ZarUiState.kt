@@ -1,0 +1,155 @@
+package com.example.ui
+
+import androidx.compose.ui.graphics.ImageBitmap
+import com.example.data.BackupImportPreview
+import com.example.data.CommandHistoryEntity
+import com.example.data.CustomCommandEntity
+import com.example.data.MountedFolderEntity
+import com.example.data.QuickNoteEntity
+import com.example.data.ZarPreferences
+import com.example.grammar.CalcResult
+import com.example.grammar.CommandPlan
+import com.example.grammar.ProactivePrediction
+import com.example.preview.FilePreviewContent
+import com.example.server.LocalShareSession
+import com.example.system.AppShortcutAction
+import com.example.system.CapabilityAuditItem
+import com.example.system.ContactEntry
+import com.example.system.DeviceTelemetry
+import com.example.system.InstalledApp
+import com.example.system.OsCreatureItem
+import com.example.system.PermissionAuditSnapshot
+import com.example.system.SafFileItem
+
+enum class ZarScreen { HOME, STUDIO }
+
+sealed class UniversalMatch {
+    abstract val id: String
+    abstract val displayTitle: String
+    abstract val score: Double
+    abstract val isStartsWith: Boolean
+    abstract val isFrequent: Boolean
+    abstract val isNew: Boolean
+
+    data class AppMatch(
+        val app: InstalledApp,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "app:${app.packageName}"
+        override val displayTitle: String = app.label
+    }
+
+    data class ContactMatch(
+        val contact: ContactEntry,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "contact:${contact.id}"
+        override val displayTitle: String = contact.displayName
+    }
+
+    data class MacroMatch(
+        val command: CustomCommandEntity,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "macro:${command.trigger}"
+        override val displayTitle: String = command.trigger
+    }
+
+    data class ShortcutMatch(
+        val appLabel: String,
+        val shortcut: AppShortcutAction,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "shortcut:${shortcut.packageName}:${shortcut.id}"
+        override val displayTitle: String = "$appLabel · ${shortcut.shortLabel}"
+    }
+}
+
+sealed class InlineFeedbackCard {
+    data class StatusBanner(
+        val message: String,
+        val isError: Boolean = false,
+        val actionLabel: String? = null,
+        val actionCommand: String? = null
+    ) : InlineFeedbackCard()
+
+    data class TelemetryCard(val telemetry: DeviceTelemetry) : InlineFeedbackCard()
+
+    data class QrCard(
+        val title: String,
+        val content: String,
+        val bitmap: ImageBitmap
+    ) : InlineFeedbackCard()
+
+    data class NotesCard(val notes: List<QuickNoteEntity>) : InlineFeedbackCard()
+
+    data class ClipboardCard(val text: String) : InlineFeedbackCard()
+
+    data class HistoryCard(val items: List<CommandHistoryEntity>) : InlineFeedbackCard()
+
+    data class PermissionsCard(val snapshot: PermissionAuditSnapshot) : InlineFeedbackCard()
+
+    data class GrammarRulesCard(val rules: List<CustomCommandEntity>) : InlineFeedbackCard()
+
+    data object HelpCard : InlineFeedbackCard()
+}
+
+sealed class ZarUiEvent {
+    data object RequestContactsPermission : ZarUiEvent()
+    data object RequestRoleHome : ZarUiEvent()
+    data object OpenAppPermissionSettings : ZarUiEvent()
+    data object OpenDndPolicySettings : ZarUiEvent()
+    data object LaunchMountFolderPicker : ZarUiEvent()
+    data object LaunchFilePicker : ZarUiEvent()
+    data object LaunchPhotoPicker : ZarUiEvent()
+    data object LaunchExportJsonPicker : ZarUiEvent()
+    data object LaunchImportJsonPicker : ZarUiEvent()
+}
+
+data class ZarUiState(
+    val currentScreen: ZarScreen = ZarScreen.HOME,
+    val inputText: String = "",
+    val commandPlan: CommandPlan? = null,
+    val prediction: ProactivePrediction = ProactivePrediction("", null, emptyList(), emptyList()),
+    val selectedIndex: Int = 0,
+    val calcResult: CalcResult? = null,
+    val universalMatches: List<UniversalMatch> = emptyList(),
+    val fileMatches: List<SafFileItem> = emptyList(),
+    val contactActionMatches: List<ContactEntry> = emptyList(),
+    val osCreatureMatches: List<OsCreatureItem> = emptyList(),
+    val isIndexingFiles: Boolean = false,
+    val telemetry: DeviceTelemetry? = null,
+    val feedbackCard: InlineFeedbackCard? = null,
+    val wifiSession: LocalShareSession = LocalShareSession(),
+    val activePreviewFile: SafFileItem? = null,
+    val activeCreaturePreview: OsCreatureItem? = null,
+    val previewContent: FilePreviewContent = FilePreviewContent.Loading,
+    val isPreviewFullScreen: Boolean = false,
+    val fileActionMenuTarget: SafFileItem? = null,
+    val moveDialogFile: SafFileItem? = null,
+    val deleteConfirmFile: SafFileItem? = null,
+    val backupImportPreview: BackupImportPreview? = null,
+    val hasContactsPermission: Boolean = false,
+    val permissionAudit: PermissionAuditSnapshot = PermissionAuditSnapshot(),
+    val pendingPermissionDialog: CapabilityAuditItem? = null,
+    val mountedFolders: List<MountedFolderEntity> = emptyList(),
+    val customCommands: List<CustomCommandEntity> = emptyList(),
+    val quickNotes: List<QuickNoteEntity> = emptyList(),
+    val recentHistory: List<CommandHistoryEntity> = emptyList(),
+    val preferences: ZarPreferences = ZarPreferences(),
+    val installedAppCount: Int = 0,
+    val indexedFileCount: Int = 0,
+    val contactCount: Int = 0
+)
