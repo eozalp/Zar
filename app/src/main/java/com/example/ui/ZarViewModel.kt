@@ -23,6 +23,9 @@ import com.example.grammar.PowerActionFacet
 import com.example.grammar.ProactiveSuggester
 import com.example.grammar.RuleCliAction
 import com.example.grammar.RuleValidationResult
+import com.example.grammar.SmartActionCommand
+import com.example.grammar.SmartInputEngine
+import com.example.grammar.SmartSuggestedAction
 import com.example.grammar.SortFacet
 import com.example.grammar.ThemeActionFacet
 import com.example.grammar.TimeKindFacet
@@ -31,6 +34,7 @@ import com.example.grammar.UserGrammarEngine
 import com.example.grammar.UserGrammarRule
 import com.example.grammar.VolumeActionFacet
 import com.example.grammar.VolumeChannelFacet
+import com.example.grammar.WebKindFacet
 import com.example.grammar.ZarTokenizer
 import com.example.preview.FilePreviewContent
 import com.example.preview.FilePreviewLoader
@@ -51,6 +55,10 @@ import com.example.system.SafFileBridge
 import com.example.system.SafFileItem
 import com.example.system.ZarCapability
 import com.example.ui.theme.ZarThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,6 +67,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.util.Locale
 
@@ -83,12 +92,25 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<ZarUiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<ZarUiEvent> = _events.asSharedFlow()
 
+    @Volatile
     private var installedApps: List<InstalledApp> = emptyList()
+    @Volatile
     private var contacts: List<ContactEntry> = emptyList()
+    @Volatile
     private var indexedFiles: List<SafFileItem> = emptyList()
+    @Volatile
     private var usageMap: Map<String, UsageStatEntity> = emptyMap()
+    @Volatile
+    private var cachedUsageBoosts: Map<String, Double> = emptyMap()
+    @Volatile
     private var customCommandsCache: List<CustomCommandEntity> = emptyList()
+    @Volatile
+    private var cachedUserGrammarRules: List<UserGrammarRule> = emptyList()
     private var lastAuditActivity: WeakReference<Activity>? = null
+
+    private var suggestionJob: Job? = null
+    private var reindexJob: Job? = null
+    private var creaturePreviewJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -102,6 +124,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.customCommands.collect { list ->
                 customCommandsCache = list
+                cachedUserGrammarRules = list
+                    .filter { UserGrammarEngine.isDotGrammarTrigger(it.trigger) }
+                    .map { UserGrammarRule(it.trigger, it.expansion, it.description) }
                 _uiState.update { state ->
                     state.copy(
                         customCommands = list,
@@ -112,13 +137,18 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         } else state.feedbackCard
                     )
                 }
-                recomputeSuggestions(_uiState.value.inputText)
+                if (_uiState.value.inputText.isNotBlank()) {
+                    recomputeSuggestions(_uiState.value.inputText)
+                }
             }
         }
         viewModelScope.launch {
             repository.usageStats.collect { stats ->
                 usageMap = stats.associateBy { it.targetKey }
-                recomputeSuggestions(_uiState.value.inputText)
+                cachedUsageBoosts = usageMap.mapValues { ZarRepository.computeAdaptiveScore(it.value) }
+                if (_uiState.value.inputText.isNotBlank()) {
+                    recomputeSuggestions(_uiState.value.inputText)
+                }
             }
         }
         viewModelScope.launch {
@@ -140,8 +170,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.preferences.collect { prefs ->
+                val prevAsked = _uiState.value.preferences.contactsPermissionAskedBefore
                 _uiState.update { it.copy(preferences = prefs) }
-                refreshPermissions()
+                if (prevAsked != prefs.contactsPermissionAskedBefore) {
+                    refreshPermissions()
+                }
             }
         }
         viewModelScope.launch {
@@ -153,12 +186,16 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshSystemData() {
         viewModelScope.launch {
-            installedApps = appBridge.loadInstalledApps()
             val hasContacts = contactsBridge.hasPermission()
-            if (hasContacts) {
-                contacts = contactsBridge.loadContacts()
+            val (loadedApps, loadedContacts, telemetry) = coroutineScope {
+                val appsDeferred = async { appBridge.loadInstalledApps() }
+                val contactsDeferred = async { if (hasContacts) contactsBridge.loadContacts() else contacts }
+                val telemetryDeferred = async { hardwareBridge.readTelemetryAsync(forceRefresh = true) }
+                Triple(appsDeferred.await(), contactsDeferred.await(), telemetryDeferred.await())
             }
-            val telemetry = hardwareBridge.readTelemetry()
+            installedApps = loadedApps
+            contacts = loadedContacts
+
             val audit = permissionManager.auditAll(
                 activity = lastAuditActivity?.get(),
                 mountedFolders = _uiState.value.mountedFolders,
@@ -176,7 +213,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     } else it.feedbackCard
                 )
             }
-            recomputeSuggestions(_uiState.value.inputText)
+            if (_uiState.value.inputText.isNotBlank()) {
+                recomputeSuggestions(_uiState.value.inputText)
+            }
         }
     }
 
@@ -188,7 +227,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             refreshSystemData()
         } else {
             viewModelScope.launch {
-                val telemetry = hardwareBridge.readTelemetry()
+                val telemetry = hardwareBridge.readTelemetryAsync(forceRefresh = false)
                 _uiState.update { it.copy(telemetry = telemetry) }
             }
         }
@@ -407,16 +446,25 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onExternalFilePicked(uri: Uri) {
-        val item = fileBridge.inspectSingleUri(uri)
-        if (item != null) {
-            openFilePreview(item)
-        } else {
-            showStatus("Seçilen dosya açılamadı.", isError = true)
+        viewModelScope.launch {
+            val item = withContext(Dispatchers.IO) { fileBridge.inspectSingleUri(uri) }
+            if (item != null) {
+                openFilePreview(item)
+            } else {
+                showStatus("Seçilen dosya açılamadı.", isError = true)
+            }
         }
     }
 
     private fun reindexFiles(folders: List<MountedFolderEntity>) {
-        viewModelScope.launch {
+        reindexJob?.cancel()
+        if (folders.isEmpty()) {
+            indexedFiles = emptyList()
+            _uiState.update { it.copy(isIndexingFiles = false, indexedFileCount = 0) }
+            if (_uiState.value.inputText.isNotBlank()) recomputeSuggestions(_uiState.value.inputText)
+            return
+        }
+        reindexJob = viewModelScope.launch {
             _uiState.update { it.copy(isIndexingFiles = true) }
             indexedFiles = fileBridge.indexMountedFolders(folders)
             _uiState.update {
@@ -425,7 +473,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     indexedFileCount = indexedFiles.size
                 )
             }
-            recomputeSuggestions(_uiState.value.inputText)
+            if (_uiState.value.inputText.isNotBlank()) {
+                recomputeSuggestions(_uiState.value.inputText)
+            }
         }
     }
 
@@ -435,21 +485,25 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearInput() {
+        suggestionJob?.cancel()
         _uiState.update {
             it.copy(
                 inputText = "",
                 selectedIndex = 0,
-                feedbackCard = null
+                feedbackCard = null,
+                commandPlan = null,
+                prediction = com.example.grammar.ProactivePrediction("", null, emptyList(), emptyList()),
+                calcResult = null,
+                smartContext = null,
+                universalMatches = emptyList(),
+                fileMatches = emptyList(),
+                contactActionMatches = emptyList(),
+                osCreatureMatches = emptyList()
             )
         }
-        recomputeSuggestions("")
     }
 
-    private fun activeUserGrammarRules(): List<UserGrammarRule> {
-        return customCommandsCache
-            .filter { UserGrammarEngine.isDotGrammarTrigger(it.trigger) }
-            .map { UserGrammarRule(it.trigger, it.expansion, it.description) }
-    }
+    private fun activeUserGrammarRules(): List<UserGrammarRule> = cachedUserGrammarRules
 
     fun validateGrammarRule(trigger: String, expansion: String): RuleValidationResult {
         return UserGrammarEngine.validate(
@@ -511,7 +565,20 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openCreaturePreview(item: OsCreatureItem) {
+        creaturePreviewJob?.cancel()
         _uiState.update { it.copy(activeCreaturePreview = item) }
+        val action = item.androidAction ?: return
+        if (item.resolvedHandlers.isNotEmpty()) return
+        creaturePreviewJob = viewModelScope.launch {
+            val handlers = OsCreatureExplorer.resolveHandlersAsync(getApplication(), action, item.dataUri)
+            if (handlers.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.activeCreaturePreview?.id == item.id) {
+                        state.copy(activeCreaturePreview = state.activeCreaturePreview.copy(resolvedHandlers = handlers))
+                    } else state
+                }
+            }
+        }
     }
 
     fun previewApp(app: InstalledApp) {
@@ -523,6 +590,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissCreaturePreview() {
+        creaturePreviewJob?.cancel()
         _uiState.update { it.copy(activeCreaturePreview = null) }
     }
 
@@ -552,60 +620,94 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun recomputeSuggestions(raw: String) {
-        val userRules = activeUserGrammarRules()
-        val plan = CommutativeGrammar.parsePlan(raw, userRules)
-        val intent = plan.primary
-        val boosts = usageMap.mapValues { ZarRepository.computeAdaptiveScore(it.value) }
-
-        val universal = if (!intent.isCommandMode) {
-            buildUniversalMatches(raw.trim())
-        } else if (intent.domain == CommandDomain.APPS) {
-            buildAppCommandMatches(intent)
-        } else {
-            emptyList()
+        suggestionJob?.cancel()
+        if (raw.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    commandPlan = null,
+                    prediction = com.example.grammar.ProactivePrediction("", null, emptyList(), emptyList()),
+                    calcResult = null,
+                    smartContext = null,
+                    universalMatches = emptyList(),
+                    fileMatches = emptyList(),
+                    contactActionMatches = emptyList(),
+                    osCreatureMatches = emptyList()
+                )
+            }
+            return
         }
 
-        val files = if (intent.domain == CommandDomain.FILES) {
-            fileBridge.filterAndSort(indexedFiles, intent)
-        } else {
-            emptyList()
-        }
+        val userRules = cachedUserGrammarRules
+        val boosts = cachedUsageBoosts
+        val filesSnapshot = indexedFiles
 
-        val contactCandidates = if (
-            intent.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
-        ) {
-            searchContacts(intent.contactQuery, intent.contactFilters, intent.sort)
-        } else if (intent.pipeActions.any { it in setOf(PipeActionFacet.PIPE_SMS, PipeActionFacet.PIPE_WHATSAPP, PipeActionFacet.PIPE_TELEGRAM, PipeActionFacet.PIPE_EMAIL) }) {
-            searchContacts(intent.pipeTargetQuery.orEmpty(), intent.contactFilters, intent.sort)
-        } else {
-            emptyList()
-        }
+        suggestionJob = viewModelScope.launch(Dispatchers.Default) {
+            val plan = CommutativeGrammar.parsePlan(raw, userRules)
+            val intent = plan.primary
 
-        val osCreatures = when (intent.domain) {
-            CommandDomain.INTENT -> OsCreatureExplorer.queryIntentCreatures(getApplication(), intent)
-            CommandDomain.CONNECTIVITY -> OsCreatureExplorer.querySettingCreatures(getApplication(), intent)
-            else -> emptyList()
-        }
+            val smartContext = if (!intent.isCommandMode) {
+                SmartInputEngine.analyze(
+                    rawInput = raw,
+                    contacts = contacts,
+                    installedApps = installedApps,
+                    hasCalcResult = intent.calcResult != null
+                )
+            } else {
+                null
+            }
 
-        val prediction = ProactiveSuggester.predict(
-            rawInput = raw,
-            plan = plan,
-            topUniversalSuggestionLabel = universal.firstOrNull()?.displayTitle,
-            topContactName = contactCandidates.firstOrNull()?.displayName,
-            usageBoosts = boosts,
-            userGrammarRules = userRules
-        )
+            val universal = if (!intent.isCommandMode) {
+                buildUniversalMatches(raw.trim())
+            } else if (intent.domain == CommandDomain.APPS) {
+                buildAppCommandMatches(intent)
+            } else {
+                emptyList()
+            }
 
-        _uiState.update {
-            it.copy(
-                commandPlan = plan,
-                prediction = prediction,
-                calcResult = intent.calcResult,
-                universalMatches = universal,
-                fileMatches = files,
-                contactActionMatches = contactCandidates,
-                osCreatureMatches = osCreatures
+            val files = if (intent.domain == CommandDomain.FILES) {
+                fileBridge.filterAndSort(filesSnapshot, intent)
+            } else {
+                emptyList()
+            }
+
+            val contactCandidates = if (
+                intent.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
+            ) {
+                searchContacts(intent.contactQuery, intent.contactFilters, intent.sort)
+            } else if (intent.pipeActions.any { it in setOf(PipeActionFacet.PIPE_SMS, PipeActionFacet.PIPE_WHATSAPP, PipeActionFacet.PIPE_TELEGRAM, PipeActionFacet.PIPE_EMAIL) }) {
+                searchContacts(intent.pipeTargetQuery.orEmpty(), intent.contactFilters, intent.sort)
+            } else {
+                emptyList()
+            }
+
+            val osCreatures = when (intent.domain) {
+                CommandDomain.INTENT -> OsCreatureExplorer.queryIntentCreatures(null, intent)
+                CommandDomain.CONNECTIVITY -> OsCreatureExplorer.querySettingCreatures(null, intent)
+                else -> emptyList()
+            }
+
+            val prediction = ProactiveSuggester.predict(
+                rawInput = raw,
+                plan = plan,
+                topUniversalSuggestionLabel = universal.firstOrNull()?.displayTitle,
+                topContactName = contactCandidates.firstOrNull()?.displayName,
+                usageBoosts = boosts,
+                userGrammarRules = userRules
             )
+
+            _uiState.update { current ->
+                if (current.inputText != raw) current
+                else current.copy(
+                    commandPlan = plan,
+                    prediction = prediction,
+                    calcResult = intent.calcResult,
+                    smartContext = smartContext,
+                    universalMatches = universal,
+                    fileMatches = files,
+                    contactActionMatches = contactCandidates,
+                    osCreatureMatches = osCreatures
+                )
+            }
         }
     }
 
@@ -827,7 +929,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             if (messages.isNotEmpty() && plan.isMultiStep) {
                 showStatus(messages.joinToString(" · "))
             }
-            _uiState.update { it.copy(telemetry = hardwareBridge.readTelemetry()) }
+            val telemetry = hardwareBridge.readTelemetryAsync(forceRefresh = false)
+            _uiState.update { it.copy(telemetry = telemetry) }
         }
     }
 
@@ -875,8 +978,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 2. Universal mode -> launch selected item or web/url
+        // 2. Universal mode -> smart context primary action, selected match, or web/url
         if (!intent.isCommandMode) {
+            val smartPrimary = _uiState.value.smartContext?.primaryAction
+                ?: SmartInputEngine.analyze(intent.raw, contacts, installedApps, hasCalcResult = false)?.primaryAction
+            if (smartPrimary != null) {
+                executeSmartCommand(smartPrimary.command)
+                return smartPrimary.label
+            }
             val matches = _uiState.value.universalMatches
             val selected = matches.getOrNull(_uiState.value.selectedIndex) ?: matches.firstOrNull()
             if (selected != null) {
@@ -1505,7 +1614,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val action = intent.pipeActions.firstOrNull()
         return when (action) {
             PipeActionFacet.STATUS, null -> {
-                val t = hardwareBridge.readTelemetry()
+                val t = hardwareBridge.readTelemetryAsync(forceRefresh = true)
                 when {
                     PipeActionFacet.COPY in intent.pipeActions -> {
                         hardwareBridge.copyToClipboard("Cihaz Durumu", t.toSummaryText())
@@ -1518,7 +1627,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         showQr("Cihaz Durumu", t.toSummaryText())
                     }
                     else -> {
-                        _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
+                        _uiState.update { it.copy(telemetry = t, feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
                     }
                 }
                 "Durum"
@@ -1562,7 +1671,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             else -> {
-                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.TelemetryCard(hardwareBridge.readTelemetry())) }
+                val t = hardwareBridge.readTelemetryAsync(forceRefresh = true)
+                _uiState.update { it.copy(telemetry = t, feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
                 null
             }
         }
@@ -1625,6 +1735,108 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Direct Interactive Actions from UI ---
+
+    fun executeSmartAction(action: SmartSuggestedAction) {
+        viewModelScope.launch {
+            val raw = _uiState.value.inputText.trim()
+            if (raw.isNotBlank()) repository.addHistory(raw)
+            executeSmartCommand(action.command)
+        }
+    }
+
+    private suspend fun executeSmartCommand(command: SmartActionCommand) {
+        when (command) {
+            is SmartActionCommand.Dial -> {
+                contactsBridge.dial(command.phone)
+                showStatus("Arama ekranı açıldı: ${command.phone}")
+            }
+            is SmartActionCommand.SendSms -> {
+                contactsBridge.sendSms(command.phone, command.body)
+                showStatus("SMS hazırlandı: ${command.phone}")
+            }
+            is SmartActionCommand.OpenWhatsApp -> {
+                contactsBridge.openWhatsApp(command.phone, command.body)
+                showStatus("WhatsApp açıldı: ${command.phone}")
+            }
+            is SmartActionCommand.OpenTelegram -> {
+                contactsBridge.openTelegram(command.target, command.body)
+                showStatus("Telegram açıldı: ${command.target}")
+            }
+            is SmartActionCommand.InsertContact -> {
+                contactsBridge.insertContact(command.name, command.phone, command.email)
+                showStatus("Yeni kişi ekleme ekranı açıldı")
+            }
+            is SmartActionCommand.ViewContact -> {
+                repository.recordUsage("contact:${command.contact.id}")
+                contactsBridge.viewContactCard(command.contact)
+            }
+            is SmartActionCommand.SendEmail -> {
+                contactsBridge.sendEmail(command.address, command.subject)
+                showStatus("E-posta hazırlandı: ${command.address}")
+            }
+            is SmartActionCommand.OpenUrl -> {
+                val ok = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(command.url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    getApplication<Application>().startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (ok) {
+                    showStatus("Açıldı: ${command.url}")
+                } else {
+                    showStatus("Bağlantıyı açacak uygulama bulunamadı", isError = true)
+                }
+            }
+            is SmartActionCommand.OpenWebSearch -> {
+                hardwareBridge.openWeb(command.kind, command.query)
+                showStatus("${command.kind.label}: ${command.query}")
+            }
+            is SmartActionCommand.SetAlarm -> {
+                hardwareBridge.setAlarm(command.hour, command.minute, command.label)
+                showStatus(String.format(Locale.US, "Alarm hazırlanıyor: %02d:%02d", command.hour, command.minute))
+            }
+            is SmartActionCommand.SetTimer -> {
+                hardwareBridge.setTimer(command.seconds, command.label)
+                showStatus("Zamanlayıcı başlatıldı")
+            }
+            is SmartActionCommand.CreateCalendarEvent -> {
+                hardwareBridge.createCalendarEvent(command.title, command.tomorrow, command.hour, command.minute)
+                showStatus("Takvim etkinliği hazırlandı: ${command.title}")
+            }
+            is SmartActionCommand.LaunchPackage -> {
+                val app = installedApps.firstOrNull { it.packageName == command.packageName }
+                if (app != null) {
+                    launchApp(app)
+                } else {
+                    appBridge.openInPlayStore(command.packageName)
+                }
+            }
+            is SmartActionCommand.OpenAppInfo -> {
+                appBridge.openAppInfo(command.packageName)
+            }
+            is SmartActionCommand.OpenPlayStore -> {
+                if (command.isExactPackage) {
+                    appBridge.openInPlayStore(command.packageNameOrQuery)
+                } else {
+                    hardwareBridge.openWeb(WebKindFacet.PLAY_STORE, command.packageNameOrQuery)
+                }
+            }
+            is SmartActionCommand.CopyText -> {
+                copyText(command.text, command.toastMessage)
+            }
+            is SmartActionCommand.ShareText -> {
+                hardwareBridge.shareText(command.text, command.title)
+            }
+            is SmartActionCommand.ShowQr -> {
+                showQr(command.title, command.content)
+            }
+            is SmartActionCommand.SaveNote -> {
+                repository.addNote(command.content)
+                showStatus("Nota kaydedildi: ${command.content}")
+            }
+        }
+    }
 
     fun launchUniversalMatch(match: UniversalMatch) {
         viewModelScope.launch {
@@ -1889,7 +2101,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleTorchDirect() {
         hardwareBridge.toggleTorch().fold(
             onSuccess = { on ->
-                _uiState.update { it.copy(telemetry = hardwareBridge.readTelemetry()) }
+                viewModelScope.launch {
+                    val t = hardwareBridge.readTelemetryAsync(forceRefresh = true)
+                    _uiState.update { it.copy(telemetry = t) }
+                }
                 showStatus(if (on) "El feneri açıldı" else "El feneri kapatıldı")
             },
             onFailure = { e -> showStatus(e.localizedMessage ?: "El feneri açılamadı", isError = true) }
@@ -1906,13 +2121,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showQr(title: String, content: String) {
-        val bmp = QrCodeGenerator.generate(content)
-        if (bmp != null) {
-            _uiState.update {
-                it.copy(feedbackCard = InlineFeedbackCard.QrCard(title, content, bmp))
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) { QrCodeGenerator.generate(content) }
+            if (bmp != null) {
+                _uiState.update {
+                    it.copy(feedbackCard = InlineFeedbackCard.QrCard(title, content, bmp))
+                }
+            } else {
+                showStatus("QR kod üretilemedi.", isError = true)
             }
-        } else {
-            showStatus("QR kod üretilemedi.", isError = true)
         }
     }
 
@@ -2053,6 +2270,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        wifiServer.stop()
+        suggestionJob?.cancel()
+        reindexJob?.cancel()
+        creaturePreviewJob?.cancel()
+        wifiServer.destroy()
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import com.example.data.BackupImportPreview
 import com.example.data.CommandHistoryEntity
@@ -10,6 +11,7 @@ import com.example.data.ZarPreferences
 import com.example.grammar.CalcResult
 import com.example.grammar.CommandPlan
 import com.example.grammar.ProactivePrediction
+import com.example.grammar.SmartContextSuggestion
 import com.example.preview.FilePreviewContent
 import com.example.server.LocalShareSession
 import com.example.system.AppShortcutAction
@@ -23,6 +25,7 @@ import com.example.system.SafFileItem
 
 enum class ZarScreen { HOME, STUDIO }
 
+@Immutable
 sealed class UniversalMatch {
     abstract val id: String
     abstract val displayTitle: String
@@ -77,6 +80,7 @@ sealed class UniversalMatch {
     }
 }
 
+@Immutable
 sealed class InlineFeedbackCard {
     data class StatusBanner(
         val message: String,
@@ -118,6 +122,7 @@ sealed class ZarUiEvent {
     data object LaunchImportJsonPicker : ZarUiEvent()
 }
 
+@Immutable
 data class ZarUiState(
     val currentScreen: ZarScreen = ZarScreen.HOME,
     val inputText: String = "",
@@ -125,6 +130,7 @@ data class ZarUiState(
     val prediction: ProactivePrediction = ProactivePrediction("", null, emptyList(), emptyList()),
     val selectedIndex: Int = 0,
     val calcResult: CalcResult? = null,
+    val smartContext: SmartContextSuggestion? = null,
     val universalMatches: List<UniversalMatch> = emptyList(),
     val fileMatches: List<SafFileItem> = emptyList(),
     val contactActionMatches: List<ContactEntry> = emptyList(),

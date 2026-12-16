@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -98,6 +97,10 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM", Locale.getDefault())
+}
+
 /**
  * Borderless, ultra-clean result row designed to sit effortlessly on an open canvas
  * without stacking heavy card boxes or redundant metadata.
@@ -113,11 +116,7 @@ fun UniversalMatchRow(
     onLongPressPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
-        else Color.Transparent,
-        label = "matchRowBg"
-    )
+    val bgColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
 
     Column(
         modifier = modifier
@@ -363,7 +362,7 @@ fun GestureFileRow(
     var dragOffsetX by remember(file.documentUri) { mutableFloatStateOf(0f) }
 
     val dateStr = remember(file.lastModified) {
-        SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(file.lastModified))
+        shortDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
     }
 
     Box(
@@ -495,7 +494,7 @@ fun WifiShareLiveCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Wi-Fi Yayını", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "${session.files.size} dosya · ${if (session.useHttps) "HTTPS" else "HTTP"}",
+                        text = "${session.files.size} dosya · ${if (session.useHttps) "HTTPS" else "HTTP"} · 15 dk boşta kapanır",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

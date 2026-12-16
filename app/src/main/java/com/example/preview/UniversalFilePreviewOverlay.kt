@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -82,7 +82,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
@@ -91,6 +95,10 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val previewHeaderDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault())
+}
 
 @Composable
 fun UniversalFilePreviewOverlay(
@@ -151,7 +159,7 @@ fun UniversalFilePreviewOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                     val dateText = remember(file.lastModified) {
-                        SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()).format(Date(file.lastModified))
+                        previewHeaderDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
                     }
                     Text(
                         text = "${file.formattedSize} · ${file.folderLabel} · $dateText",
@@ -383,8 +391,16 @@ private fun ZoomableImagePreview(content: FilePreviewContent.ImageContent) {
             },
         contentAlignment = Alignment.Center
     ) {
+        val context = LocalContext.current
+        val imageRequest = remember(content.file.documentUri) {
+            ImageRequest.Builder(context)
+                .data(content.file.documentUri)
+                .size(2048, 2048)
+                .crossfade(false)
+                .build()
+        }
         AsyncImage(
-            model = content.file.documentUri,
+            model = imageRequest,
             contentDescription = content.file.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier
@@ -507,6 +523,22 @@ private fun ZoomablePdfPreview(
 
 @Composable
 private fun VideoPreviewPlayer(content: FilePreviewContent.VideoContent) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    DisposableEffect(lifecycleOwner, videoViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                runCatching { videoViewRef?.pause() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -524,7 +556,12 @@ private fun VideoPreviewPlayer(content: FilePreviewContent.VideoContent) {
                         mp.isLooping = false
                         start()
                     }
+                    videoViewRef = this
                 }
+            },
+            onRelease = { view ->
+                runCatching { view.stopPlayback() }
+                if (videoViewRef === view) videoViewRef = null
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -553,36 +590,55 @@ private fun VideoPreviewPlayer(content: FilePreviewContent.VideoContent) {
 @Composable
 private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
     val context = LocalContext.current
-    var isPlaying by remember { mutableStateOf(false) }
-    var positionMs by remember { mutableIntStateOf(0) }
-    var durationMs by remember { mutableIntStateOf(content.durationMs.toInt().coerceAtLeast(1)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isPrepared by remember(content.file.documentUri) { mutableStateOf(false) }
+    var isPlaying by remember(content.file.documentUri) { mutableStateOf(false) }
+    var positionMs by remember(content.file.documentUri) { mutableIntStateOf(0) }
+    var durationMs by remember(content.file.documentUri) { mutableIntStateOf(content.durationMs.toInt().coerceAtLeast(1)) }
+    var mediaPlayer by remember(content.file.documentUri) { mutableStateOf<MediaPlayer?>(null) }
 
-    val mediaPlayer = remember(content.file.documentUri) {
-        runCatching {
+    DisposableEffect(content.file.documentUri, lifecycleOwner) {
+        val mp = runCatching {
             MediaPlayer().apply {
                 setDataSource(context, content.file.documentUri)
-                prepare()
-                durationMs = duration.coerceAtLeast(1)
+                setOnPreparedListener { prepared ->
+                    durationMs = prepared.duration.coerceAtLeast(1)
+                    isPrepared = true
+                }
+                setOnCompletionListener {
+                    isPlaying = false
+                    positionMs = 0
+                }
+                prepareAsync()
             }
         }.getOrNull()
-    }
+        mediaPlayer = mp
 
-    DisposableEffect(mediaPlayer) {
-        onDispose {
-            runCatching {
-                mediaPlayer?.stop()
-                mediaPlayer?.release()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && isPlaying) {
+                runCatching { mp?.pause() }
+                isPlaying = false
             }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching {
+                mp?.stop()
+                mp?.release()
+            }
+            mediaPlayer = null
         }
     }
 
     LaunchedEffect(isPlaying, mediaPlayer) {
         while (isPlaying && mediaPlayer != null) {
-            positionMs = runCatching { mediaPlayer.currentPosition }.getOrDefault(positionMs)
-            if (runCatching { !mediaPlayer.isPlaying }.getOrDefault(true)) {
+            positionMs = runCatching { mediaPlayer?.currentPosition ?: positionMs }.getOrDefault(positionMs)
+            if (runCatching { mediaPlayer?.isPlaying != true }.getOrDefault(true)) {
                 isPlaying = false
             }
-            delay(250)
+            delay(500)
         }
     }
 
@@ -642,6 +698,7 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
         Spacer(Modifier.height(16.dp))
         FilledTonalIconButton(
             onClick = {
+                if (!isPrepared) return@FilledTonalIconButton
                 mediaPlayer?.let { mp ->
                     if (isPlaying) {
                         mp.pause()
@@ -652,6 +709,7 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
                     }
                 }
             },
+            enabled = isPrepared,
             modifier = Modifier.size(64.dp)
         ) {
             Icon(
@@ -670,7 +728,6 @@ private fun ZoomableTextCodePreview(
     onCopy: () -> Unit
 ) {
     var fontSizeSp by remember { mutableFloatStateOf(13.5f) }
-    val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
 
     Column(
@@ -694,13 +751,13 @@ private fun ZoomableTextCodePreview(
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
             ) {
-                Column(
+                LazyColumn(
                     modifier = Modifier
-                        .verticalScroll(vScroll)
+                        .fillMaxSize()
                         .horizontalScroll(hScroll)
                         .padding(12.dp)
                 ) {
-                    content.csvRows.forEachIndexed { rowIdx, row ->
+                    itemsIndexed(content.csvRows) { rowIdx, row ->
                         Row(
                             modifier = Modifier
                                 .background(
@@ -738,13 +795,13 @@ private fun ZoomableTextCodePreview(
                     .padding(bottom = 8.dp)
             ) {
                 val lines = remember(content.text) { content.text.lines() }
-                Column(
+                LazyColumn(
                     modifier = Modifier
-                        .verticalScroll(vScroll)
+                        .fillMaxSize()
                         .horizontalScroll(hScroll)
                         .padding(14.dp)
                 ) {
-                    lines.forEachIndexed { index, line ->
+                    itemsIndexed(lines) { index, line ->
                         Row {
                             Text(
                                 text = String.format(Locale.US, "%3d ", index + 1),

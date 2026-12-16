@@ -117,8 +117,8 @@ class FilePreviewLoader(private val context: Context) {
                 val safeIndex = requestedPage.coerceIn(0, count - 1)
                 renderer.openPage(safeIndex).use { page ->
                     val scale = 2
-                    val width = (page.width * scale).coerceAtMost(2048)
-                    val height = (page.height * scale).coerceAtMost(2800)
+                    val width = (page.width * scale).coerceAtMost(1600)
+                    val height = (page.height * scale).coerceAtMost(2200)
                     val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(bmp)
                     canvas.drawColor(Color.WHITE)
@@ -215,7 +215,7 @@ class FilePreviewLoader(private val context: Context) {
         var total = 0
         context.contentResolver.openInputStream(file.documentUri)?.use { input ->
             ZipInputStream(input).use { zis ->
-                while (true) {
+                while (total < 2_000) {
                     val entry = zis.nextEntry ?: break
                     total++
                     if (entries.size < 200) {

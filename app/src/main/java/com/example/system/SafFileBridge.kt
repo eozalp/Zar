@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.runtime.Immutable
 import com.example.data.MountedFolderEntity
 import com.example.grammar.CommutativeIntent
 import com.example.grammar.FileFilterFacet
@@ -15,6 +16,7 @@ import java.util.Locale
 
 enum class FileCategory { IMAGE, VIDEO, AUDIO, PDF, TEXT_CODE, ARCHIVE, OTHER }
 
+@Immutable
 data class SafFileItem(
     val documentId: String,
     val treeUri: Uri,
@@ -26,7 +28,8 @@ data class SafFileItem(
     val lastModified: Long,
     val folderLabel: String,
     val extension: String,
-    val category: FileCategory
+    val category: FileCategory,
+    val normalizedFolderLabel: String = ZarTokenizer.normalize(folderLabel)
 ) {
     val formattedSize: String
         get() = formatBytes(sizeBytes)
@@ -180,12 +183,11 @@ class SafFileBridge(private val context: Context) {
             }
         }
 
-        // Apply free text search terms (matches filename, extension, or folder label)
+        // Apply free text search terms (matches filename, extension, or pre-normalized folder label)
         val queryWords = intent.freeWords.map { ZarTokenizer.normalize(it) }.filter { it.isNotBlank() }
         if (queryWords.isNotEmpty()) {
             seq = seq.filter { file ->
-                val normFolder = ZarTokenizer.normalize(file.folderLabel)
-                queryWords.all { q -> file.normalizedName.contains(q) || file.extension == q || normFolder.contains(q) }
+                queryWords.all { q -> file.normalizedName.contains(q) || file.extension == q || file.normalizedFolderLabel.contains(q) }
             }
         }
 

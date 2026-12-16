@@ -14,12 +14,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.grammar.ZarTokenizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class AppShortcutAction(
     val id: String,
     val packageName: String,
@@ -27,6 +29,7 @@ data class AppShortcutAction(
     val longLabel: String
 )
 
+@Immutable
 data class InstalledApp(
     val packageName: String,
     val activityName: String,
@@ -201,14 +204,24 @@ class AppBridge(private val context: Context) {
     }
 
     private fun drawableToImageBitmap(drawable: Drawable): ImageBitmap {
+        val targetSize = ICON_SIZE_PX
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
-            return drawable.bitmap.asImageBitmap()
+            val src = drawable.bitmap
+            if (src.width <= targetSize && src.height <= targetSize) {
+                return src.asImageBitmap()
+            }
+            val scaled = Bitmap.createScaledBitmap(src, targetSize, targetSize, true)
+            return scaled.asImageBitmap()
         }
-        val size = 96
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.setBounds(0, 0, targetSize, targetSize)
         drawable.draw(canvas)
         return bitmap.asImageBitmap()
+    }
+
+    companion object {
+        // 34.dp display icon * ~2.1x density -> 72px crisp bitmap (~20 KB vs ~750 KB raw launcher icons)
+        private const val ICON_SIZE_PX = 72
     }
 }

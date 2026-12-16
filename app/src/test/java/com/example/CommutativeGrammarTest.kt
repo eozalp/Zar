@@ -18,10 +18,17 @@ import com.example.grammar.ConsistencyRuleId
 import com.example.grammar.GrammarRuleKind
 import com.example.grammar.ProactiveSuggester
 import com.example.grammar.RuleCliAction
+import com.example.grammar.SmartActionCommand
+import com.example.grammar.SmartEntityKind
+import com.example.grammar.SmartInputEngine
 import com.example.grammar.UserGrammarEngine
 import com.example.grammar.UserGrammarRule
 import com.example.grammar.WebKindFacet
+import com.example.system.ContactEntry
+import com.example.system.ContactPhone
+import com.example.system.InstalledApp
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 
 class CommutativeGrammarTest {
 
@@ -337,6 +344,194 @@ class CommutativeGrammarTest {
         )
         assertTrue(liveIntentItems.isNotEmpty())
         assertEquals("https://example.com", liveIntentItems.first().dataUri)
+    }
+
+    @Test
+    fun `self signed tls context caches per ip and avoids duplicate rsa keygen`() {
+        val first = SelfSignedTlsHelper.createSslContext("192.168.1.99").getOrThrow()
+        val second = SelfSignedTlsHelper.createSslContext("192.168.1.99").getOrThrow()
+        assertTrue("Expected cached SSLContext instance reuse", first === second)
+    }
+
+    @Test
+    fun `smart input engine detects phone numbers, inline messages, and existing contacts`() {
+        // Hyphenated phone numbers must NOT be misread as subtraction by InstantCalculator
+        assertNull(InstantCalculator.evaluate("0532-123-45-67"))
+        assertNull(InstantCalculator.evaluate("+90 532 123 45 67"))
+        assertNull(InstantCalculator.evaluate("(415) 555-2671"))
+        // Real subtraction still works
+        assertEquals("409", InstantCalculator.evaluate("532 - 123")?.formattedValue)
+
+        // Standard Turkish mobile
+        val mobile = SmartInputEngine.analyze("0532 123 45 67")
+        assertNotNull(mobile)
+        assertEquals(SmartEntityKind.PHONE_NUMBER, mobile!!.kind)
+        assertEquals("0532 123 45 67", mobile.title)
+        assertEquals("TR Mobil", mobile.statusChip)
+        assertTrue(mobile.primaryAction?.command is SmartActionCommand.Dial)
+        assertTrue(mobile.actions.any { it.command is SmartActionCommand.OpenWhatsApp })
+        assertTrue(mobile.actions.any { it.command is SmartActionCommand.InsertContact })
+
+        // Hyphenated & international + call center + emergency
+        val hyphen = SmartInputEngine.analyze("0532-123-45-67")
+        assertEquals(SmartEntityKind.PHONE_NUMBER, hyphen?.kind)
+        assertEquals("0532 123 45 67", hyphen?.title)
+
+        val intl = SmartInputEngine.analyze("+90 532 123 45 67")
+        assertEquals(SmartEntityKind.PHONE_NUMBER, intl?.kind)
+        assertEquals("+90 532 123 45 67", intl?.title)
+
+        val callCenter = SmartInputEngine.analyze("444 0 333")
+        assertEquals(SmartEntityKind.PHONE_NUMBER, callCenter?.kind)
+        assertEquals("Çağrı Merkezi", callCenter?.statusChip)
+
+        val emergency = SmartInputEngine.analyze("112")
+        assertEquals(SmartEntityKind.PHONE_NUMBER, emergency?.kind)
+        assertEquals("Acil Hat", emergency?.statusChip)
+
+        // Phone + inline message promotes SMS to primary action with body
+        val inlineMsg = SmartInputEngine.analyze("05321234567 merhaba akşam görüşelim")
+        assertNotNull(inlineMsg)
+        assertEquals(SmartEntityKind.PHONE_NUMBER, inlineMsg!!.kind)
+        val smsCmd = inlineMsg.primaryAction?.command as? SmartActionCommand.SendSms
+        assertNotNull(smsCmd)
+        assertEquals("05321234567", smsCmd!!.phone)
+        assertEquals("merhaba akşam görüşelim", smsCmd.body)
+
+        // Cross-matching with user contacts shows contact name & ViewContact action
+        val contacts = listOf(
+            ContactEntry(
+                id = "1",
+                displayName = "Deniz Kaya",
+                normalizedName = "deniz kaya",
+                phones = listOf(ContactPhone("+90 532 123 45 67", "Mobil")),
+                emails = listOf("deniz@firma.com")
+            )
+        )
+        val matched = SmartInputEngine.analyze("05321234567", contacts = contacts)
+        assertNotNull(matched)
+        assertEquals("Kayıtlı Kişi", matched!!.statusChip)
+        assertTrue(matched.subtitle.contains("Deniz Kaya"))
+        assertTrue(matched.actions.any { it.command is SmartActionCommand.ViewContact })
+        assertFalse(matched.actions.any { it.command is SmartActionCommand.InsertContact })
+    }
+
+    @Test
+    fun `smart input engine understands structured entities and natural action intents`() {
+        val contacts = listOf(
+            ContactEntry(
+                id = "1",
+                displayName = "Ali Yılmaz",
+                normalizedName = "ali yilmaz",
+                phones = emptyList(),
+                emails = listOf("ali@firma.com")
+            )
+        )
+        val apps = listOf(
+            InstalledApp(
+                packageName = "com.whatsapp",
+                activityName = "com.whatsapp.Main",
+                label = "WhatsApp",
+                normalizedLabel = "whatsapp",
+                firstInstallTime = 0L,
+                icon = null
+            )
+        )
+
+        // Email + subject + contact match
+        val email = SmartInputEngine.analyze("ali@firma.com toplantı notları", contacts = contacts)
+        assertEquals(SmartEntityKind.EMAIL_ADDRESS, email?.kind)
+        assertEquals("Kayıtlı Kişi", email?.statusChip)
+        val emailCmd = email?.primaryAction?.command as? SmartActionCommand.SendEmail
+        assertEquals("ali@firma.com", emailCmd?.address)
+        assertEquals("toplantı notları", emailCmd?.subject)
+
+        // Valid vs invalid TR IBAN Mod-97
+        val validIban = SmartInputEngine.analyze("TR33 0006 1005 1978 6457 8413 26")
+        assertEquals(SmartEntityKind.IBAN, validIban?.kind)
+        assertEquals("Geçerli ✓", validIban?.statusChip)
+        assertFalse(validIban!!.isWarningStatus)
+
+        val badIban = SmartInputEngine.analyze("TR34 0006 1005 1978 6457 8413 26")
+        assertEquals(SmartEntityKind.IBAN, badIban?.kind)
+        assertTrue(badIban!!.isWarningStatus)
+
+        // GPS coordinates
+        val coords = SmartInputEngine.analyze("41.0082, 28.9784")
+        assertEquals(SmartEntityKind.COORDINATES, coords?.kind)
+        assertTrue(coords?.primaryAction?.command is SmartActionCommand.OpenUrl)
+
+        // Bare domain & LAN IP
+        val domain = SmartInputEngine.analyze("github.com/google")
+        assertEquals(SmartEntityKind.URL_OR_DOMAIN, domain?.kind)
+        assertEquals(
+            "https://github.com/google",
+            (domain?.primaryAction?.command as? SmartActionCommand.OpenUrl)?.url
+        )
+
+        val lanIp = SmartInputEngine.analyze("192.168.1.1:8080")
+        assertEquals(SmartEntityKind.LOCAL_IP, lanIp?.kind)
+        assertEquals(
+            "http://192.168.1.1:8080",
+            (lanIp?.primaryAction?.command as? SmartActionCommand.OpenUrl)?.url
+        )
+
+        // Alarm time & tomorrow calendar
+        val alarm = SmartInputEngine.analyze("07:30 uyan")
+        assertEquals(SmartEntityKind.TIME_ALARM, alarm?.kind)
+        val alarmCmd = alarm?.primaryAction?.command as? SmartActionCommand.SetAlarm
+        assertEquals(7, alarmCmd?.hour)
+        assertEquals(30, alarmCmd?.minute)
+        assertEquals("uyan", alarmCmd?.label)
+
+        val tomorrowEvent = SmartInputEngine.analyze("yarın 09:00 doktor")
+        assertEquals(SmartEntityKind.TIME_ALARM, tomorrowEvent?.kind)
+        assertTrue(tomorrowEvent?.primaryAction?.command is SmartActionCommand.CreateCalendarEvent)
+
+        // Countdown timer
+        val timer = SmartInputEngine.analyze("15 dk çay")
+        assertEquals(SmartEntityKind.DURATION_TIMER, timer?.kind)
+        val timerCmd = timer?.primaryAction?.command as? SmartActionCommand.SetTimer
+        assertEquals(900, timerCmd?.seconds)
+        assertEquals("çay", timerCmd?.label)
+
+        // HEX & RGB colors with live swatch
+        val hexColor = SmartInputEngine.analyze("#0B57D0")
+        assertEquals(SmartEntityKind.COLOR_CODE, hexColor?.kind)
+        assertEquals(0xFF0B57D0L, hexColor?.previewColorArgb)
+
+        val rgbColor = SmartInputEngine.analyze("rgb(255, 128, 0)")
+        assertEquals(SmartEntityKind.COLOR_CODE, rgbColor?.kind)
+        assertEquals("#FF8000", rgbColor?.title)
+
+        // @handle & Android package ID
+        val handle = SmartInputEngine.analyze("@zarlauncher")
+        assertEquals(SmartEntityKind.SOCIAL_HANDLE, handle?.kind)
+
+        val pkgInstalled = SmartInputEngine.analyze("com.whatsapp", installedApps = apps)
+        assertEquals(SmartEntityKind.ANDROID_PACKAGE, pkgInstalled?.kind)
+        assertEquals("Kurulu", pkgInstalled?.statusChip)
+        assertTrue(pkgInstalled?.primaryAction?.command is SmartActionCommand.LaunchPackage)
+
+        val pkgStore = SmartInputEngine.analyze("com.spotify.music", installedApps = apps)
+        assertEquals(SmartEntityKind.ANDROID_PACKAGE, pkgStore?.kind)
+        assertEquals("Play Store", pkgStore?.statusChip)
+        assertTrue(pkgStore?.primaryAction?.command is SmartActionCommand.OpenPlayStore)
+
+        // Natural translate, navigation, quick note
+        val translate = SmartInputEngine.analyze("çevir ephemeral")
+        assertEquals(SmartEntityKind.TRANSLATE_INTENT, translate?.kind)
+
+        val route = SmartInputEngine.analyze("yol tarifi kadıköy")
+        assertEquals(SmartEntityKind.MAP_NAVIGATION, route?.kind)
+        assertEquals(
+            WebKindFacet.NAVIGATE,
+            (route?.primaryAction?.command as? SmartActionCommand.OpenWebSearch)?.kind
+        )
+
+        val note = SmartInputEngine.analyze("not: süt al")
+        assertEquals(SmartEntityKind.QUICK_NOTE, note?.kind)
+        assertEquals("süt al", (note?.primaryAction?.command as? SmartActionCommand.SaveNote)?.content)
     }
 }
 

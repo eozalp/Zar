@@ -48,7 +48,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,7 +65,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import android.app.Activity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,6 +72,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.grammar.CommandDomain
 import com.example.system.CapabilityGrantState
@@ -79,10 +88,10 @@ import com.example.ui.components.GestureFileRow
 import com.example.ui.components.InlineFeedbackCardView
 import com.example.ui.components.OsCreaturePreviewSheet
 import com.example.ui.components.OsCreatureRow
+import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -94,25 +103,23 @@ fun LauncherHomeScreen(
     focusRequester: FocusRequester,
     viewModel: ZarViewModel
 ) {
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(15_000)
-        }
-    }
-
     val isZeroState = state.inputText.isBlank() &&
         state.feedbackCard == null &&
         !state.wifiSession.isRunning
 
-    val calmCanvasBrush = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f),
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.background
+    val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val calmCanvasBrush = remember(primaryContainerColor, backgroundColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                primaryContainerColor.copy(alpha = 0.14f),
+                backgroundColor,
+                backgroundColor
+            )
         )
-    )
+    }
+
+    val batteryPercent = state.telemetry?.batteryPercent
 
     Box(
         modifier = Modifier
@@ -139,7 +146,10 @@ fun LauncherHomeScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        SereneClockHero(nowMillis, state, viewModel)
+                        SereneClockHero(
+                            batteryPercent = batteryPercent,
+                            onStatusClick = { viewModel.executeRawCommand(".k.durum") }
+                        )
                     }
                     Column(
                         modifier = Modifier
@@ -150,7 +160,6 @@ fun LauncherHomeScreen(
                         ActiveContentArea(
                             state = state,
                             isZeroState = isZeroState,
-                            nowMillis = nowMillis,
                             showCenterClock = false,
                             viewModel = viewModel,
                             focusRequester = focusRequester,
@@ -181,7 +190,6 @@ fun LauncherHomeScreen(
                     ActiveContentArea(
                         state = state,
                         isZeroState = isZeroState,
-                        nowMillis = nowMillis,
                         showCenterClock = true,
                         viewModel = viewModel,
                         focusRequester = focusRequester,
@@ -311,25 +319,83 @@ fun LauncherHomeScreen(
 
 @Composable
 private fun SereneClockHero(
-    nowMillis: Long,
-    state: ZarUiState,
-    viewModel: ZarViewModel,
+    batteryPercent: Int?,
+    onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val timeText = remember(nowMillis) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // Zero-polling clock: relies solely on Android's system ACTION_TIME_TICK broadcast
+    // while the launcher is visible (ON_START -> ON_STOP), waking 0 times in background
+    // and keeping clock recompositions strictly isolated to this tiny composable.
+    DisposableEffect(context, lifecycleOwner) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                nowMillis = System.currentTimeMillis()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        var registered = false
+
+        fun registerSafe() {
+            if (!registered) {
+                runCatching {
+                    ContextCompat.registerReceiver(
+                        context,
+                        receiver,
+                        filter,
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
+                    registered = true
+                }
+            }
+            nowMillis = System.currentTimeMillis()
+        }
+
+        fun unregisterSafe() {
+            if (registered) {
+                runCatching { context.unregisterReceiver(receiver) }
+                registered = false
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> registerSafe()
+                Lifecycle.Event.ON_STOP -> unregisterSafe()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            registerSafe()
+        }
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterSafe()
+        }
     }
-    val dateText = remember(nowMillis) {
-        SimpleDateFormat("d MMMM EEEE", Locale.forLanguageTag("tr")).format(Date(nowMillis))
-    }
-    val batterySuffix = state.telemetry?.let { " · %${it.batteryPercent}" }.orEmpty()
+
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val dateFormatter = remember { SimpleDateFormat("d MMMM EEEE", Locale.forLanguageTag("tr")) }
+    val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
+    val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)) }
+    val batterySuffix = batteryPercent?.let { " · %$it" }.orEmpty()
 
     Column(
         modifier = modifier
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { viewModel.executeRawCommand(".k.durum") },
+                indication = null,
+                onClick = onStatusClick
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -353,7 +419,6 @@ private fun SereneClockHero(
 private fun ActiveContentArea(
     state: ZarUiState,
     isZeroState: Boolean,
-    nowMillis: Long,
     showCenterClock: Boolean,
     viewModel: ZarViewModel,
     focusRequester: FocusRequester,
@@ -373,7 +438,10 @@ private fun ActiveContentArea(
         ) {
             Spacer(Modifier.weight(1f))
             if (showCenterClock) {
-                SereneClockHero(nowMillis, state, viewModel)
+                SereneClockHero(
+                    batteryPercent = state.telemetry?.batteryPercent,
+                    onStatusClick = { viewModel.executeRawCommand(".k.durum") }
+                )
             }
             Spacer(Modifier.weight(1.3f))
 
@@ -415,6 +483,7 @@ private fun ActiveContentArea(
 
     LaunchedEffect(
         state.inputText,
+        state.smartContext?.title,
         state.universalMatches.firstOrNull()?.id,
         state.fileMatches.firstOrNull()?.documentUri,
         state.contactActionMatches.firstOrNull()?.id,
@@ -475,6 +544,17 @@ private fun ActiveContentArea(
                     calc = calc,
                     onCopy = { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") },
                     onQr = { viewModel.showQr("Hesap", calc.formattedValue) }
+                )
+            }
+        }
+
+        // 2b. Intelligent Context Understanding & Proactive Actions (phone numbers, IBAN, GPS, URL, alarms, timers, colors, handles...)
+        state.smartContext?.let { smart ->
+            item(key = "smart_context_live_card") {
+                SmartContextCard(
+                    suggestion = smart,
+                    hapticEnabled = state.preferences.hapticFeedback,
+                    onActionClick = viewModel::executeSmartAction
                 )
             }
         }

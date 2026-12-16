@@ -1,21 +1,22 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Zar Launcher R8 / ProGuard optimization and keep rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep Room entities, DAOs, and generated database implementation
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-dontwarn androidx.room.paging.**
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Moshi @JsonClass models and KSP-generated adapters for JSON backup Export/Import
+-keep class com.example.data.**JsonAdapter { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Kotlin Metadata & Coroutines intrinsics safe under aggressive R8 optimization
+-keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations
+
+# Strip verbose/debug logs in release builds for lower CPU and battery overhead
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

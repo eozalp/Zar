@@ -26,6 +26,7 @@ object SelfSignedTlsHelper {
     @Volatile
     private var cachedContext: Pair<String, SSLContext>? = null
 
+    @Synchronized
     fun createSslContext(lanIp: String): Result<SSLContext> = runCatching {
         cachedContext?.let { (ip, ctx) -> if (ip == lanIp) return@runCatching ctx }
 

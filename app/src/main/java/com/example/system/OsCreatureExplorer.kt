@@ -7,14 +7,18 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.runtime.Immutable
 import com.example.grammar.CommutativeIntent
 import com.example.grammar.ConnectivityFacet
 import com.example.grammar.IntentActionFacet
 import com.example.grammar.SortFacet
 import com.example.grammar.ZarTokenizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class OsCreatureKind(val label: String) {
     INTENT("Intent"),
@@ -27,6 +31,7 @@ enum class OsCreatureKind(val label: String) {
  * Unified searchable, filterable, sortable, and previewable OS entity ("OS creature")
  * built strictly with Google Play Creator Program-compliant Android APIs.
  */
+@Immutable
 data class OsCreatureItem(
     val id: String,
     val kind: OsCreatureKind,
@@ -47,9 +52,40 @@ data class OsCreatureItem(
 
 object OsCreatureExplorer {
 
+    // In-memory cache of PackageManager handler lookups keyed by "$action|$dataUri".
+    // Never populated during typing — only queried lazily on Dispatchers.IO when previewing an item!
+    private val handlerCache = ConcurrentHashMap<String, List<String>>()
+
+    private val staticSettingCatalog: List<Pair<OsCreatureItem, String>> by lazy {
+        ConnectivityFacet.entries.map { facet ->
+            val (category, actionConst) = settingMetadata(facet)
+            val item = OsCreatureItem(
+                id = "setting:${facet.name}",
+                kind = OsCreatureKind.SETTING,
+                title = facet.label,
+                subtitle = "${facet.token} · $category",
+                category = category,
+                commandHint = ".b${facet.token}",
+                executeCommand = ".b${facet.token}",
+                androidAction = actionConst,
+                details = listOf(
+                    "Komut" to ".b${facet.token}",
+                    "Kategori" to category,
+                    "Android Action" to actionConst
+                ),
+                primaryActionLabel = "Ayar Ekranını Aç"
+            )
+            val searchHaystack = ZarTokenizer.normalize(
+                "${item.title} ${item.subtitle} ${item.category} $actionConst"
+            )
+            item to searchHaystack
+        }
+    }
+
     /**
-     * Searches, filters, and sorts Android Intent creatures for `.i` commands,
-     * resolving actual on-device Activity handlers via PackageManager (zero extra permissions).
+     * Searches, filters, and sorts Android Intent creatures for `.i` commands with ZERO
+     * PackageManager IPC on the typing path. Cached handler labels are attached if already
+     * resolved; otherwise resolved lazily when the user opens the preview sheet.
      */
     fun queryIntentCreatures(
         context: Context?,
@@ -60,9 +96,7 @@ object OsCreatureExplorer {
         val selectedAction = intent.intentAction
 
         val catalog = buildIntentCatalog(rawText)
-
-        // If user typed a raw Android action like `.i android.settings.WIFI_SETTINGS` or a URI, prepend a live preview item!
-        val liveCustom = buildLiveRawIntentCreature(context, intent)
+        val liveCustom = buildLiveRawIntentCreature(intent)
 
         val filtered = catalog.filter { item ->
             val actionMatch = selectedAction == null || selectedAction == IntentActionFacet.RAW ||
@@ -77,16 +111,14 @@ object OsCreatureExplorer {
         val sorted = applySort(filtered, intent.sort)
         val combined = if (liveCustom != null) listOf(liveCustom) + sorted else sorted
         return combined.take(24).map { item ->
-            if (context != null && item.resolvedHandlers.isEmpty() && item.androidAction != null) {
-                item.copy(resolvedHandlers = resolveHandlers(context, item.androidAction, item.dataUri))
-            } else {
-                item
-            }
+            val cached = item.androidAction?.let { handlerCache[cacheKey(it, item.dataUri)] }
+            if (cached != null) item.copy(resolvedHandlers = cached) else item
         }
     }
 
     /**
-     * Searches, filters, and sorts Android System Settings & OS Panels (including Notification History) for `.b`.
+     * Searches, filters, and sorts Android System Settings & OS Panels (including Notification History) for `.b`
+     * with zero binder IPC and a pre-indexed static catalog.
      */
     fun querySettingCreatures(
         context: Context?,
@@ -95,37 +127,39 @@ object OsCreatureExplorer {
         val normQuery = ZarTokenizer.normalize(intent.freeText.trim())
         val selectedTarget = intent.connectivityTarget
 
-        val allSettings = ConnectivityFacet.entries.map { facet ->
-            val (category, actionConst) = settingMetadata(facet)
-            OsCreatureItem(
-                id = "setting:${facet.name}",
-                kind = OsCreatureKind.SETTING,
-                title = facet.label,
-                subtitle = "${facet.token} · $category",
-                category = category,
-                commandHint = ".b${facet.token}",
-                executeCommand = ".b${facet.token}",
-                androidAction = actionConst,
-                details = listOf(
-                    "Komut" to ".b${facet.token}",
-                    "Kategori" to category,
-                    "Android Action" to actionConst
-                ),
-                resolvedHandlers = if (context != null) resolveHandlers(context, actionConst, null) else emptyList(),
-                primaryActionLabel = "Ayar Ekranını Aç"
-            )
-        }
-
-        val filtered = allSettings.filter { item ->
+        val filtered = staticSettingCatalog.mapNotNull { (item, haystack) ->
             val targetMatch = selectedTarget == null || item.id == "setting:${selectedTarget.name}"
-            val textMatch = normQuery.isBlank() ||
-                ZarTokenizer.normalize("${item.title} ${item.subtitle} ${item.category} ${item.androidAction.orEmpty()}")
-                    .contains(normQuery)
-            targetMatch && textMatch
+            val textMatch = normQuery.isBlank() || haystack.contains(normQuery)
+            if (targetMatch && textMatch) {
+                val cached = item.androidAction?.let { handlerCache[cacheKey(it, null)] }
+                if (cached != null) item.copy(resolvedHandlers = cached) else item
+            } else {
+                null
+            }
         }
 
         return applySort(filtered, intent.sort)
     }
+
+    /**
+     * Lazily resolves on-device Activity handlers for a single previewed OS creature on Dispatchers.IO,
+     * caching the result per session so each Android action is queried at most once.
+     */
+    suspend fun resolveHandlersAsync(
+        context: Context,
+        action: String,
+        dataUri: String?
+    ): List<String> {
+        val key = cacheKey(action, dataUri)
+        handlerCache[key]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val resolved = resolveHandlers(context, action, dataUri)
+            handlerCache[key] = resolved
+            resolved
+        }
+    }
+
+    private fun cacheKey(action: String, dataUri: String?): String = "$action|${dataUri.orEmpty()}"
 
     /**
      * Builds a rich preview model for an installed Android App package.
@@ -201,7 +235,6 @@ object OsCreatureExplorer {
     }
 
     private fun buildLiveRawIntentCreature(
-        context: Context?,
         intent: CommutativeIntent
     ): OsCreatureItem? {
         val text = intent.freeText.trim()
@@ -226,12 +259,12 @@ object OsCreatureExplorer {
             intent.intentAction == IntentActionFacet.PLAY_STORE -> "market://search?q=$text&c=apps"
             else -> intent.freeWords.firstOrNull { it.startsWith("uri=", ignoreCase = true) }?.substringAfter('=')
         }
-        val handlers = if (context != null) resolveHandlers(context, actionName, uriPreview) else emptyList()
+        val cachedHandlers = handlerCache[cacheKey(actionName, uriPreview)].orEmpty()
         val details = buildList {
             add("Action" to actionName)
             if (!uriPreview.isNullOrBlank()) add("Data URI" to uriPreview)
             if (intent.quotedPayloads.isNotEmpty()) add("EXTRA_TEXT" to intent.quotedPayloads.joinToString(" "))
-            if (handlers.isNotEmpty()) add("Karşılayanlar" to handlers.joinToString(", "))
+            if (cachedHandlers.isNotEmpty()) add("Karşılayanlar" to cachedHandlers.joinToString(", "))
         }
         return OsCreatureItem(
             id = "intent:live:$actionName:$text",
@@ -244,7 +277,7 @@ object OsCreatureExplorer {
             androidAction = actionName,
             dataUri = uriPreview,
             details = details,
-            resolvedHandlers = handlers,
+            resolvedHandlers = cachedHandlers,
             primaryActionLabel = "Intent'i Çalıştır"
         )
     }

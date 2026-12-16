@@ -1,17 +1,22 @@
 package com.example.server
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import com.example.system.SafFileItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStream
@@ -23,6 +28,7 @@ import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 
+@Immutable
 data class LocalShareSession(
     val isRunning: Boolean = false,
     val useHttps: Boolean = true,
@@ -38,12 +44,21 @@ data class LocalShareSession(
     val errorMessage: String? = null
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LocalWifiFileServer(private val context: Context) {
 
+    private val clientDispatcher = Dispatchers.IO.limitedParallelism(6)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private var idleWatchdogJob: Job? = null
     private val requestsCounter = AtomicInteger(0)
+
+    companion object {
+        // Automatically shut down forgotten local Wi-Fi share sessions after 15 minutes of zero requests
+        private const val IDLE_AUTO_STOP_MS = 15L * 60_000L
+        private const val STREAM_BUFFER_BYTES = 32 * 1024
+    }
 
     private val _session = MutableStateFlow(LocalShareSession())
     val session: StateFlow<LocalShareSession> = _session.asStateFlow()
@@ -63,12 +78,12 @@ class LocalWifiFileServer(private val context: Context) {
             return
         }
 
-        val lanIp = findLocalIpv4()
         val slug = randomSlug()
         val pin = if (requirePin) (1000 + SecureRandom().nextInt(9000)).toString() else null
         requestsCounter.set(0)
 
         scope.launch {
+            val lanIp = findLocalIpv4()
             var actualHttps = useHttps
             var socket: ServerSocket? = null
             val preferredPorts = if (useHttps) listOf(8443, 8444, 9443, 0) else listOf(8080, 8081, 8888, 0)
@@ -78,7 +93,9 @@ class LocalWifiFileServer(private val context: Context) {
                 if (sslRes.isSuccess) {
                     val factory = sslRes.getOrThrow().serverSocketFactory
                     for (p in preferredPorts) {
-                        socket = runCatching { factory.createServerSocket(p) }.getOrNull()
+                        socket = runCatching {
+                            factory.createServerSocket(p).apply { reuseAddress = true }
+                        }.getOrNull()
                         if (socket != null) break
                     }
                 } else {
@@ -89,7 +106,9 @@ class LocalWifiFileServer(private val context: Context) {
             if (socket == null) {
                 actualHttps = false
                 for (p in listOf(8080, 8081, 8888, 0)) {
-                    socket = runCatching { ServerSocket(p) }.getOrNull()
+                    socket = runCatching {
+                        ServerSocket(p).apply { reuseAddress = true }
+                    }.getOrNull()
                     if (socket != null) break
                 }
             }
@@ -122,11 +141,24 @@ class LocalWifiFileServer(private val context: Context) {
                 qrBitmap = qr
             )
 
+            resetIdleWatchdog()
+
             acceptJob = launch {
                 while (isActive && !socket.isClosed) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    launch { handleClient(client, slug, pin, title, files) }
+                    resetIdleWatchdog()
+                    launch(clientDispatcher) { handleClient(client, slug, pin, title, files) }
                 }
+            }
+        }
+    }
+
+    private fun resetIdleWatchdog() {
+        idleWatchdogJob?.cancel()
+        idleWatchdogJob = scope.launch {
+            delay(IDLE_AUTO_STOP_MS)
+            if (_session.value.isRunning) {
+                stop()
             }
         }
     }
@@ -143,11 +175,18 @@ class LocalWifiFileServer(private val context: Context) {
     }
 
     fun stop() {
+        idleWatchdogJob?.cancel()
+        idleWatchdogJob = null
         acceptJob?.cancel()
         acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
         _session.value = LocalShareSession(isRunning = false)
+    }
+
+    fun destroy() {
+        stop()
+        scope.cancel()
     }
 
     private fun handleClient(
@@ -178,7 +217,7 @@ class LocalWifiFileServer(private val context: Context) {
                     if (eq > 0) kv.substring(0, eq) to kv.substring(eq + 1) else null
                 }.toMap()
 
-                val out = client.getOutputStream()
+                val out = BufferedOutputStream(client.getOutputStream(), STREAM_BUFFER_BYTES)
                 val reqCount = requestsCounter.incrementAndGet()
                 _session.value = _session.value.copy(requestCount = reqCount)
 
@@ -240,7 +279,7 @@ class LocalWifiFileServer(private val context: Context) {
         }
         out.write(headers.toByteArray(Charsets.UTF_8))
         context.contentResolver.openInputStream(file.documentUri)?.use { input ->
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(STREAM_BUFFER_BYTES)
             while (true) {
                 val read = input.read(buf)
                 if (read <= 0) break

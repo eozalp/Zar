@@ -42,9 +42,14 @@ object InstantCalculator {
         "s" to UnitDef(1.0, "time", "sn")
     )
 
+    private val phoneLikeGuardRegex = Regex(
+        """^(?:\+\d[\d\s\-()]{5,}|0\d{2,3}[\s\-]\d{3}[\s\-]?\d{2}[\s\-]?\d{2}|\(\d{3}\)\s*\d{3}[\s\-]\d{4}|\d{3}-\d{3}-\d{4})$"""
+    )
+
     fun evaluate(rawInput: String): CalcResult? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty() || trimmed.startsWith(".")) return null
+        if (phoneLikeGuardRegex.matches(trimmed)) return null
 
         // Try unit conversion first: e.g. "100 km mil", "30 c f", "72 kg lb"
         tryUnitConversion(trimmed)?.let { return it }

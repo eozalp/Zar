@@ -22,15 +22,19 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import androidx.compose.runtime.Immutable
 import com.example.grammar.CameraActionFacet
 import com.example.grammar.ConnectivityFacet
 import com.example.grammar.MediaActionFacet
 import com.example.grammar.VolumeActionFacet
 import com.example.grammar.VolumeChannelFacet
 import com.example.grammar.WebKindFacet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
+@Immutable
 data class DeviceTelemetry(
     val batteryPercent: Int,
     val isCharging: Boolean,
@@ -63,6 +67,14 @@ class HardwareSystemBridge(private val context: Context) {
 
     @Volatile
     private var torchEnabled: Boolean = false
+
+    @Volatile
+    private var cachedTelemetry: DeviceTelemetry? = null
+
+    @Volatile
+    private var cachedTelemetryAtMs: Long = 0L
+
+    private val telemetryTtlMs = 15_000L
 
     private val backTorchCameraId: String? by lazy {
         runCatching {
@@ -429,6 +441,17 @@ class HardwareSystemBridge(private val context: Context) {
         return clip.getItemAt(0)?.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
     }
 
+    suspend fun readTelemetryAsync(forceRefresh: Boolean = false): DeviceTelemetry {
+        val now = System.currentTimeMillis()
+        val cached = cachedTelemetry
+        if (!forceRefresh && cached != null && (now - cachedTelemetryAtMs) < telemetryTtlMs) {
+            return cached.copy(isTorchOn = torchEnabled)
+        }
+        return withContext(Dispatchers.IO) {
+            readTelemetry()
+        }
+    }
+
     fun readTelemetry(): DeviceTelemetry {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -479,6 +502,9 @@ class HardwareSystemBridge(private val context: Context) {
             mediaVolumePercent = getStreamPercent(AudioManager.STREAM_MUSIC),
             ringerLabel = ringerLabel,
             isTorchOn = torchEnabled
-        )
+        ).also {
+            cachedTelemetry = it
+            cachedTelemetryAtMs = System.currentTimeMillis()
+        }
     }
 }

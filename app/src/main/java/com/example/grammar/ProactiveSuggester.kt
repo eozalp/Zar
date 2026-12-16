@@ -1,5 +1,8 @@
 package com.example.grammar
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class TokenChip(
     val insertText: String,
     val displayLabel: String,
@@ -8,6 +11,7 @@ data class TokenChip(
     val replacesActiveToken: Boolean = false
 )
 
+@Immutable
 data class ProactivePrediction(
     val ghostSuffix: String,
     val acceptCompletionText: String?,

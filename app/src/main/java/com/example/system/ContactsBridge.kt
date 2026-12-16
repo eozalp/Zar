@@ -7,17 +7,20 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import com.example.grammar.ContactFilterFacet
 import com.example.grammar.ZarTokenizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class ContactPhone(
     val number: String,
     val typeLabel: String
 )
 
+@Immutable
 data class ContactEntry(
     val id: String,
     val displayName: String,
