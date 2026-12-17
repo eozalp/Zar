@@ -9,8 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.SizeF
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.runtime.Immutable
+import java.util.Locale
+import kotlin.math.hypot
 
 /**
  * Visual frame thickness around placed home screen widgets.
@@ -70,14 +76,20 @@ data class HomeWidgetEntry(
     val fullWidth: Boolean = true,
     val orderIndex: Int = 0,
     val frameStyle: WidgetFrameStyle = WidgetFrameStyle.NONE,
-    val clockConfig: ClockWidgetConfig = ClockWidgetConfig()
+    val clockConfig: ClockWidgetConfig = ClockWidgetConfig(),
+    val widthFraction: Float = if (fullWidth) MAX_WIDTH_FRACTION else 0.56f
 ) {
     val isBuiltInClock: Boolean
         get() = providerFlatName == BUILTIN_CLOCK_PROVIDER
 
+    val clampedWidthFraction: Float
+        get() = widthFraction.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
+
     companion object {
         const val MIN_HEIGHT_DP = 76
         const val MAX_HEIGHT_DP = 440
+        const val MIN_WIDTH_FRACTION = 0.42f
+        const val MAX_WIDTH_FRACTION = 1.0f
         const val BUILTIN_CLOCK_PROVIDER = "zar://builtin/clock"
         const val BUILTIN_CLOCK_WIDGET_ID = -1001
 
@@ -89,14 +101,16 @@ data class HomeWidgetEntry(
             fullWidth = true,
             orderIndex = orderIndex,
             frameStyle = WidgetFrameStyle.NONE,
-            clockConfig = ClockWidgetConfig()
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
         )
 
         fun encodeList(items: List<HomeWidgetEntry>): String {
             return items.sortedBy { it.orderIndex }.joinToString("\n") { entry ->
                 val safeLabel = entry.label.replace("\n", " ").replace("|", " ").trim()
                 val safeProvider = entry.providerFlatName.replace("\n", "").replace("|", "").trim()
-                "${entry.appWidgetId}|$safeProvider|$safeLabel|${entry.heightDp}|${entry.fullWidth}|${entry.orderIndex}|${entry.frameStyle.name}|${entry.clockConfig.encode()}"
+                val safeW = String.format(Locale.US, "%.3f", entry.clampedWidthFraction)
+                "${entry.appWidgetId}|$safeProvider|$safeLabel|${entry.heightDp}|${entry.fullWidth}|${entry.orderIndex}|${entry.frameStyle.name}|${entry.clockConfig.encode()}|$safeW"
             }
         }
 
@@ -115,15 +129,19 @@ data class HomeWidgetEntry(
                     WidgetFrameStyle.valueOf(parts.getOrNull(6)?.trim().orEmpty())
                 }.getOrDefault(WidgetFrameStyle.NONE)
                 val clockConfig = ClockWidgetConfig.decode(parts.getOrNull(7))
+                val widthFraction = parts.getOrNull(8)?.trim()?.toFloatOrNull()
+                    ?.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
+                    ?: if (fullWidth) MAX_WIDTH_FRACTION else 0.56f
                 HomeWidgetEntry(
                     appWidgetId = id,
                     providerFlatName = provider,
                     label = label,
                     heightDp = height,
-                    fullWidth = fullWidth,
+                    fullWidth = widthFraction >= 0.92f,
                     orderIndex = order,
                     frameStyle = frameStyle,
-                    clockConfig = clockConfig
+                    clockConfig = clockConfig,
+                    widthFraction = widthFraction
                 )
             }.sortedBy { it.orderIndex }.toList()
         }
@@ -160,6 +178,89 @@ sealed class WidgetBindOutcome {
 }
 
 /**
+ * Custom AppWidgetHostView that cleanly detects a stationary long-press on any Android widget
+ * to open resize/edit mode while leaving normal taps and internal widget scrolling untouched.
+ */
+class ZarAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+    var onLongPressListener: (() -> Unit)? = null
+    var suppressChildClicks: Boolean = false
+
+    private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val longPressTimeoutMs: Long = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(320L, 550L)
+
+    private var downX: Float = 0f
+    private var downY: Float = 0f
+    private var hasTriggeredLongPress: Boolean = false
+    private var pendingLongPress: Runnable? = null
+
+    private fun cancelPendingLongPress() {
+        pendingLongPress?.let { removeCallbacks(it) }
+        pendingLongPress = null
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (suppressChildClicks) {
+            return true
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                hasTriggeredLongPress = false
+                downX = ev.x
+                downY = ev.y
+                cancelPendingLongPress()
+                val listener = onLongPressListener
+                if (listener != null) {
+                    val runnable = Runnable {
+                        hasTriggeredLongPress = true
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        // Cancel any in-flight pressed state on child widget views so their click won't fire
+                        val now = SystemClock.uptimeMillis()
+                        val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+                        super.dispatchTouchEvent(cancelEvent)
+                        cancelEvent.recycle()
+                        listener.invoke()
+                    }
+                    pendingLongPress = runnable
+                    postDelayed(runnable, longPressTimeoutMs)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()) > touchSlop) {
+                    cancelPendingLongPress()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                cancelPendingLongPress()
+            }
+        }
+        return hasTriggeredLongPress
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            cancelPendingLongPress()
+            hasTriggeredLongPress = false
+        }
+        return suppressChildClicks || hasTriggeredLongPress || super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelPendingLongPress()
+        super.onDetachedFromWindow()
+    }
+}
+
+private class ZarAppWidgetHost(context: Context, hostId: Int) : AppWidgetHost(context, hostId) {
+    override fun onCreateView(
+        context: Context,
+        appWidgetId: Int,
+        appWidget: AppWidgetProviderInfo?
+    ): AppWidgetHostView {
+        return ZarAppWidgetHostView(context)
+    }
+}
+
+/**
  * Manages Android's AppWidgetHost lifecycle, built-in optional Zar widgets (Clock),
  * widget discovery, binding permission handoff, dynamic resizing, and AppWidgetHostView creation.
  */
@@ -170,7 +271,7 @@ class HomeWidgetController(private val context: Context) {
     }
 
     val appWidgetManager: AppWidgetManager? = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
-    val appWidgetHost: AppWidgetHost = AppWidgetHost(context.applicationContext, APPWIDGET_HOST_ID)
+    val appWidgetHost: AppWidgetHost = ZarAppWidgetHost(context.applicationContext, APPWIDGET_HOST_ID)
 
     @Volatile
     private var isListening: Boolean = false
@@ -282,7 +383,8 @@ class HomeWidgetController(private val context: Context) {
                 heightDp = defaultHeightDp.coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, HomeWidgetEntry.MAX_HEIGHT_DP),
                 fullWidth = true,
                 orderIndex = nextOrderIndex,
-                frameStyle = WidgetFrameStyle.NONE
+                frameStyle = WidgetFrameStyle.NONE,
+                widthFraction = HomeWidgetEntry.MAX_WIDTH_FRACTION
             )
         )
     }
@@ -290,14 +392,20 @@ class HomeWidgetController(private val context: Context) {
     fun getProviderInfo(appWidgetId: Int): AppWidgetProviderInfo? =
         if (appWidgetId < 0) null else runCatching { appWidgetManager?.getAppWidgetInfo(appWidgetId) }.getOrNull()
 
-    fun createHostView(activityContext: Context, entry: HomeWidgetEntry): AppWidgetHostView? {
+    fun createHostView(
+        activityContext: Context,
+        entry: HomeWidgetEntry,
+        onLongPress: (() -> Unit)? = null
+    ): AppWidgetHostView? {
         if (entry.isBuiltInClock) return null
         val info = getProviderInfo(entry.appWidgetId) ?: return null
         return runCatching {
             appWidgetHost.createView(activityContext, entry.appWidgetId, info).apply {
                 setAppWidget(entry.appWidgetId, info)
-                // Remove Android's default outer widget margin so frameless/thin mode sits flush
                 setPadding(0, 0, 0, 0)
+                if (this is ZarAppWidgetHostView) {
+                    onLongPressListener = onLongPress
+                }
             }
         }.getOrNull()
     }
@@ -325,3 +433,4 @@ class HomeWidgetController(private val context: Context) {
         }
     }
 }
+

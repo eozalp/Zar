@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -341,6 +342,9 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
 
             // Full-Screen Zoomable Universal File Previewer Overlay
             state.activePreviewFile?.let { file ->
+                BackHandler(enabled = true) {
+                    viewModel.closeFilePreview()
+                }
                 UniversalFilePreviewOverlay(
                     file = file,
                     content = state.previewContent,

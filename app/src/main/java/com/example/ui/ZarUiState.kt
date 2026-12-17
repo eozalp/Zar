@@ -192,6 +192,7 @@ data class ZarUiState(
     val showWidgetPickerSheet: Boolean = false,
     val availableWidgets: List<AvailableWidgetInfo> = emptyList(),
     val isWidgetEditMode: Boolean = false,
+    val editingWidgetId: Int? = null,
     val showWallpaperSheet: Boolean = false,
     val showStorageMountSheet: Boolean = false,
     val storageMountOptions: List<StorageMountOption> = emptyList(),

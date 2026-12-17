@@ -725,20 +725,36 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         executeRawCommand(item.executeCommand)
     }
 
-    fun handleEscape() {
+    fun handleHomeBack() {
         val state = _uiState.value
         when {
             state.activePreviewFile != null -> closeFilePreview()
             state.activeCreaturePreview != null -> dismissCreaturePreview()
+            state.showHomeLongPressMenu -> dismissHomeLongPressMenu()
+            state.showWidgetPickerSheet -> dismissWidgetPicker()
+            state.showWallpaperSheet -> dismissWallpaperSheet()
+            state.showStorageMountSheet -> dismissStorageMountSheet()
+            state.editingGestureTrigger != null -> dismissGestureEditor()
+            state.pendingPermissionDialog != null -> dismissPermissionDialog()
             state.showCreateFolderDialog -> dismissCreateFolderDialog()
             state.renameDialogTarget != null -> dismissRenameDialog()
             state.fileActionMenuTarget != null -> _uiState.update { it.copy(fileActionMenuTarget = null) }
             state.moveDialogFile != null -> _uiState.update { it.copy(moveDialogFile = null) }
             state.deleteConfirmFile != null -> _uiState.update { it.copy(deleteConfirmFile = null) }
-            state.currentScreen == ZarScreen.STUDIO -> closeStudio()
+            state.isWidgetEditMode -> exitWidgetEditMode()
             state.folderStack.isNotEmpty() -> navigateFolderUp()
             state.inputText.isNotEmpty() -> clearInput()
             state.feedbackCard != null -> _uiState.update { it.copy(feedbackCard = null) }
+            else -> Unit // Empty clean Home screen — consume Back with no action
+        }
+    }
+
+    fun handleEscape() {
+        val state = _uiState.value
+        if (state.currentScreen == ZarScreen.STUDIO) {
+            closeStudio()
+        } else {
+            handleHomeBack()
         }
     }
 
@@ -1146,11 +1162,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             return when (pipe) {
                 PipeActionFacet.TO_QR -> {
                     showQr("Hesap Sonucu", calc.formattedValue)
+                    clearInputPreserveFeedback()
                     null
                 }
                 PipeActionFacet.PIPE_NOTE -> {
                     repository.addNote("${calc.expression} = ${calc.formattedValue}")
                     showStatus("Hesap sonucu nota kaydedildi: ${calc.formattedValue}")
+                    clearInputPreserveFeedback()
                     "Not kaydedildi"
                 }
                 PipeActionFacet.PIPE_SMS -> {
@@ -1158,11 +1176,12 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     if (target?.primaryPhone != null) {
                         contactsBridge.sendSms(target.primaryPhone!!, calc.formattedValue)
                         repository.recordUsage("contact:${target.id}")
-                        showStatus("${target.displayName} için mesaj hazırlandı")
+                        clearInput()
                         "Mesaj açıldı"
                     } else {
                         hardwareBridge.copyToClipboard("Hesap", calc.formattedValue)
                         showStatus("Kişi bulunamadı, sonuç kopyalandı: ${calc.formattedValue}")
+                        clearInputPreserveFeedback()
                         null
                     }
                 }
@@ -1171,13 +1190,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     if (target?.primaryPhone != null) {
                         contactsBridge.openWhatsApp(target.primaryPhone!!, calc.formattedValue)
                         repository.recordUsage("contact:${target.id}")
-                        showStatus("${target.displayName} için WhatsApp açıldı")
+                        clearInput()
                         "WhatsApp açıldı"
                     } else null
                 }
                 else -> {
                     hardwareBridge.copyToClipboard("Hesap", calc.formattedValue)
                     showStatus("Panoya kopyalandı: ${calc.formattedValue}")
+                    clearInputPreserveFeedback()
                     "Kopyalandı"
                 }
             }
@@ -1217,6 +1237,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         refreshHardwareToggleStates()
                         val msg = if (on) "El feneri açıldı" else "El feneri kapatıldı"
                         showStatus(msg)
+                        clearInputPreserveFeedback()
                         msg
                     },
                     onFailure = { e ->
@@ -1239,6 +1260,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { msg ->
                         refreshHardwareToggleStates()
                         showStatus(msg)
+                        clearInputPreserveFeedback()
                         msg
                     },
                     onFailure = { e -> showStatus(e.localizedMessage ?: "Ses ayarlanamadı", isError = true); null }
@@ -1250,6 +1272,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 if (action != null) {
                     hardwareBridge.dispatchMedia(action)
                     showStatus("Medya: ${action.label}")
+                    clearInputPreserveFeedback()
                     action.label
                 } else {
                     showStatus("Medya: .oynat, .dur, .pp, .ileri, .geri, .durdur, .sar")
@@ -1259,7 +1282,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
             CommandDomain.CAMERA -> {
                 hardwareBridge.launchCamera(intent.cameraAction).fold(
-                    onSuccess = { msg -> showStatus(msg); msg },
+                    onSuccess = { msg -> clearInput(); msg },
                     onFailure = { e -> showStatus(e.localizedMessage ?: "Kamera açılamadı", isError = true); null }
                 )
             }
@@ -1274,7 +1297,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (target != null) {
                     hardwareBridge.openConnectivity(target)
-                    showStatus("${target.label} ayarları açıldı")
+                    clearInput()
                     target.label
                 } else if (selected != null) {
                     executeRawCommand(selected.executeCommand)
@@ -1303,19 +1326,19 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         PipeActionFacet.INFO in intent.pipeActions -> {
                             appBridge.openAppInfo(top.app.packageName)
-                            showStatus("${top.app.label} bilgisi açıldı")
+                            clearInput()
                         }
                         PipeActionFacet.DELETE in intent.pipeActions -> {
                             appBridge.uninstallApp(top.app.packageName)
-                            showStatus("${top.app.label} kaldırma açıldı")
+                            clearInput()
                         }
                         PipeActionFacet.STORE in intent.pipeActions -> {
                             appBridge.openInPlayStore(top.app.packageName)
-                            showStatus("${top.app.label} Play Store'da açıldı")
+                            clearInput()
                         }
                         PipeActionFacet.SHARE in intent.pipeActions -> {
                             appBridge.shareAppLink(top.app)
-                            showStatus("${top.app.label} bağlantısı paylaşıldı")
+                            clearInput()
                         }
                         else -> launchApp(top.app)
                     }
@@ -1335,7 +1358,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 } else {
                     hardwareBridge.openWeb(intent.webKind, q)
-                    showStatus("${intent.webKind?.label ?: "Web"}: $q")
+                    clearInput()
                     q
                 }
             }
@@ -1352,7 +1375,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     installedApps = installedApps,
                     onFallbackNote = { text -> viewModelScope.launch { repository.addNote(text) } }
                 ).fold(
-                    onSuccess = { msg -> showStatus(msg); msg },
+                    onSuccess = { msg -> clearInput(); msg },
                     onFailure = { e -> showStatus(e.localizedMessage ?: "Intent çalıştırılamadı", isError = true); null }
                 )
             }
@@ -1367,6 +1390,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     showStatus("QR için metin yazın veya panoda metin olsun")
                 } else {
                     showQr("QR Kod", payload)
+                    clearInputPreserveFeedback()
                 }
                 null
             }
@@ -1384,7 +1408,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             val phone = parts.firstOrNull { it.count { c -> c.isDigit() } >= 6 }.orEmpty()
             val name = parts.filterNot { it == email || it == phone }.joinToString(" ")
             contactsBridge.insertContact(name, phone, email)
-            showStatus("Yeni kişi ekleme ekranı açıldı")
+            clearInput()
             return "Kişi ekle"
         }
         if (!contactsBridge.hasPermission()) {
@@ -1405,31 +1429,34 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
             PipeActionFacet.EDIT in intent.pipeActions -> {
                 contactsBridge.editContact(target)
-                showStatus("${target.displayName} düzenleme açıldı")
+                clearInput()
                 "Düzenle"
             }
             PipeActionFacet.VIEW_CARD in intent.pipeActions -> {
                 contactsBridge.viewContactCard(target)
-                showStatus("${target.displayName} kişi kartı açıldı")
+                clearInput()
                 "Kişi kartı"
             }
             PipeActionFacet.TO_QR in intent.pipeActions -> {
                 showQr(target.displayName, target.toMeCardPayload())
+                clearInputPreserveFeedback()
                 "MECARD QR"
             }
             PipeActionFacet.COPY in intent.pipeActions -> {
                 val phone = target.preferredPhone(intent.contactFilters) ?: target.primaryEmail ?: target.displayName
                 hardwareBridge.copyToClipboard(target.displayName, phone)
                 showStatus("${target.displayName} kopyalandı: $phone")
+                clearInputPreserveFeedback()
                 "Kopyalandı"
             }
             PipeActionFacet.SHARE in intent.pipeActions -> {
                 hardwareBridge.shareText(target.toShareSummary(), target.displayName)
+                clearInput()
                 "Paylaşıldı"
             }
             else -> {
                 contactsBridge.viewContactCard(target)
-                showStatus("${target.displayName} kişi kartı açıldı")
+                clearInput()
                 target.displayName
             }
         }
@@ -1586,11 +1613,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             if (copyVal.isNotBlank()) {
                 hardwareBridge.copyToClipboard(targetContact.displayName, copyVal)
                 showStatus("${targetContact.displayName} kopyalandı: $copyVal")
+                clearInputPreserveFeedback()
                 return "Kopyalandı"
             }
         }
         if (targetContact != null && PipeActionFacet.TO_QR in intent.pipeActions) {
             showQr(targetContact.displayName, targetContact.toMeCardPayload())
+            clearInputPreserveFeedback()
             return "QR"
         }
 
@@ -1601,7 +1630,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 val mailBody = intent.quotedPayloads.getOrNull(1).orEmpty()
                 contactsBridge.sendEmail(email, subj, mailBody)
                 targetContact?.let { repository.recordUsage("contact:${it.id}") }
-                showStatus("E-posta hazırlandı: ${targetContact?.displayName ?: email}")
+                clearInput()
                 return "E-posta"
             }
             showStatus("E-posta adresi bulunamadı.", isError = true)
@@ -1610,14 +1639,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
         if (intent.domain == CommandDomain.TELEGRAM && query.startsWith("@")) {
             contactsBridge.openTelegram(query, body)
-            showStatus("Telegram açıldı: $query")
+            clearInput()
             return query
         }
 
         if (phone == null) {
             if (intent.domain == CommandDomain.SMS && query.isBlank() && body.isBlank()) {
                 hardwareBridge.openDefaultSmsApp()
-                showStatus("Varsayılan SMS uygulaması açıldı")
+                clearInput()
                 return "SMS"
             }
             if (!contactsBridge.hasPermission()) {
@@ -1630,24 +1659,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
         targetContact?.let { repository.recordUsage("contact:${it.id}") }
         when (intent.domain) {
-            CommandDomain.SMS -> {
-                contactsBridge.sendSms(phone, body)
-                showStatus("${targetContact?.displayName ?: phone} için mesaj hazırlandı")
-            }
-            CommandDomain.WHATSAPP -> {
-                contactsBridge.openWhatsApp(phone, body)
-                showStatus("${targetContact?.displayName ?: phone} için WhatsApp açıldı")
-            }
-            CommandDomain.TELEGRAM -> {
-                contactsBridge.openTelegram(phone, body)
-                showStatus("${targetContact?.displayName ?: phone} için Telegram açıldı")
-            }
-            CommandDomain.CALL -> {
-                contactsBridge.dial(phone)
-                showStatus("Arama ekranı açıldı: ${targetContact?.displayName ?: phone}")
-            }
+            CommandDomain.SMS -> contactsBridge.sendSms(phone, body)
+            CommandDomain.WHATSAPP -> contactsBridge.openWhatsApp(phone, body)
+            CommandDomain.TELEGRAM -> contactsBridge.openTelegram(phone, body)
+            CommandDomain.CALL -> contactsBridge.dial(phone)
             else -> Unit
         }
+        clearInput()
         return targetContact?.displayName ?: phone
     }
 
@@ -1658,20 +1676,17 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             .replace(Regex("""\b(dk|dakika|sn|saniye|saat|min|sec|h|yarın|yarin|bugün|bugun)\b""", RegexOption.IGNORE_CASE), "")
             .trim()
 
-        return when (intent.timeKind) {
+        val result = when (intent.timeKind) {
             TimeKindFacet.SHOW_ALARMS -> {
                 hardwareBridge.showAlarms()
-                showStatus("Alarmlar açıldı")
                 "Alarmlar"
             }
             TimeKindFacet.SHOW_TIMERS -> {
                 hardwareBridge.showTimers()
-                showStatus("Sayaçlar açıldı")
                 "Sayaçlar"
             }
             TimeKindFacet.CALENDAR_OPEN -> {
                 hardwareBridge.openCalendarAgenda()
-                showStatus("Takvim açıldı")
                 "Takvim"
             }
             TimeKindFacet.TIMER -> {
@@ -1683,7 +1698,6 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     else -> baseVal * 60
                 }
                 hardwareBridge.setTimer(seconds, label)
-                showStatus("Sayaç kuruldu (${seconds / 60} dk ${seconds % 60} sn)")
                 "Sayaç"
             }
             TimeKindFacet.CALENDAR -> {
@@ -1691,17 +1705,17 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 val hour = nums.getOrNull(0)
                 val minute = nums.getOrNull(1)
                 hardwareBridge.createCalendarEvent(label.ifBlank { text }, tomorrow, hour, minute)
-                showStatus("Takvim etkinliği açıldı")
                 "Takvim"
             }
             TimeKindFacet.ALARM, null -> {
                 val hour = nums.getOrNull(0) ?: 8
                 val minute = nums.getOrNull(1) ?: 0
                 hardwareBridge.setAlarm(hour, minute, label)
-                showStatus(String.format(Locale.US, "Alarm kuruldu: %02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
                 "Alarm"
             }
         }
+        clearInput()
+        return result
     }
 
     private suspend fun executeNotesStage(intent: CommutativeIntent): String? {
@@ -1712,21 +1726,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         if (pipe == PipeActionFacet.COPY && latest != null) {
             hardwareBridge.copyToClipboard("Not", latest.content)
             showStatus("Son not panoya kopyalandı")
+            clearInputPreserveFeedback()
             return "Kopyalandı"
         }
         if (pipe == PipeActionFacet.TO_QR && latest != null) {
             showQr("Son Not", latest.content)
+            clearInputPreserveFeedback()
             return null
         }
         if (pipe == PipeActionFacet.SHARE && latest != null) {
             hardwareBridge.shareText(latest.content, "Not")
+            clearInput()
             return "Paylaşıldı"
         }
         if (pipe == PipeActionFacet.PIPE_SMS && latest != null) {
             val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
             if (target?.primaryPhone != null) {
                 contactsBridge.sendSms(target.primaryPhone!!, latest.content)
-                showStatus("Son not ${target.displayName} mesajına aktarıldı")
+                clearInput()
                 return "Aktarıldı"
             }
         }
@@ -1734,7 +1751,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
             if (target?.primaryPhone != null) {
                 contactsBridge.openWhatsApp(target.primaryPhone!!, latest.content)
-                showStatus("Son not ${target.displayName} WhatsApp'a aktarıldı")
+                clearInput()
                 return "Aktarıldı"
             }
         }
@@ -1749,6 +1766,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 else -> filteredNotes.sortedByDescending { it.createdAt }
             }
             _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.NotesCard(sortedNotes)) }
+            clearInputPreserveFeedback()
             return null
         }
 
@@ -1768,29 +1786,32 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val clip = hardwareBridge.readClipboard()
         if (clip.isNullOrBlank()) {
             showStatus("Pano şu an boş.")
+            clearInputPreserveFeedback()
             return null
         }
         return when (intent.pipeActions.firstOrNull()) {
-            PipeActionFacet.TO_QR -> { showQr("Pano QR", clip); null }
+            PipeActionFacet.TO_QR -> { showQr("Pano QR", clip); clearInputPreserveFeedback(); null }
             PipeActionFacet.PIPE_NOTE -> {
                 repository.addNote(clip)
                 showStatus("Pano içeriği nota kaydedildi")
+                clearInputPreserveFeedback()
                 "Nota kaydedildi"
             }
             PipeActionFacet.PIPE_TRANSLATE -> {
                 hardwareBridge.openWeb(com.example.grammar.WebKindFacet.TRANSLATE, clip)
-                showStatus("Pano çeviriye gönderildi")
+                clearInput()
                 "Çeviri"
             }
             PipeActionFacet.SHARE -> {
                 hardwareBridge.shareText(clip)
+                clearInput()
                 "Paylaşıldı"
             }
             PipeActionFacet.PIPE_SMS -> {
                 val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
                 if (target?.primaryPhone != null) {
                     contactsBridge.sendSms(target.primaryPhone!!, clip)
-                    showStatus("Pano ${target.displayName} mesajına aktarıldı")
+                    clearInput()
                 }
                 null
             }
@@ -1798,12 +1819,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 val target = searchContacts(intent.pipeTargetQuery.orEmpty()).firstOrNull()
                 if (target?.primaryPhone != null) {
                     contactsBridge.openWhatsApp(target.primaryPhone!!, clip)
-                    showStatus("Pano ${target.displayName} WhatsApp'a aktarıldı")
+                    clearInput()
                 }
                 null
             }
             else -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardCard(clip)) }
+                clearInputPreserveFeedback()
                 null
             }
         }
@@ -1818,6 +1840,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.preferencesStore.setThemeMode(mode)
             showStatus("Tema değiştirildi: ${theme.label}")
+            clearInputPreserveFeedback()
             return theme.label
         }
 
@@ -1829,15 +1852,19 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     PipeActionFacet.COPY in intent.pipeActions -> {
                         hardwareBridge.copyToClipboard("Cihaz Durumu", t.toSummaryText())
                         showStatus("Cihaz raporu panoya kopyalandı")
+                        clearInputPreserveFeedback()
                     }
                     PipeActionFacet.SHARE in intent.pipeActions -> {
                         hardwareBridge.shareText(t.toSummaryText(), "Cihaz Durumu")
+                        clearInput()
                     }
                     PipeActionFacet.TO_QR in intent.pipeActions -> {
                         showQr("Cihaz Durumu", t.toSummaryText())
+                        clearInputPreserveFeedback()
                     }
                     else -> {
                         _uiState.update { it.copy(telemetry = t, feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
+                        clearInputPreserveFeedback()
                     }
                 }
                 "Durum"
@@ -1846,22 +1873,27 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 refreshSystemData()
                 reindexFiles(_uiState.value.mountedFolders)
                 showStatus("Uygulamalar, rehber ve dosyalar yenilendi.")
+                clearInputPreserveFeedback()
                 "Yenilendi"
             }
             PipeActionFacet.HISTORY -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HistoryCard(it.recentHistory)) }
+                clearInputPreserveFeedback()
                 "Geçmiş"
             }
             PipeActionFacet.EXPORT_JSON -> {
                 _events.tryEmit(ZarUiEvent.LaunchExportJsonPicker)
+                clearInput()
                 "Dışa aktar"
             }
             PipeActionFacet.IMPORT_JSON -> {
                 _events.tryEmit(ZarUiEvent.LaunchImportJsonPicker)
+                clearInput()
                 "İçe aktar"
             }
             PipeActionFacet.DEFAULT_LAUNCHER -> {
                 requestCapability(ZarCapability.DEFAULT_LAUNCHER)
+                clearInput()
                 "Başlatıcı ayarları"
             }
             PipeActionFacet.PERMISSIONS -> {
@@ -1869,44 +1901,54 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(feedbackCard = InlineFeedbackCard.PermissionsCard(it.permissionAudit))
                 }
+                clearInputPreserveFeedback()
                 "İzinler"
             }
             PipeActionFacet.LOCK_SCREEN -> {
+                clearInput()
                 lockScreenNow()
                 "Ekran kilidi"
             }
             PipeActionFacet.NOTIFICATION_SHADE -> {
+                clearInput()
                 expandNotificationShade()
                 "Bildirim paneli"
             }
             PipeActionFacet.QUICK_SETTINGS -> {
+                clearInput()
                 expandQuickSettings()
                 "Hızlı ayarlar"
             }
             PipeActionFacet.WIDGETS -> {
+                clearInput()
                 openWidgetPicker()
                 "Widget seçici"
             }
             PipeActionFacet.WALLPAPER -> {
+                clearInput()
                 openWallpaperSheet()
                 "Duvar kağıdı"
             }
             PipeActionFacet.GESTURES -> {
+                clearInput()
                 openStudio()
                 "Hareket ayarları"
             }
             PipeActionFacet.GRAMMAR_RULE -> executeGrammarRuleCli(intent.raw)
             PipeActionFacet.HELP -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HelpCard) }
+                clearInputPreserveFeedback()
                 null
             }
             PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.LIST -> {
+                clearInput()
                 openStudio()
                 null
             }
             else -> {
                 val t = hardwareBridge.readTelemetryAsync(forceRefresh = true)
                 _uiState.update { it.copy(telemetry = t, feedbackCard = InlineFeedbackCard.TelemetryCard(t)) }
+                clearInputPreserveFeedback()
                 null
             }
         }
@@ -1982,31 +2024,32 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         when (command) {
             is SmartActionCommand.Dial -> {
                 contactsBridge.dial(command.phone)
-                showStatus("Arama ekranı açıldı: ${command.phone}")
+                clearInput()
             }
             is SmartActionCommand.SendSms -> {
                 contactsBridge.sendSms(command.phone, command.body)
-                showStatus("SMS hazırlandı: ${command.phone}")
+                clearInput()
             }
             is SmartActionCommand.OpenWhatsApp -> {
                 contactsBridge.openWhatsApp(command.phone, command.body)
-                showStatus("WhatsApp açıldı: ${command.phone}")
+                clearInput()
             }
             is SmartActionCommand.OpenTelegram -> {
                 contactsBridge.openTelegram(command.target, command.body)
-                showStatus("Telegram açıldı: ${command.target}")
+                clearInput()
             }
             is SmartActionCommand.InsertContact -> {
                 contactsBridge.insertContact(command.name, command.phone, command.email)
-                showStatus("Yeni kişi ekleme ekranı açıldı")
+                clearInput()
             }
             is SmartActionCommand.ViewContact -> {
                 repository.recordUsage("contact:${command.contact.id}")
                 contactsBridge.viewContactCard(command.contact)
+                clearInput()
             }
             is SmartActionCommand.SendEmail -> {
                 contactsBridge.sendEmail(command.address, command.subject)
-                showStatus("E-posta hazırlandı: ${command.address}")
+                clearInput()
             }
             is SmartActionCommand.OpenUrl -> {
                 val ok = runCatching {
@@ -2017,26 +2060,26 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     true
                 }.getOrDefault(false)
                 if (ok) {
-                    showStatus("Açıldı: ${command.url}")
+                    clearInput()
                 } else {
                     showStatus("Bağlantıyı açacak uygulama bulunamadı", isError = true)
                 }
             }
             is SmartActionCommand.OpenWebSearch -> {
                 hardwareBridge.openWeb(command.kind, command.query)
-                showStatus("${command.kind.label}: ${command.query}")
+                clearInput()
             }
             is SmartActionCommand.SetAlarm -> {
                 hardwareBridge.setAlarm(command.hour, command.minute, command.label)
-                showStatus(String.format(Locale.US, "Alarm hazırlanıyor: %02d:%02d", command.hour, command.minute))
+                clearInput()
             }
             is SmartActionCommand.SetTimer -> {
                 hardwareBridge.setTimer(command.seconds, command.label)
-                showStatus("Zamanlayıcı başlatıldı")
+                clearInput()
             }
             is SmartActionCommand.CreateCalendarEvent -> {
                 hardwareBridge.createCalendarEvent(command.title, command.tomorrow, command.hour, command.minute)
-                showStatus("Takvim etkinliği hazırlandı: ${command.title}")
+                clearInput()
             }
             is SmartActionCommand.LaunchPackage -> {
                 val app = installedApps.firstOrNull { it.packageName == command.packageName }
@@ -2044,10 +2087,12 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     launchApp(app)
                 } else {
                     appBridge.openInPlayStore(command.packageName)
+                    clearInput()
                 }
             }
             is SmartActionCommand.OpenAppInfo -> {
                 appBridge.openAppInfo(command.packageName)
+                clearInput()
             }
             is SmartActionCommand.OpenPlayStore -> {
                 if (command.isExactPackage) {
@@ -2055,19 +2100,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     hardwareBridge.openWeb(WebKindFacet.PLAY_STORE, command.packageNameOrQuery)
                 }
+                clearInput()
             }
             is SmartActionCommand.CopyText -> {
                 copyText(command.text, command.toastMessage)
+                clearInputPreserveFeedback()
             }
             is SmartActionCommand.ShareText -> {
                 hardwareBridge.shareText(command.text, command.title)
+                clearInput()
             }
             is SmartActionCommand.ShowQr -> {
                 showQr(command.title, command.content)
+                clearInputPreserveFeedback()
             }
             is SmartActionCommand.SaveNote -> {
                 repository.addNote(command.content)
                 showStatus("Nota kaydedildi: ${command.content}")
+                clearInputPreserveFeedback()
             }
         }
     }
@@ -2077,19 +2127,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             when (match) {
                 is UniversalMatch.AppMatch -> launchApp(match.app)
                 is UniversalMatch.ContactMatch -> {
+                    repository.recordUsage("contact:${match.contact.id}")
                     val phone = match.contact.primaryPhone
                     if (phone != null) {
-                        repository.recordUsage("contact:${match.contact.id}")
                         contactsBridge.dial(phone)
+                    } else {
+                        contactsBridge.viewContactCard(match.contact)
                     }
+                    clearInput()
                 }
                 is UniversalMatch.MacroMatch -> {
                     executeRawCommand(match.command.expansion, recordTriggerKey = "macro:${match.command.trigger}")
                 }
                 is UniversalMatch.ShortcutMatch -> {
                     appBridge.launchShortcut(match.shortcut)
+                    clearInput()
                 }
                 is UniversalMatch.HardwareToggleMatch -> {
+                    // Keep list state intact so user can flip multiple inline hardware toggles
                     val liveOn = _uiState.value.hardwareToggleStates[match.toggle.id] ?: match.toggle.isOn
                     toggleHardwareAction(match.toggle.id, !liveOn)
                 }
@@ -2223,55 +2278,66 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 PipeActionFacet.EDIT in pipes -> {
                     contactsBridge.editContact(contact)
-                    showStatus("${contact.displayName} düzenleme açıldı")
+                    clearInput()
                 }
                 PipeActionFacet.VIEW_CARD in pipes -> {
                     contactsBridge.viewContactCard(contact)
+                    clearInput()
                 }
                 PipeActionFacet.TO_QR in pipes -> {
                     showQr(contact.displayName, contact.toMeCardPayload())
+                    clearInputPreserveFeedback()
                 }
                 PipeActionFacet.COPY in pipes -> {
                     val value = if (intent?.domain == CommandDomain.EMAIL) contact.primaryEmail ?: "" else phone.orEmpty()
                     if (value.isNotBlank()) {
                         hardwareBridge.copyToClipboard(contact.displayName, value)
                         showStatus("${contact.displayName} kopyalandı: $value")
+                        clearInputPreserveFeedback()
                     }
                 }
                 PipeActionFacet.SHARE in pipes -> {
                     hardwareBridge.shareText(contact.toShareSummary(), contact.displayName)
+                    clearInput()
                 }
                 intent?.domain == CommandDomain.SMS || PipeActionFacet.PIPE_SMS in pipes -> {
                     if (phone != null) {
                         contactsBridge.sendSms(phone, finalBody)
-                        showStatus("${contact.displayName} için mesaj gönderime hazır açıldı")
+                        clearInput()
                     }
                 }
                 intent?.domain == CommandDomain.WHATSAPP || PipeActionFacet.PIPE_WHATSAPP in pipes -> {
                     if (phone != null) {
                         contactsBridge.openWhatsApp(phone, finalBody)
-                        showStatus("${contact.displayName} WhatsApp sohbeti açıldı")
+                        clearInput()
                     }
                 }
                 intent?.domain == CommandDomain.TELEGRAM || PipeActionFacet.PIPE_TELEGRAM in pipes -> {
                     if (phone != null) {
                         contactsBridge.openTelegram(phone, finalBody)
-                        showStatus("${contact.displayName} Telegram sohbeti açıldı")
+                        clearInput()
                     }
                 }
                 intent?.domain == CommandDomain.EMAIL || PipeActionFacet.PIPE_EMAIL in pipes -> {
                     val email = contact.primaryEmail
                     if (email != null) {
                         contactsBridge.sendEmail(email, finalBody)
+                        clearInput()
                     } else {
                         showStatus("${contact.displayName} için kayıtlı e-posta yok", isError = true)
                     }
                 }
                 intent?.domain == CommandDomain.CONTACTS -> {
                     contactsBridge.viewContactCard(contact)
+                    clearInput()
                 }
                 else -> {
-                    if (phone != null) contactsBridge.dial(phone)
+                    if (phone != null) {
+                        contactsBridge.dial(phone)
+                    } else {
+                        contactsBridge.viewContactCard(contact)
+                    }
+                    clearInput()
                 }
             }
         }
@@ -2281,13 +2347,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.recordUsage("contact:${contact.id}")
             val phone = contact.primaryPhone
+            var launched = false
             when (kind) {
-                CommandDomain.CALL -> phone?.let { contactsBridge.dial(it) }
-                CommandDomain.SMS -> phone?.let { contactsBridge.sendSms(it, "") }
-                CommandDomain.WHATSAPP -> phone?.let { contactsBridge.openWhatsApp(it, "") }
-                CommandDomain.EMAIL -> contact.primaryEmail?.let { contactsBridge.sendEmail(it, "") }
+                CommandDomain.CALL -> phone?.let { contactsBridge.dial(it); launched = true }
+                CommandDomain.SMS -> phone?.let { contactsBridge.sendSms(it, ""); launched = true }
+                CommandDomain.WHATSAPP -> phone?.let { contactsBridge.openWhatsApp(it, ""); launched = true }
+                CommandDomain.EMAIL -> contact.primaryEmail?.let { contactsBridge.sendEmail(it, ""); launched = true }
                 else -> Unit
             }
+            if (launched) clearInput()
         }
     }
 
@@ -3050,17 +3118,47 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val current = _uiState.value.preferences.homeWidgets
             repository.preferencesStore.setHomeWidgets(current + entry)
-            _uiState.update { it.copy(currentScreen = ZarScreen.HOME, isWidgetEditMode = true) }
-            showStatus("'${entry.label}' eklendi. Alt tutamaçtan boyutlandırabilirsiniz.")
+            _uiState.update {
+                it.copy(
+                    currentScreen = ZarScreen.HOME,
+                    isWidgetEditMode = true,
+                    editingWidgetId = entry.appWidgetId,
+                    showWidgetPickerSheet = false,
+                    showHomeLongPressMenu = false
+                )
+            }
+        }
+    }
+
+    fun enterWidgetEdit(appWidgetId: Int) {
+        _uiState.update {
+            it.copy(
+                currentScreen = ZarScreen.HOME,
+                isWidgetEditMode = true,
+                editingWidgetId = appWidgetId,
+                showHomeLongPressMenu = false
+            )
         }
     }
 
     fun toggleWidgetEditMode() {
-        _uiState.update { it.copy(isWidgetEditMode = !it.isWidgetEditMode, currentScreen = ZarScreen.HOME) }
+        val current = _uiState.value
+        if (current.isWidgetEditMode) {
+            exitWidgetEditMode()
+        } else {
+            val firstId = current.preferences.homeWidgets.firstOrNull()?.appWidgetId
+            _uiState.update {
+                it.copy(
+                    isWidgetEditMode = firstId != null,
+                    editingWidgetId = firstId,
+                    currentScreen = ZarScreen.HOME
+                )
+            }
+        }
     }
 
     fun exitWidgetEditMode() {
-        _uiState.update { it.copy(isWidgetEditMode = false) }
+        _uiState.update { it.copy(isWidgetEditMode = false, editingWidgetId = null) }
     }
 
     fun resizeHomeWidget(appWidgetId: Int, newHeightDp: Int) {
@@ -3073,10 +3171,30 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateWidgetBounds(appWidgetId: Int, newHeightDp: Int, newWidthFraction: Float) {
+        viewModelScope.launch {
+            val clampedH = newHeightDp.coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, HomeWidgetEntry.MAX_HEIGHT_DP)
+            val clampedW = newWidthFraction.coerceIn(HomeWidgetEntry.MIN_WIDTH_FRACTION, HomeWidgetEntry.MAX_WIDTH_FRACTION)
+            val updated = _uiState.value.preferences.homeWidgets.map {
+                if (it.appWidgetId == appWidgetId) {
+                    it.copy(
+                        heightDp = clampedH,
+                        widthFraction = clampedW,
+                        fullWidth = clampedW >= 0.92f
+                    )
+                } else it
+            }
+            repository.preferencesStore.setHomeWidgets(updated)
+        }
+    }
+
     fun toggleHomeWidgetWidth(appWidgetId: Int) {
         viewModelScope.launch {
             val updated = _uiState.value.preferences.homeWidgets.map {
-                if (it.appWidgetId == appWidgetId) it.copy(fullWidth = !it.fullWidth) else it
+                if (it.appWidgetId == appWidgetId) {
+                    val nextFull = !it.fullWidth
+                    it.copy(fullWidth = nextFull, widthFraction = if (nextFull) 1.0f else 0.56f)
+                } else it
             }
             repository.preferencesStore.setHomeWidgets(updated)
         }
@@ -3084,16 +3202,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cycleWidgetFrameStyle(appWidgetId: Int) {
         viewModelScope.launch {
-            var nextLabel = ""
             val updated = _uiState.value.preferences.homeWidgets.map {
-                if (it.appWidgetId == appWidgetId) {
-                    val next = it.frameStyle.next()
-                    nextLabel = next.label
-                    it.copy(frameStyle = next)
-                } else it
+                if (it.appWidgetId == appWidgetId) it.copy(frameStyle = it.frameStyle.next()) else it
             }
             repository.preferencesStore.setHomeWidgets(updated)
-            if (nextLabel.isNotBlank()) showStatus("Widget çerçevesi: $nextLabel")
         }
     }
 
@@ -3132,8 +3244,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 .filterNot { it.appWidgetId == appWidgetId }
                 .mapIndexed { idx, e -> e.copy(orderIndex = idx) }
             repository.preferencesStore.setHomeWidgets(remaining)
-            if (remaining.isEmpty()) {
-                _uiState.update { it.copy(isWidgetEditMode = false) }
+            if (remaining.isEmpty() || _uiState.value.editingWidgetId == appWidgetId) {
+                _uiState.update { it.copy(isWidgetEditMode = false, editingWidgetId = null) }
             }
         }
     }

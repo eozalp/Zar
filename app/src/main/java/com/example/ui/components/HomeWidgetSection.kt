@@ -6,11 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.view.ViewGroup
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,16 +30,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BorderStyle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.WidthFull
-import androidx.compose.material.icons.filled.WidthNormal
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +56,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +72,7 @@ import com.example.system.ClockWidgetConfig
 import com.example.system.HomeWidgetController
 import com.example.system.HomeWidgetEntry
 import com.example.system.WidgetFrameStyle
+import com.example.system.ZarAppWidgetHostView
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,9 +80,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Renders live, resizable Android AppWidgets AND optional built-in Zar widgets (e.g. Configurable Clock).
- * Supports borderless (NONE), ultra-thin (THIN), and card (CARD) frame styles per widget,
- * plus smooth vertical drag-to-resize and width/order controls in edit mode.
+ * Effortless, minimalist Home Widget host:
+ * - Long-press ANY widget (Android AppWidget or built-in Clock) to edit it directly.
+ * - Drag any of the 4 corner handles to resize width & height smoothly in 2D.
+ * - Tap the small Save pill (or tap outside / press Back) to finish.
  */
 @Composable
 fun HomeWidgetSection(
@@ -94,14 +92,14 @@ fun HomeWidgetSection(
     batteryPercent: Int?,
     onDarkWallpaper: Boolean,
     isEditMode: Boolean,
-    onExitEditMode: () -> Unit,
+    editingWidgetId: Int?,
+    onLongPressWidget: (appWidgetId: Int) -> Unit,
+    onSaveAndExitEdit: () -> Unit,
     onAddWidgetClick: () -> Unit,
     onClockStatusClick: () -> Unit,
-    onResizeWidget: (appWidgetId: Int, newHeightDp: Int) -> Unit,
-    onToggleWidth: (appWidgetId: Int) -> Unit,
+    onResizeWidgetBounds: (appWidgetId: Int, newHeightDp: Int, newWidthFraction: Float) -> Unit,
     onCycleFrameStyle: (appWidgetId: Int) -> Unit,
     onUpdateClockConfig: (appWidgetId: Int, ClockWidgetConfig) -> Unit,
-    onMoveWidget: (appWidgetId: Int, delta: Int) -> Unit,
     onRemoveWidget: (appWidgetId: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -111,64 +109,24 @@ fun HomeWidgetSection(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AnimatedVisibility(visible = isEditMode) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Widget Düzenleme",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(
-                        onClick = onAddWidgetClick,
-                        modifier = Modifier.testTag("widget_edit_add_btn")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Ekle")
-                    }
-                    FilledTonalButton(
-                        onClick = onExitEditMode,
-                        modifier = Modifier.testTag("widget_edit_done_btn")
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Bitti")
-                    }
-                }
-            }
-        }
-
-        widgets.forEachIndexed { idx, entry ->
+        widgets.forEach { entry ->
+            val isThisEditing = isEditMode && (editingWidgetId == null || editingWidgetId == entry.appWidgetId)
             ResizableHomeWidgetCard(
                 entry = entry,
-                canMoveUp = idx > 0,
-                canMoveDown = idx < widgets.lastIndex,
                 widgetController = widgetController,
                 batteryPercent = batteryPercent,
                 onDarkWallpaper = onDarkWallpaper,
-                isEditMode = isEditMode,
+                isEditing = isThisEditing,
+                onLongPress = { onLongPressWidget(entry.appWidgetId) },
+                onSaveAndExit = onSaveAndExitEdit,
+                onAddWidgetClick = onAddWidgetClick,
                 onClockStatusClick = onClockStatusClick,
-                onResize = { newHeight -> onResizeWidget(entry.appWidgetId, newHeight) },
-                onToggleWidth = { onToggleWidth(entry.appWidgetId) },
+                onResizeBounds = { h, w -> onResizeWidgetBounds(entry.appWidgetId, h, w) },
                 onCycleFrameStyle = { onCycleFrameStyle(entry.appWidgetId) },
                 onUpdateClockConfig = { cfg -> onUpdateClockConfig(entry.appWidgetId, cfg) },
-                onMoveUp = { onMoveWidget(entry.appWidgetId, -1) },
-                onMoveDown = { onMoveWidget(entry.appWidgetId, +1) },
                 onRemove = { onRemoveWidget(entry.appWidgetId) }
             )
         }
@@ -178,63 +136,78 @@ fun HomeWidgetSection(
 @Composable
 private fun ResizableHomeWidgetCard(
     entry: HomeWidgetEntry,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
     widgetController: HomeWidgetController,
     batteryPercent: Int?,
     onDarkWallpaper: Boolean,
-    isEditMode: Boolean,
+    isEditing: Boolean,
+    onLongPress: () -> Unit,
+    onSaveAndExit: () -> Unit,
+    onAddWidgetClick: () -> Unit,
     onClockStatusClick: () -> Unit,
-    onResize: (Int) -> Unit,
-    onToggleWidth: () -> Unit,
+    onResizeBounds: (heightDp: Int, widthFraction: Float) -> Unit,
     onCycleFrameStyle: () -> Unit,
     onUpdateClockConfig: (ClockWidgetConfig) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
     onRemove: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+
     var liveHeightDp by remember(entry.appWidgetId, entry.heightDp) {
         mutableFloatStateOf(entry.heightDp.toFloat())
     }
+    var liveWidthFraction by remember(entry.appWidgetId, entry.widthFraction) {
+        mutableFloatStateOf(entry.clampedWidthFraction)
+    }
 
     val hostView: AppWidgetHostView? = remember(entry.appWidgetId, entry.isBuiltInClock) {
-        if (entry.isBuiltInClock) null else widgetController.createHostView(context, entry)
+        if (entry.isBuiltInClock) null
+        else widgetController.createHostView(context, entry) { currentOnLongPress() }
+    }
+
+    // Keep long-press callback and edit-mode click suppression synced on the native host view
+    LaunchedEffect(hostView, isEditing) {
+        val zarHost = hostView as? ZarAppWidgetHostView ?: return@LaunchedEffect
+        zarHost.onLongPressListener = { currentOnLongPress() }
+        zarHost.suppressChildClicks = isEditing
     }
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.TopCenter
     ) {
-        val targetWidthFraction = if (entry.fullWidth) 1f else 0.56f
-        val targetWidthDp = (maxWidth.value * targetWidthFraction).roundToInt().coerceAtLeast(120)
-        val clampedHeight = liveHeightDp.roundToInt()
-            .coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, HomeWidgetEntry.MAX_HEIGHT_DP)
+        val availableWidthDp = maxWidth.value.coerceAtLeast(180f)
+        val clampedW = liveWidthFraction.coerceIn(
+            HomeWidgetEntry.MIN_WIDTH_FRACTION,
+            HomeWidgetEntry.MAX_WIDTH_FRACTION
+        )
+        val clampedH = liveHeightDp.roundToInt().coerceIn(
+            HomeWidgetEntry.MIN_HEIGHT_DP,
+            HomeWidgetEntry.MAX_HEIGHT_DP
+        )
+        val targetWidthDp = (availableWidthDp * clampedW).roundToInt().coerceAtLeast(110)
 
-        LaunchedEffect(hostView, targetWidthDp, clampedHeight) {
+        LaunchedEffect(hostView, targetWidthDp, clampedH) {
             if (hostView != null) {
-                widgetController.updateWidgetSize(hostView, targetWidthDp, clampedHeight)
+                widgetController.updateWidgetSize(hostView, targetWidthDp, clampedH)
             }
         }
 
         val containerColor = when {
-            isEditMode -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
             entry.frameStyle == WidgetFrameStyle.NONE -> Color.Transparent
             entry.frameStyle == WidgetFrameStyle.THIN -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.22f)
             else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.78f)
         }
         val containerBorder = when {
-            isEditMode -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            isEditing -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             entry.frameStyle == WidgetFrameStyle.NONE -> null
             entry.frameStyle == WidgetFrameStyle.THIN -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         }
-        val innerPadding = when {
-            isEditMode -> 4.dp
-            entry.frameStyle == WidgetFrameStyle.NONE -> 0.dp
-            entry.frameStyle == WidgetFrameStyle.THIN -> 2.dp
-            else -> 6.dp
+        val innerPadding = when (entry.frameStyle) {
+            WidgetFrameStyle.NONE -> 0.dp
+            WidgetFrameStyle.THIN -> 2.dp
+            WidgetFrameStyle.CARD -> 6.dp
         }
         val cornerRadius = when (entry.frameStyle) {
             WidgetFrameStyle.NONE -> 18.dp
@@ -242,33 +215,170 @@ private fun ResizableHomeWidgetCard(
             WidgetFrameStyle.CARD -> 22.dp
         }
 
-        Surface(
-            shape = RoundedCornerShape(cornerRadius),
-            color = containerColor,
-            border = containerBorder,
+        Column(
             modifier = Modifier
-                .fillMaxWidth(targetWidthFraction)
-                .testTag("home_widget_${entry.appWidgetId}")
+                .fillMaxWidth()
+                .padding(top = if (isEditing) 10.dp else 0.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (isEditMode) {
-                    Row(
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clampedW)
+                    .height(clampedH.dp)
+                    .testTag("home_widget_${entry.appWidgetId}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(cornerRadius),
+                    color = containerColor,
+                    border = containerBorder,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .clip(RoundedCornerShape(if (entry.frameStyle == WidgetFrameStyle.NONE) 16.dp else 14.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "${entry.label} · ${entry.frameStyle.label}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 6.dp)
+                        if (entry.isBuiltInClock) {
+                            BuiltInClockWidgetView(
+                                config = entry.clockConfig,
+                                heightDp = clampedH,
+                                batteryPercent = batteryPercent,
+                                onDarkWallpaper = onDarkWallpaper && entry.frameStyle != WidgetFrameStyle.CARD,
+                                onStatusClick = if (isEditing) ({}) else onClockStatusClick,
+                                onLongPress = onLongPress
+                            )
+                        } else if (hostView != null) {
+                            AndroidView(
+                                factory = {
+                                    (hostView.parent as? ViewGroup)?.removeView(hostView)
+                                    hostView
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = "${entry.label} yüklenemedi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // 4 minimalist draggable corner resize handles (only shown while editing this widget)
+                if (isEditing) {
+                    val commitBounds = {
+                        val finalH = liveHeightDp.roundToInt().coerceIn(
+                            HomeWidgetEntry.MIN_HEIGHT_DP,
+                            HomeWidgetEntry.MAX_HEIGHT_DP
                         )
+                        val finalW = liveWidthFraction.coerceIn(
+                            HomeWidgetEntry.MIN_WIDTH_FRACTION,
+                            HomeWidgetEntry.MAX_WIDTH_FRACTION
+                        )
+                        onResizeBounds(finalH, finalW)
+                    }
+
+                    val applyCornerDrag: (dxPx: Float, dyPx: Float, xSign: Float, ySign: Float) -> Unit =
+                        { dxPx, dyPx, xSign, ySign ->
+                            val dxDp = with(density) { dxPx.toDp().value }
+                            val dyDp = with(density) { dyPx.toDp().value }
+                            // Multiply dx by 2 because widget is centered horizontally (tracks finger 1:1)
+                            val deltaFraction = (dxDp * xSign * 2f) / availableWidthDp
+                            liveWidthFraction = (liveWidthFraction + deltaFraction).coerceIn(
+                                HomeWidgetEntry.MIN_WIDTH_FRACTION,
+                                HomeWidgetEntry.MAX_WIDTH_FRACTION
+                            )
+                            liveHeightDp = (liveHeightDp + dyDp * ySign).coerceIn(
+                                HomeWidgetEntry.MIN_HEIGHT_DP.toFloat(),
+                                HomeWidgetEntry.MAX_HEIGHT_DP.toFloat()
+                            )
+                        }
+
+                    CornerResizeHandle(
+                        alignment = Alignment.TopStart,
+                        offsetX = (-10).dp,
+                        offsetY = (-10).dp,
+                        description = "Sol üst köşeden boyutlandır",
+                        tag = "widget_handle_tl_${entry.appWidgetId}",
+                        onDrag = { dx, dy -> applyCornerDrag(dx, dy, -1f, -1f) },
+                        onDragEnd = commitBounds
+                    )
+                    CornerResizeHandle(
+                        alignment = Alignment.TopEnd,
+                        offsetX = 10.dp,
+                        offsetY = (-10).dp,
+                        description = "Sağ üst köşeden boyutlandır",
+                        tag = "widget_handle_tr_${entry.appWidgetId}",
+                        onDrag = { dx, dy -> applyCornerDrag(dx, dy, +1f, -1f) },
+                        onDragEnd = commitBounds
+                    )
+                    CornerResizeHandle(
+                        alignment = Alignment.BottomStart,
+                        offsetX = (-10).dp,
+                        offsetY = 10.dp,
+                        description = "Sol alt köşeden boyutlandır",
+                        tag = "widget_handle_bl_${entry.appWidgetId}",
+                        onDrag = { dx, dy -> applyCornerDrag(dx, dy, -1f, +1f) },
+                        onDragEnd = commitBounds
+                    )
+                    CornerResizeHandle(
+                        alignment = Alignment.BottomEnd,
+                        offsetX = 10.dp,
+                        offsetY = 10.dp,
+                        description = "Sağ alt köşeden boyutlandır",
+                        tag = "widget_handle_br_${entry.appWidgetId}",
+                        onDrag = { dx, dy -> applyCornerDrag(dx, dy, +1f, +1f) },
+                        onDragEnd = commitBounds
+                    )
+                }
+            }
+
+            // Minimalist floating action pill: small Save button + Frame / Add / Delete icons
+            if (isEditing) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                onResizeBounds(clampedH, clampedW)
+                                onSaveAndExit()
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("widget_edit_save_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Kaydet",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Kaydet",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = onCycleFrameStyle,
                             modifier = Modifier.testTag("widget_frame_cycle_${entry.appWidgetId}")
@@ -276,202 +386,71 @@ private fun ResizableHomeWidgetCard(
                             Icon(
                                 imageVector = Icons.Default.BorderStyle,
                                 contentDescription = "Çerçeve: ${entry.frameStyle.label}",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onToggleWidth) {
+
+                        IconButton(
+                            onClick = onAddWidgetClick,
+                            modifier = Modifier.testTag("widget_edit_add_btn")
+                        ) {
                             Icon(
-                                imageVector = if (entry.fullWidth) Icons.Default.WidthNormal else Icons.Default.WidthFull,
-                                contentDescription = if (entry.fullWidth) "Yarım genişlik" else "Tam genişlik",
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Widget ekle",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        if (canMoveUp) {
-                            IconButton(onClick = onMoveUp) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Yukarı taşı", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        if (canMoveDown) {
-                            IconButton(onClick = onMoveDown) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Aşağı taşı", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        IconButton(onClick = onRemove) {
+
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.testTag("widget_remove_${entry.appWidgetId}")
+                        ) {
                             Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = "Widget'ı kaldır",
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Widget'ı sil",
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-
-                    // Inline Clock Widget customization pills in Edit Mode
-                    if (entry.isBuiltInClock) {
-                        val cfg = entry.clockConfig
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = cfg.showDate,
-                                    onClick = { onUpdateClockConfig(cfg.copy(showDate = !cfg.showDate)) },
-                                    label = { Text("Tarih") }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = cfg.showBattery,
-                                    onClick = { onUpdateClockConfig(cfg.copy(showBattery = !cfg.showBattery)) },
-                                    label = { Text("Pil") }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = cfg.showSeconds,
-                                    onClick = { onUpdateClockConfig(cfg.copy(showSeconds = !cfg.showSeconds)) },
-                                    label = { Text("Saniye") }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = cfg.alignment == ClockAlignment.START,
-                                    onClick = { onUpdateClockConfig(cfg.copy(alignment = cfg.alignment.toggle())) },
-                                    label = { Text("Hiza: ${cfg.alignment.label}") }
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        val nextScale = when {
-                                            cfg.fontScale < 0.9f -> 1.0f
-                                            cfg.fontScale < 1.15f -> 1.25f
-                                            else -> 0.8f
-                                        }
-                                        onUpdateClockConfig(cfg.copy(fontScale = nextScale))
-                                    },
-                                    label = { Text("Boyut %${(cfg.fontScale * 100).roundToInt()}") }
-                                )
-                            }
-                        }
-                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(clampedHeight.dp)
-                        .padding(innerPadding)
-                        .clip(RoundedCornerShape(if (entry.frameStyle == WidgetFrameStyle.NONE) 16.dp else 14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (entry.isBuiltInClock) {
-                        BuiltInClockWidgetView(
-                            config = entry.clockConfig,
-                            heightDp = clampedHeight,
-                            batteryPercent = batteryPercent,
-                            onDarkWallpaper = onDarkWallpaper && entry.frameStyle != WidgetFrameStyle.CARD,
-                            onStatusClick = onClockStatusClick
-                        )
-                    } else if (hostView != null) {
-                        AndroidView(
-                            factory = {
-                                (hostView.parent as? ViewGroup)?.removeView(hostView)
-                                hostView
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = "${entry.label} yüklenemedi",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (isEditMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                // Compact inline Clock toggles only when editing the built-in Clock widget
+                if (entry.isBuiltInClock) {
+                    val cfg = entry.clockConfig
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                val next = (clampedHeight - 24).coerceAtLeast(HomeWidgetEntry.MIN_HEIGHT_DP)
-                                liveHeightDp = next.toFloat()
-                                onResize(next)
-                            }
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Yüksekliği azalt", modifier = Modifier.size(18.dp))
+                        item {
+                            FilterChip(
+                                selected = cfg.showDate,
+                                onClick = { onUpdateClockConfig(cfg.copy(showDate = !cfg.showDate)) },
+                                label = { Text("Tarih") }
+                            )
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .pointerInput(entry.appWidgetId) {
-                                    detectVerticalDragGestures(
-                                        onDragEnd = {
-                                            onResize(
-                                                liveHeightDp.roundToInt()
-                                                    .coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, HomeWidgetEntry.MAX_HEIGHT_DP)
-                                            )
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val deltaDp = with(density) { dragAmount.toDp().value }
-                                            liveHeightDp = (liveHeightDp + deltaDp)
-                                                .coerceIn(
-                                                    HomeWidgetEntry.MIN_HEIGHT_DP.toFloat(),
-                                                    HomeWidgetEntry.MAX_HEIGHT_DP.toFloat()
-                                                )
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.DragHandle,
-                                        contentDescription = "Boyutlandırmak için sürükle",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "${clampedHeight}dp · Sürükle",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
+                        item {
+                            FilterChip(
+                                selected = cfg.showBattery,
+                                onClick = { onUpdateClockConfig(cfg.copy(showBattery = !cfg.showBattery)) },
+                                label = { Text("Pil") }
+                            )
                         }
-
-                        IconButton(
-                            onClick = {
-                                val next = (clampedHeight + 24).coerceAtMost(HomeWidgetEntry.MAX_HEIGHT_DP)
-                                liveHeightDp = next.toFloat()
-                                onResize(next)
-                            }
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Yüksekliği artır", modifier = Modifier.size(18.dp))
+                        item {
+                            FilterChip(
+                                selected = cfg.showSeconds,
+                                onClick = { onUpdateClockConfig(cfg.copy(showSeconds = !cfg.showSeconds)) },
+                                label = { Text("Saniye") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = cfg.alignment == ClockAlignment.START,
+                                onClick = { onUpdateClockConfig(cfg.copy(alignment = cfg.alignment.toggle())) },
+                                label = { Text(cfg.alignment.label) }
+                            )
                         }
                     }
                 }
@@ -481,12 +460,56 @@ private fun ResizableHomeWidgetCard(
 }
 
 @Composable
+private fun androidx.compose.foundation.layout.BoxScope.CornerResizeHandle(
+    alignment: Alignment,
+    offsetX: androidx.compose.ui.unit.Dp,
+    offsetY: androidx.compose.ui.unit.Dp,
+    description: String,
+    tag: String,
+    onDrag: (dxPx: Float, dyPx: Float) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
+    Box(
+        modifier = Modifier
+            .align(alignment)
+            .offset(x = offsetX, y = offsetY)
+            .size(48.dp)
+            .semantics { contentDescription = description }
+            .testTag(tag)
+            .pointerInput(tag) {
+                detectDragGestures(
+                    onDragEnd = { currentOnDragEnd() },
+                    onDragCancel = { currentOnDragEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        currentOnDrag(dragAmount.x, dragAmount.y)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.surface),
+            shadowElevation = 3.dp,
+            modifier = Modifier.size(18.dp)
+        ) {}
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun BuiltInClockWidgetView(
     config: ClockWidgetConfig,
     heightDp: Int,
     batteryPercent: Int?,
     onDarkWallpaper: Boolean,
-    onStatusClick: () -> Unit
+    onStatusClick: () -> Unit,
+    onLongPress: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -568,10 +591,11 @@ private fun BuiltInClockWidgetView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onStatusClick
+                onClick = onStatusClick,
+                onLongClick = onLongPress
             )
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.Center,

@@ -113,8 +113,10 @@ fun LauncherHomeScreen(
     focusRequester: FocusRequester,
     viewModel: ZarViewModel
 ) {
-    BackHandler(enabled = state.folderStack.isNotEmpty()) {
-        viewModel.navigateFolderUp()
+    // As a Home Launcher, Back always unwinds active overlays/edit/folders/input,
+    // and performs NO action when already on a clean empty Home screen.
+    BackHandler(enabled = true) {
+        viewModel.handleHomeBack()
     }
 
     val isZeroState = state.inputText.isBlank() &&
@@ -240,14 +242,14 @@ fun LauncherHomeScreen(
                                 batteryPercent = batteryPercent,
                                 onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
                                 isEditMode = state.isWidgetEditMode,
-                                onExitEditMode = viewModel::exitWidgetEditMode,
+                                editingWidgetId = state.editingWidgetId,
+                                onLongPressWidget = viewModel::enterWidgetEdit,
+                                onSaveAndExitEdit = viewModel::exitWidgetEditMode,
                                 onAddWidgetClick = viewModel::openWidgetPicker,
                                 onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
-                                onResizeWidget = viewModel::resizeHomeWidget,
-                                onToggleWidth = viewModel::toggleHomeWidgetWidth,
+                                onResizeWidgetBounds = viewModel::updateWidgetBounds,
                                 onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
                                 onUpdateClockConfig = viewModel::updateClockWidgetConfig,
-                                onMoveWidget = viewModel::moveHomeWidget,
                                 onRemoveWidget = viewModel::removeHomeWidget
                             )
                         }
@@ -539,14 +541,23 @@ private fun ActiveContentArea(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .pointerInput(state.preferences.gestureConfig, state.preferences.hapticFeedback, activity) {
+                .pointerInput(
+                    state.preferences.gestureConfig,
+                    state.preferences.hapticFeedback,
+                    state.isWidgetEditMode,
+                    activity
+                ) {
                     detectTapGestures(
                         onTap = {
                             if (state.isWidgetEditMode) viewModel.exitWidgetEditMode()
                             else runCatching { focusRequester.requestFocus() }
                         },
-                        onDoubleTap = { triggerGesture(HomeGestureTrigger.DOUBLE_TAP) },
-                        onLongPress = { triggerGesture(HomeGestureTrigger.LONG_PRESS) }
+                        onDoubleTap = {
+                            if (!state.isWidgetEditMode) triggerGesture(HomeGestureTrigger.DOUBLE_TAP)
+                        },
+                        onLongPress = {
+                            if (!state.isWidgetEditMode) triggerGesture(HomeGestureTrigger.LONG_PRESS)
+                        }
                     )
                 }
                 .pointerInput(
@@ -627,14 +638,14 @@ private fun ActiveContentArea(
                         batteryPercent = state.telemetry?.batteryPercent,
                         onDarkWallpaper = hasWallpaperBackdrop,
                         isEditMode = state.isWidgetEditMode,
-                        onExitEditMode = viewModel::exitWidgetEditMode,
+                        editingWidgetId = state.editingWidgetId,
+                        onLongPressWidget = viewModel::enterWidgetEdit,
+                        onSaveAndExitEdit = viewModel::exitWidgetEditMode,
                         onAddWidgetClick = viewModel::openWidgetPicker,
                         onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
-                        onResizeWidget = viewModel::resizeHomeWidget,
-                        onToggleWidth = viewModel::toggleHomeWidgetWidth,
+                        onResizeWidgetBounds = viewModel::updateWidgetBounds,
                         onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
                         onUpdateClockConfig = viewModel::updateClockWidgetConfig,
-                        onMoveWidget = viewModel::moveHomeWidget,
                         onRemoveWidget = viewModel::removeHomeWidget
                     )
                 }

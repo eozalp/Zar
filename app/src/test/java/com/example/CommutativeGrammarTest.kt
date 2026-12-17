@@ -693,6 +693,30 @@ class CommutativeGrammarTest {
         assertFalse(com.example.ui.components.GraduatedSwipeStage.SHARE.isDangerous)
         assertFalse(com.example.ui.components.GraduatedSwipeStage.COPY.isDangerous)
     }
+
+    @Test
+    fun `home widget widthFraction persists smoothly and stays backward compatible`() {
+        val custom = com.example.system.HomeWidgetEntry(
+            appWidgetId = 55,
+            providerFlatName = "com.example/.NotesWidget",
+            label = "Notlar",
+            heightDp = 210,
+            fullWidth = false,
+            orderIndex = 0,
+            widthFraction = 0.72f
+        )
+        val restored = com.example.system.HomeWidgetEntry.decodeList(
+            com.example.system.HomeWidgetEntry.encodeList(listOf(custom))
+        ).single()
+        assertEquals(210, restored.heightDp)
+        assertEquals(0.72f, restored.widthFraction, 0.005f)
+        assertFalse(restored.fullWidth)
+
+        // Clamps out-of-range fractions cleanly
+        val clamped = com.example.system.HomeWidgetEntry.decodeList(
+            "77|com.foo/.W|Test|999|false|0|NONE|1,1,0,CENTER,1.0|0.10"
+        ).single()
+        assertEquals(com.example.system.HomeWidgetEntry.MAX_HEIGHT_DP, clamped.heightDp)
+        assertEquals(com.example.system.HomeWidgetEntry.MIN_WIDTH_FRACTION, clamped.widthFraction, 0.001f)
+    }
 }
-
-
