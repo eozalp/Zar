@@ -575,6 +575,12 @@ fun CommandStudioScreen(
                                 checked = state.preferences.hapticFeedback,
                                 onCheckedChange = viewModel::setHapticFeedback
                             )
+                            PreferenceToggleRow(
+                                label = "Çift Dokunuşla Ekran Kilidi",
+                                subtitle = "Ana ekranda boş alana çift dokununca ekranı kilitler (Device Admin)",
+                                checked = state.preferences.doubleTapToLock,
+                                onCheckedChange = { enabled -> viewModel.setDoubleTapToLock(enabled, activity) }
+                            )
                         }
                     }
                 }

@@ -230,6 +230,7 @@ enum class PipeActionFacet(val token: String, val label: String) {
     IMPORT_JSON(".içe", "JSON İçe Aktar"),
     DEFAULT_LAUNCHER(".başlatıcı", "Varsayılan Başlatıcı"),
     PERMISSIONS(".izin", "İzinler"),
+    LOCK_SCREEN(".kilit", "Ekranı Kilitle"),
     GRAMMAR_RULE(".kural", "Gramer Kuralı"),
     SHORTCUT_ADD(".ekle", "Kısayol Stüdyosu"),
     LIST(".liste", "Listele"),

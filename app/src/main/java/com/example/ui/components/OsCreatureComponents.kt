@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.system.HardwareToggleId
 import com.example.system.OsCreatureItem
 import com.example.system.OsCreatureKind
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -55,15 +56,25 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 fun OsCreatureRow(
     item: OsCreatureItem,
     isSelected: Boolean,
+    toggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
+    hapticEnabled: Boolean = true,
     onExecute: () -> Unit,
     onPreview: () -> Unit,
+    onHardwareToggle: (HardwareToggleId, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val icon = when (item.kind) {
-        OsCreatureKind.INTENT -> Icons.Default.Bolt
-        OsCreatureKind.SETTING -> Icons.Default.Settings
-        OsCreatureKind.APP_PACKAGE -> Icons.Default.Apps
-        OsCreatureKind.CONTACT -> Icons.Default.Person
+    val toggleId = item.toggleId
+    val isToggledOn = toggleId?.let { toggleStates[it] == true } ?: false
+
+    val icon = if (toggleId != null) {
+        hardwareToggleLeadingIcon(toggleId, isToggledOn)
+    } else {
+        when (item.kind) {
+            OsCreatureKind.INTENT -> Icons.Default.Bolt
+            OsCreatureKind.SETTING -> Icons.Default.Settings
+            OsCreatureKind.APP_PACKAGE -> Icons.Default.Apps
+            OsCreatureKind.CONTACT -> Icons.Default.Person
+        }
     }
 
     Row(
@@ -78,14 +89,22 @@ fun OsCreatureRow(
     ) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (toggleId != null && isToggledOn) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
             modifier = Modifier.size(34.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (toggleId != null && isToggledOn) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -107,12 +126,24 @@ fun OsCreatureRow(
                 )
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                    color = if (toggleId != null && isToggledOn) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    }
                 ) {
                     Text(
-                        text = item.category,
+                        text = if (toggleId != null) {
+                            if (isToggledOn) "Açık" else "Kapalı"
+                        } else {
+                            item.category
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        color = if (toggleId != null && isToggledOn) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
@@ -127,6 +158,15 @@ fun OsCreatureRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (toggleId != null) {
+            HardwareInlineToggleIconButton(
+                toggleId = toggleId,
+                title = item.title,
+                isOn = isToggledOn,
+                hapticEnabled = hapticEnabled,
+                onToggle = { next -> onHardwareToggle(toggleId, next) }
+            )
+        }
         IconButton(
             onClick = onPreview,
             modifier = Modifier.testTag("preview_os_creature_${item.id}")
@@ -134,7 +174,7 @@ fun OsCreatureRow(
             Icon(
                 imageVector = Icons.Default.Visibility,
                 contentDescription = "Önizle",
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp)
             )
         }

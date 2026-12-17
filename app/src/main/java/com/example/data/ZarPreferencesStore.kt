@@ -18,7 +18,8 @@ data class ZarPreferences(
     val hapticFeedback: Boolean = true,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
-    val contactsPermissionAskedBefore: Boolean = false
+    val contactsPermissionAskedBefore: Boolean = false,
+    val doubleTapToLock: Boolean = true
 )
 
 class ZarPreferencesStore(private val context: Context) {
@@ -30,6 +31,7 @@ class ZarPreferencesStore(private val context: Context) {
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
         val CONTACTS_ASKED = booleanPreferencesKey("contacts_permission_asked")
+        val DOUBLE_TAP_LOCK = booleanPreferencesKey("double_tap_to_lock")
     }
 
     val preferences: Flow<ZarPreferences> = context.zarDataStore.data.map { prefs ->
@@ -41,7 +43,8 @@ class ZarPreferencesStore(private val context: Context) {
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
-            contactsPermissionAskedBefore = prefs[Keys.CONTACTS_ASKED] ?: false
+            contactsPermissionAskedBefore = prefs[Keys.CONTACTS_ASKED] ?: false,
+            doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: true
         )
     }
 
@@ -67,6 +70,10 @@ class ZarPreferencesStore(private val context: Context) {
         context.zarDataStore.edit { it[Keys.WIFI_PIN] = enabled }
     }
 
+    suspend fun setDoubleTapToLock(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.DOUBLE_TAP_LOCK] = enabled }
+    }
+
     suspend fun markContactsPermissionAsked() {
         context.zarDataStore.edit { it[Keys.CONTACTS_ASKED] = true }
     }
@@ -78,6 +85,7 @@ class ZarPreferencesStore(private val context: Context) {
             it[Keys.HAPTIC] = prefs.hapticFeedback
             it[Keys.WIFI_HTTPS] = prefs.wifiPreferHttps
             it[Keys.WIFI_PIN] = prefs.wifiRequirePin
+            it[Keys.DOUBLE_TAP_LOCK] = prefs.doubleTapToLock
         }
     }
 }

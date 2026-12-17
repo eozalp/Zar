@@ -89,6 +89,11 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
         onResult = { viewModel.refreshPermissions(activity) }
     )
 
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { viewModel.refreshPermissions(activity) }
+    )
+
     val mountFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = { uri ->
@@ -139,6 +144,24 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 }
                 ZarUiEvent.OpenDndPolicySettings -> {
                     runCatching { context.startActivity(viewModel.createDndPolicySettingsIntent()) }
+                }
+                ZarUiEvent.RequestAllFilesAccess -> {
+                    runCatching { context.startActivity(viewModel.createAllFilesAccessIntent()) }
+                        .onFailure {
+                            runCatching { context.startActivity(viewModel.createAllFilesAccessFallbackIntent()) }
+                        }
+                }
+                ZarUiEvent.RequestDeviceAdminLock -> {
+                    runCatching { deviceAdminLauncher.launch(viewModel.createDeviceAdminLockIntent()) }
+                        .onFailure {
+                            runCatching { context.startActivity(viewModel.createAppDetailsSettingsIntent()) }
+                        }
+                }
+                ZarUiEvent.RequestWriteSettings -> {
+                    runCatching { context.startActivity(viewModel.createWriteSettingsIntent()) }
+                        .onFailure {
+                            runCatching { context.startActivity(viewModel.createAppDetailsSettingsIntent()) }
+                        }
                 }
                 ZarUiEvent.LaunchMountFolderPicker -> {
                     mountFolderLauncher.launch(null)

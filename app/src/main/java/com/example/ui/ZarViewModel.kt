@@ -17,6 +17,7 @@ import com.example.grammar.AppFilterFacet
 import com.example.grammar.CommandDomain
 import com.example.grammar.CommutativeGrammar
 import com.example.grammar.CommutativeIntent
+import com.example.grammar.ConnectivityFacet
 import com.example.grammar.ContactFilterFacet
 import com.example.grammar.PipeActionFacet
 import com.example.grammar.PowerActionFacet
@@ -47,6 +48,7 @@ import com.example.system.CapabilityGrantState
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
 import com.example.system.HardwareSystemBridge
+import com.example.system.HardwareToggleId
 import com.example.system.InstalledApp
 import com.example.system.IntentBridge
 import com.example.system.OsCreatureExplorer
@@ -171,9 +173,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.preferences.collect { prefs ->
                 val prevAsked = _uiState.value.preferences.contactsPermissionAskedBefore
+                val prevTheme = _uiState.value.preferences.themeMode
+                val prevLock = _uiState.value.preferences.doubleTapToLock
                 _uiState.update { it.copy(preferences = prefs) }
                 if (prevAsked != prefs.contactsPermissionAskedBefore) {
                     refreshPermissions()
+                }
+                if (prevTheme != prefs.themeMode || prevLock != prefs.doubleTapToLock) {
+                    refreshHardwareToggleStates(prefs)
                 }
             }
         }
@@ -196,14 +203,22 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             installedApps = loadedApps
             contacts = loadedContacts
 
+            val hasAllFiles = permissionManager.isAllFilesAccessGranted()
             val audit = permissionManager.auditAll(
                 activity = lastAuditActivity?.get(),
                 mountedFolders = _uiState.value.mountedFolders,
                 contactsAskedBefore = _uiState.value.preferences.contactsPermissionAskedBefore
             )
+            val prefs = _uiState.value.preferences
+            val hwStates = hardwareBridge.readHardwareToggleStates(
+                darkThemeOn = prefs.themeMode == ZarThemeMode.DARK,
+                doubleTapLockEnabled = prefs.doubleTapToLock
+            )
             _uiState.update {
                 it.copy(
                     hasContactsPermission = hasContacts,
+                    hasAllFilesAccess = hasAllFiles,
+                    hardwareToggleStates = hwStates,
                     permissionAudit = audit,
                     installedAppCount = installedApps.size,
                     contactCount = contacts.size,
@@ -212,6 +227,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         InlineFeedbackCard.PermissionsCard(audit)
                     } else it.feedbackCard
                 )
+            }
+            if (hasAllFiles && indexedFiles.isEmpty()) {
+                reindexFiles(_uiState.value.mountedFolders)
             }
             if (_uiState.value.inputText.isNotBlank()) {
                 recomputeSuggestions(_uiState.value.inputText)
@@ -222,6 +240,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     fun onHostResumed(activity: Activity) {
         val wasLauncher = _uiState.value.permissionAudit.itemFor(ZarCapability.DEFAULT_LAUNCHER)?.isGranted == true
         refreshPermissions(activity)
+        refreshHardwareToggleStates()
         val isNowLauncher = permissionManager.isDefaultLauncher()
         if (isNowLauncher != wasLauncher) {
             refreshSystemData()
@@ -233,6 +252,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshHardwareToggleStates(prefsOverride: com.example.data.ZarPreferences? = null) {
+        val prefs = prefsOverride ?: _uiState.value.preferences
+        val hwStates = hardwareBridge.readHardwareToggleStates(
+            darkThemeOn = prefs.themeMode == ZarThemeMode.DARK,
+            doubleTapLockEnabled = prefs.doubleTapToLock
+        )
+        _uiState.update { it.copy(hardwareToggleStates = hwStates) }
+    }
+
     fun refreshPermissions(activity: Activity? = null) {
         if (activity != null) {
             lastAuditActivity = WeakReference(activity)
@@ -240,16 +268,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val act = activity ?: lastAuditActivity?.get()
         val state = _uiState.value
         val wasContactsGranted = state.hasContactsPermission
+        val wasAllFilesGranted = state.hasAllFilesAccess
         val audit = permissionManager.auditAll(
             activity = act,
             mountedFolders = state.mountedFolders,
             contactsAskedBefore = state.preferences.contactsPermissionAskedBefore
         )
         val isContactsGranted = audit.itemFor(ZarCapability.CONTACTS)?.isGranted == true
+        val isAllFilesGranted = permissionManager.isAllFilesAccessGranted()
+        val hwStates = hardwareBridge.readHardwareToggleStates(
+            darkThemeOn = state.preferences.themeMode == ZarThemeMode.DARK,
+            doubleTapLockEnabled = state.preferences.doubleTapToLock
+        )
 
         _uiState.update {
             it.copy(
                 hasContactsPermission = isContactsGranted,
+                hasAllFilesAccess = isAllFilesGranted,
+                hardwareToggleStates = hwStates,
                 permissionAudit = audit,
                 feedbackCard = if (it.feedbackCard is InlineFeedbackCard.PermissionsCard) {
                     InlineFeedbackCard.PermissionsCard(audit)
@@ -263,6 +299,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(contactCount = contacts.size) }
                 recomputeSuggestions(_uiState.value.inputText)
             }
+        }
+        if (isAllFilesGranted && (!wasAllFilesGranted || indexedFiles.isEmpty())) {
+            reindexFiles(state.mountedFolders)
         }
     }
 
@@ -312,6 +351,33 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            ZarCapability.ALL_FILES_STORAGE -> {
+                if (item.isGranted) {
+                    reindexFiles(_uiState.value.mountedFolders)
+                    showStatus("Tam depolama ve SD kart erişimi aktif (${indexedFiles.size} dosya).")
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    _uiState.update { it.copy(pendingPermissionDialog = item) }
+                } else {
+                    _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
+                }
+            }
+
+            ZarCapability.LOCK_SCREEN_ADMIN -> {
+                if (item.isGranted) {
+                    showStatus("Ekran kilidi (çift dokunuş / .kilit) yetkisi zaten aktif.")
+                } else {
+                    _uiState.update { it.copy(pendingPermissionDialog = item) }
+                }
+            }
+
+            ZarCapability.WRITE_SYSTEM_SETTINGS -> {
+                if (item.isGranted) {
+                    showStatus("Sistem ayarları yazma izni zaten aktif.")
+                } else {
+                    _uiState.update { it.copy(pendingPermissionDialog = item) }
+                }
+            }
+
             ZarCapability.STORAGE_FOLDERS -> {
                 _events.tryEmit(ZarUiEvent.LaunchMountFolderPicker)
             }
@@ -337,6 +403,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     viewModelScope.launch { repository.preferencesStore.markContactsPermissionAsked() }
                     _events.tryEmit(ZarUiEvent.RequestContactsPermission)
                 }
+            }
+            ZarCapability.ALL_FILES_STORAGE -> {
+                _events.tryEmit(ZarUiEvent.RequestAllFilesAccess)
+            }
+            ZarCapability.LOCK_SCREEN_ADMIN -> {
+                _events.tryEmit(ZarUiEvent.RequestDeviceAdminLock)
+            }
+            ZarCapability.WRITE_SYSTEM_SETTINGS -> {
+                _events.tryEmit(ZarUiEvent.RequestWriteSettings)
             }
             ZarCapability.DND_SILENT_POLICY -> {
                 _events.tryEmit(ZarUiEvent.OpenDndPolicySettings)
@@ -426,6 +501,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     fun createHomeSettingsIntent(): Intent = permissionManager.createHomeSettingsIntent()
     fun createAppDetailsSettingsIntent(): Intent = permissionManager.createAppDetailsSettingsIntent()
     fun createDndPolicySettingsIntent(): Intent = permissionManager.createDndPolicySettingsIntent()
+    fun createAllFilesAccessIntent(): Intent = permissionManager.createAllFilesAccessIntent()
+    fun createAllFilesAccessFallbackIntent(): Intent = permissionManager.createAllFilesAccessFallbackIntent()
+    fun createDeviceAdminLockIntent(): Intent = permissionManager.createDeviceAdminLockIntent()
+    fun createWriteSettingsIntent(): Intent = permissionManager.createWriteSettingsIntent()
 
     fun onFolderMounted(uri: Uri) {
         viewModelScope.launch {
@@ -458,7 +537,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun reindexFiles(folders: List<MountedFolderEntity>) {
         reindexJob?.cancel()
-        if (folders.isEmpty()) {
+        val hasAllFiles = permissionManager.isAllFilesAccessGranted()
+        if (folders.isEmpty() && !hasAllFiles) {
             indexedFiles = emptyList()
             _uiState.update { it.copy(isIndexingFiles = false, indexedFileCount = 0) }
             if (_uiState.value.inputText.isNotBlank()) recomputeSuggestions(_uiState.value.inputText)
@@ -466,7 +546,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
         reindexJob = viewModelScope.launch {
             _uiState.update { it.copy(isIndexingFiles = true) }
-            indexedFiles = fileBridge.indexMountedFolders(folders)
+            indexedFiles = fileBridge.indexAllFiles(folders, hasAllFiles)
             _uiState.update {
                 it.copy(
                     isIndexingFiles = false,
@@ -656,12 +736,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
 
-            val universal = if (!intent.isCommandMode) {
-                buildUniversalMatches(raw.trim())
-            } else if (intent.domain == CommandDomain.APPS) {
-                buildAppCommandMatches(intent)
-            } else {
-                emptyList()
+            val universal = when {
+                !intent.isCommandMode -> buildUniversalMatches(raw.trim())
+                intent.domain == CommandDomain.APPS -> buildAppCommandMatches(intent)
+                intent.domain == CommandDomain.FLASHLIGHT -> buildHardwareMatchesForIds(listOf(HardwareToggleId.TORCH))
+                intent.domain == CommandDomain.VOLUME -> buildHardwareMatchesForIds(
+                    listOf(HardwareToggleId.RINGER_SILENT, HardwareToggleId.MEDIA_MUTE, HardwareToggleId.DND)
+                )
+                else -> emptyList()
             }
 
             val files = if (intent.domain == CommandDomain.FILES) {
@@ -814,7 +896,61 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Match live toggleable hardware actions (e.g. "fener", "wifi", "bt", "dnd", "sessiz", "döndür", "kilit")
+        val hwCatalog = currentHardwareToggleCatalog()
+        for (hw in hwCatalog) {
+            val normTitle = ZarTokenizer.normalize(hw.title)
+            val starts = normTitle.startsWith(normQ) || hw.keywords.split(' ').any { it.startsWith(normQ) }
+            val contains = !starts && (normTitle.contains(normQ) || hw.keywords.contains(normQ))
+            if ((starts || contains) && normQ.length >= 2) {
+                val stat = usageMap["hw:${hw.id.name}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, 0L, now)
+                val base = when {
+                    normTitle == normQ -> 215.0
+                    starts -> 118.0
+                    else -> 52.0
+                }
+                results += UniversalMatch.HardwareToggleMatch(
+                    toggle = hw,
+                    score = base + adaptive,
+                    isStartsWith = starts,
+                    isFrequent = (stat?.useCount ?: 0) >= 2,
+                    isNew = false
+                )
+            }
+        }
+
         return results.sortedByDescending { it.score }.take(24)
+    }
+
+    private fun currentHardwareToggleCatalog(): List<com.example.system.HardwareToggleItem> {
+        val state = _uiState.value
+        val hwStates = state.hardwareToggleStates.ifEmpty {
+            hardwareBridge.readHardwareToggleStates(
+                darkThemeOn = state.preferences.themeMode == ZarThemeMode.DARK,
+                doubleTapLockEnabled = state.preferences.doubleTapToLock
+            )
+        }
+        return hardwareBridge.buildHardwareToggleCatalog(
+            states = hwStates,
+            hasWriteSettings = permissionManager.isWriteSettingsGranted(),
+            hasDndPolicy = permissionManager.isDndPolicyGranted(),
+            hasLockAdmin = permissionManager.isLockScreenAdminActive()
+        )
+    }
+
+    private fun buildHardwareMatchesForIds(ids: List<HardwareToggleId>): List<UniversalMatch> {
+        val catalog = currentHardwareToggleCatalog().associateBy { it.id }
+        return ids.mapIndexedNotNull { idx, id ->
+            val item = catalog[id] ?: return@mapIndexedNotNull null
+            UniversalMatch.HardwareToggleMatch(
+                toggle = item,
+                score = 200.0 - idx * 10.0,
+                isStartsWith = true,
+                isFrequent = true,
+                isNew = false
+            )
+        }
     }
 
     private fun buildAppCommandMatches(intent: CommutativeIntent): List<UniversalMatch> {
@@ -1009,6 +1145,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 res.fold(
                     onSuccess = { on ->
+                        refreshHardwareToggleStates()
                         val msg = if (on) "El feneri açıldı" else "El feneri kapatıldı"
                         showStatus(msg)
                         msg
@@ -1030,7 +1167,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val res = hardwareBridge.setVolume(intent.volumeChannel, intent.volumeLevel, intent.volumeAction)
                 res.fold(
-                    onSuccess = { msg -> showStatus(msg); msg },
+                    onSuccess = { msg ->
+                        refreshHardwareToggleStates()
+                        showStatus(msg)
+                        msg
+                    },
                     onFailure = { e -> showStatus(e.localizedMessage ?: "Ses ayarlanamadı", isError = true); null }
                 )
             }
@@ -1661,6 +1802,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 "İzinler"
             }
+            PipeActionFacet.LOCK_SCREEN -> {
+                lockScreenNow()
+                "Ekran kilidi"
+            }
             PipeActionFacet.GRAMMAR_RULE -> executeGrammarRuleCli(intent.raw)
             PipeActionFacet.HELP -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HelpCard) }
@@ -1855,7 +2000,107 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 is UniversalMatch.ShortcutMatch -> {
                     appBridge.launchShortcut(match.shortcut)
                 }
+                is UniversalMatch.HardwareToggleMatch -> {
+                    val liveOn = _uiState.value.hardwareToggleStates[match.toggle.id] ?: match.toggle.isOn
+                    toggleHardwareAction(match.toggle.id, !liveOn)
+                }
             }
+        }
+    }
+
+    fun handleHomeDoubleTap(activity: Activity? = null) {
+        if (!_uiState.value.preferences.doubleTapToLock) return
+        lockScreenNow(activity)
+    }
+
+    fun lockScreenNow(activity: Activity? = null) {
+        if (hardwareBridge.isLockAdminActive()) {
+            hardwareBridge.lockScreenNow().onFailure { err ->
+                showStatus("Ekran kilitlenemedi: ${err.localizedMessage}", isError = true)
+            }
+        } else {
+            requestCapability(ZarCapability.LOCK_SCREEN_ADMIN, activity)
+        }
+    }
+
+    fun toggleHardwareAction(
+        id: HardwareToggleId,
+        targetOn: Boolean,
+        activity: Activity? = null
+    ) {
+        viewModelScope.launch {
+            repository.recordUsage("hw:${id.name}")
+            when (id) {
+                HardwareToggleId.TORCH -> {
+                    hardwareBridge.setTorch(targetOn).fold(
+                        onSuccess = { on -> showStatus(if (on) "El feneri açıldı" else "El feneri kapatıldı") },
+                        onFailure = { err -> showStatus(err.localizedMessage ?: "El feneri açılamadı", isError = true) }
+                    )
+                }
+                HardwareToggleId.DND -> {
+                    if (permissionManager.isDndPolicyGranted()) {
+                        hardwareBridge.setDndEnabled(targetOn).fold(
+                            onSuccess = { on -> showStatus(if (on) "Rahatsız Etme açıldı" else "Rahatsız Etme kapatıldı") },
+                            onFailure = { err -> showStatus(err.localizedMessage ?: "DND değiştirilemedi", isError = true) }
+                        )
+                    } else {
+                        requestCapability(ZarCapability.DND_SILENT_POLICY, activity)
+                    }
+                }
+                HardwareToggleId.RINGER_SILENT -> {
+                    hardwareBridge.setRingerMutedOrVibrate(targetOn).fold(
+                        onSuccess = { msg -> showStatus(msg) },
+                        onFailure = { err -> showStatus(err.localizedMessage ?: "Zil profili değiştirilemedi", isError = true) }
+                    )
+                }
+                HardwareToggleId.MEDIA_MUTE -> {
+                    hardwareBridge.setMediaMuted(targetOn).fold(
+                        onSuccess = { muted -> showStatus(if (muted) "Medya sesi susturuldu" else "Medya sesi açıldı") },
+                        onFailure = { err -> showStatus(err.localizedMessage ?: "Medya sesi değiştirilemedi", isError = true) }
+                    )
+                }
+                HardwareToggleId.AUTO_ROTATE -> {
+                    if (permissionManager.isWriteSettingsGranted()) {
+                        hardwareBridge.setAutoRotateEnabled(targetOn).fold(
+                            onSuccess = { on -> showStatus(if (on) "Otomatik döndürme açıldı" else "Ekran yönü kilitlendi") },
+                            onFailure = { err -> showStatus(err.localizedMessage ?: "Döndürme değiştirilemedi", isError = true) }
+                        )
+                    } else {
+                        requestCapability(ZarCapability.WRITE_SYSTEM_SETTINGS, activity)
+                    }
+                }
+                HardwareToggleId.AUTO_BRIGHTNESS -> {
+                    if (permissionManager.isWriteSettingsGranted()) {
+                        hardwareBridge.setAutoBrightnessEnabled(targetOn).fold(
+                            onSuccess = { on -> showStatus(if (on) "Otomatik parlaklık açıldı" else "Manuel parlaklığa geçildi") },
+                            onFailure = { err -> showStatus(err.localizedMessage ?: "Parlaklık değiştirilemedi", isError = true) }
+                        )
+                    } else {
+                        requestCapability(ZarCapability.WRITE_SYSTEM_SETTINGS, activity)
+                    }
+                }
+                HardwareToggleId.DARK_THEME -> {
+                    val nextMode = if (targetOn) ZarThemeMode.DARK else ZarThemeMode.LIGHT
+                    repository.preferencesStore.setThemeMode(nextMode)
+                    showStatus(if (targetOn) "Koyu tema açıldı" else "Aydınlık tema açıldı")
+                }
+                HardwareToggleId.DOUBLE_TAP_LOCK -> {
+                    if (targetOn && !permissionManager.isLockScreenAdminActive()) {
+                        repository.preferencesStore.setDoubleTapToLock(true)
+                        requestCapability(ZarCapability.LOCK_SCREEN_ADMIN, activity)
+                    } else {
+                        repository.preferencesStore.setDoubleTapToLock(targetOn)
+                        showStatus(if (targetOn) "Çift dokunuşla ekran kilidi aktif" else "Çift dokunuşla ekran kilidi kapatıldı")
+                    }
+                }
+                HardwareToggleId.WIFI -> hardwareBridge.openConnectivity(ConnectivityFacet.WIFI)
+                HardwareToggleId.BLUETOOTH -> hardwareBridge.openConnectivity(ConnectivityFacet.BLUETOOTH)
+                HardwareToggleId.LOCATION -> hardwareBridge.openConnectivity(ConnectivityFacet.LOCATION)
+                HardwareToggleId.NFC -> hardwareBridge.openConnectivity(ConnectivityFacet.NFC)
+                HardwareToggleId.AIRPLANE -> hardwareBridge.openConnectivity(ConnectivityFacet.AIRPLANE)
+                HardwareToggleId.BATTERY_SAVER -> hardwareBridge.openConnectivity(ConnectivityFacet.BATTERY_SAVER)
+            }
+            refreshHardwareToggleStates()
         }
     }
 
@@ -2202,6 +2447,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWifiRequirePin(enabled: Boolean) {
         viewModelScope.launch { repository.preferencesStore.setWifiRequirePin(enabled) }
+    }
+
+    fun setDoubleTapToLock(enabled: Boolean, activity: Activity? = null) {
+        viewModelScope.launch {
+            repository.preferencesStore.setDoubleTapToLock(enabled)
+            if (enabled && !permissionManager.isLockScreenAdminActive()) {
+                requestCapability(ZarCapability.LOCK_SCREEN_ADMIN, activity)
+            }
+        }
     }
 
     fun triggerExportJson() {

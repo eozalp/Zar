@@ -47,7 +47,8 @@ data class OsCreatureItem(
     val primaryActionLabel: String = "Çalıştır",
     val secondaryActionCommand: String? = null,
     val secondaryActionLabel: String? = null,
-    val qrPayload: String? = null
+    val qrPayload: String? = null,
+    val toggleId: HardwareToggleId? = null
 )
 
 object OsCreatureExplorer {
@@ -57,8 +58,109 @@ object OsCreatureExplorer {
     private val handlerCache = ConcurrentHashMap<String, List<String>>()
 
     private val staticSettingCatalog: List<Pair<OsCreatureItem, String>> by lazy {
-        ConnectivityFacet.entries.map { facet ->
+        val directHardware = listOf(
+            OsCreatureItem(
+                id = "hw:TORCH",
+                kind = OsCreatureKind.SETTING,
+                title = "El Feneri",
+                subtitle = ".fl · Donanım · Anlık Aç/Kapat",
+                category = "Donanım",
+                commandHint = ".fl",
+                executeCommand = ".fl.toggle",
+                details = listOf("Komut" to ".fl / .fl.on / .fl.off", "Kontrol" to "Anlık Donanım Anahtarı"),
+                primaryActionLabel = "Aç / Kapat",
+                toggleId = HardwareToggleId.TORCH
+            ),
+            OsCreatureItem(
+                id = "hw:RINGER_SILENT",
+                kind = OsCreatureKind.SETTING,
+                title = "Sessiz / Titreşim Modu",
+                subtitle = ".s.zil.sessiz · Ses · Anlık Aç/Kapat",
+                category = "Ses",
+                commandHint = ".s.zil.sessiz",
+                executeCommand = ".s.zil.sessiz",
+                details = listOf("Komut" to ".s.zil.sessiz / .s.zil.normal", "Kontrol" to "Anlık Donanım Anahtarı"),
+                primaryActionLabel = "Değiştir",
+                toggleId = HardwareToggleId.RINGER_SILENT
+            ),
+            OsCreatureItem(
+                id = "hw:MEDIA_MUTE",
+                kind = OsCreatureKind.SETTING,
+                title = "Medya Sesi Sustur",
+                subtitle = ".s.medya.0 · Ses · Anlık Aç/Kapat",
+                category = "Ses",
+                commandHint = ".s.medya.0",
+                executeCommand = ".s.medya.0",
+                details = listOf("Komut" to ".s.medya.0 / .s.medya.50", "Kontrol" to "Anlık Donanım Anahtarı"),
+                primaryActionLabel = "Sustur / Aç",
+                toggleId = HardwareToggleId.MEDIA_MUTE
+            ),
+            OsCreatureItem(
+                id = "hw:AUTO_ROTATE",
+                kind = OsCreatureKind.SETTING,
+                title = "Otomatik Döndürme",
+                subtitle = ".b.ekran · Ekran · Sistem Anahtarı",
+                category = "Ekran",
+                commandHint = ".b.ekran",
+                executeCommand = ".b.ekran",
+                androidAction = Settings.ACTION_DISPLAY_SETTINGS,
+                details = listOf("Komut" to ".b.ekran", "İzin" to "Sistem Ayarlarını Değiştirme (WRITE_SETTINGS)"),
+                primaryActionLabel = "Ekran Ayarları",
+                toggleId = HardwareToggleId.AUTO_ROTATE
+            ),
+            OsCreatureItem(
+                id = "hw:AUTO_BRIGHTNESS",
+                kind = OsCreatureKind.SETTING,
+                title = "Otomatik Parlaklık",
+                subtitle = ".b.parlaklık · Ekran · Sistem Anahtarı",
+                category = "Ekran",
+                commandHint = ".b.ekran",
+                executeCommand = ".b.ekran",
+                androidAction = Settings.ACTION_DISPLAY_SETTINGS,
+                details = listOf("Komut" to ".b.ekran", "İzin" to "Sistem Ayarlarını Değiştirme (WRITE_SETTINGS)"),
+                primaryActionLabel = "Ekran Ayarları",
+                toggleId = HardwareToggleId.AUTO_BRIGHTNESS
+            ),
+            OsCreatureItem(
+                id = "hw:DOUBLE_TAP_LOCK",
+                kind = OsCreatureKind.SETTING,
+                title = "Çift Dokunuşla Ekran Kilidi",
+                subtitle = ".kilit · Güvenlik · Device Admin",
+                category = "Güvenlik",
+                commandHint = ".kilit",
+                executeCommand = ".kilit",
+                details = listOf("Komut" to ".kilit / Ana ekrana çift dokun", "Yetki" to "Device Admin (force-lock)"),
+                primaryActionLabel = "Ekranı Kilitle",
+                toggleId = HardwareToggleId.DOUBLE_TAP_LOCK
+            ),
+            OsCreatureItem(
+                id = "hw:DARK_THEME",
+                kind = OsCreatureKind.SETTING,
+                title = "Koyu Tema",
+                subtitle = ".k.koyu · Görünüm · Anlık Aç/Kapat",
+                category = "Görünüm",
+                commandHint = ".k.koyu",
+                executeCommand = ".k.koyu",
+                details = listOf("Komut" to ".k.koyu / .k.açık", "Kontrol" to "Anlık Anahtar"),
+                primaryActionLabel = "Tema Değiştir",
+                toggleId = HardwareToggleId.DARK_THEME
+            )
+        ).map { item ->
+            item to ZarTokenizer.normalize("${item.title} ${item.subtitle} ${item.category} ${item.commandHint}")
+        }
+
+        val connectivitySettings = ConnectivityFacet.entries.map { facet ->
             val (category, actionConst) = settingMetadata(facet)
+            val toggleId = when (facet) {
+                ConnectivityFacet.WIFI -> HardwareToggleId.WIFI
+                ConnectivityFacet.BLUETOOTH -> HardwareToggleId.BLUETOOTH
+                ConnectivityFacet.LOCATION -> HardwareToggleId.LOCATION
+                ConnectivityFacet.NFC -> HardwareToggleId.NFC
+                ConnectivityFacet.AIRPLANE -> HardwareToggleId.AIRPLANE
+                ConnectivityFacet.BATTERY_SAVER -> HardwareToggleId.BATTERY_SAVER
+                ConnectivityFacet.DND -> HardwareToggleId.DND
+                else -> null
+            }
             val item = OsCreatureItem(
                 id = "setting:${facet.name}",
                 kind = OsCreatureKind.SETTING,
@@ -73,13 +175,16 @@ object OsCreatureExplorer {
                     "Kategori" to category,
                     "Android Action" to actionConst
                 ),
-                primaryActionLabel = "Ayar Ekranını Aç"
+                primaryActionLabel = "Ayar Ekranını Aç",
+                toggleId = toggleId
             )
             val searchHaystack = ZarTokenizer.normalize(
                 "${item.title} ${item.subtitle} ${item.category} $actionConst"
             )
             item to searchHaystack
         }
+
+        directHardware + connectivitySettings
     }
 
     /**

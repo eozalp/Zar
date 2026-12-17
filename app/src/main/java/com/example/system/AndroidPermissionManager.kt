@@ -3,6 +3,7 @@ package com.example.system
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -10,15 +11,21 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.data.MountedFolderEntity
 
 enum class ZarCapability {
     CONTACTS,
     DEFAULT_LAUNCHER,
+    ALL_FILES_STORAGE,
     STORAGE_FOLDERS,
+    LOCK_SCREEN_ADMIN,
+    WRITE_SYSTEM_SETTINGS,
     DND_SILENT_POLICY,
     APP_SHORTCUTS_HOST
 }
@@ -61,10 +68,10 @@ data class PermissionAuditSnapshot(
 }
 
 /**
- * Play-compliant, lifecycle-aware Android permission and system-capability auditor.
- * Handles 4-state runtime permission tracking (granted, not asked, rationale needed,
- * permanently denied), RoleManager ROLE_HOME, SAF persisted URI liveness, DND ringer
- * policy access, and LauncherApps shortcut host status.
+ * Lifecycle-aware Android permission and system-capability auditor.
+ * Tracks Contacts runtime permission, RoleManager ROLE_HOME, Full SD Card / All Files access,
+ * SAF persisted folders, Device Admin lock screen (<force-lock />), Write System Settings
+ * (auto-rotate / auto-brightness), DND policy access, and LauncherApps shortcut host status.
  */
 class AndroidPermissionManager(private val context: Context) {
 
@@ -92,6 +99,23 @@ class AndroidPermissionManager(private val context: Context) {
         return resolved?.activityInfo?.packageName == context.packageName
     }
 
+    fun isAllFilesAccessGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            false
+        }
+    }
+
+    fun isLockScreenAdminActive(): Boolean = runCatching {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        dpm?.isAdminActive(ZarDeviceAdminReceiver.componentName(context)) == true
+    }.getOrDefault(false)
+
+    fun isWriteSettingsGranted(): Boolean = runCatching {
+        Settings.System.canWrite(context)
+    }.getOrDefault(false)
+
     fun isDndPolicyGranted(): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         return nm.isNotificationPolicyAccessGranted
@@ -104,18 +128,42 @@ class AndroidPermissionManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun detectStorageVolumeLabels(): List<String> = runCatching {
+        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager ?: return@runCatching emptyList()
+        sm.storageVolumes.mapNotNull { vol ->
+            if (vol.state != Environment.MEDIA_MOUNTED && vol.state != Environment.MEDIA_MOUNTED_READ_ONLY) {
+                return@mapNotNull null
+            }
+            if (vol.isPrimary) "Dahili Depolama"
+            else vol.getDescription(context)?.takeIf { it.isNotBlank() } ?: "SD Kart"
+        }.distinct()
+    }.getOrDefault(emptyList())
+
     fun auditAll(
         activity: Activity?,
         mountedFolders: List<MountedFolderEntity>,
         contactsAskedBefore: Boolean
     ): PermissionAuditSnapshot {
+        val hasAllFiles = isAllFilesAccessGranted()
         val contactsItem = auditContacts(activity, contactsAskedBefore)
         val launcherItem = auditDefaultLauncher()
-        val (storageItem, validFolders, revokedFolders) = auditStorageFolders(mountedFolders)
+        val allFilesItem = auditAllFilesStorage(hasAllFiles)
+        val (storageItem, validFolders, revokedFolders) = auditStorageFolders(mountedFolders, hasAllFiles)
+        val lockAdminItem = auditLockScreenAdmin()
+        val writeSettingsItem = auditWriteSystemSettings()
         val dndItem = auditDndPolicy()
         val shortcutsItem = auditShortcutHost()
 
-        val items = listOf(contactsItem, launcherItem, storageItem, dndItem, shortcutsItem)
+        val items = listOf(
+            contactsItem,
+            launcherItem,
+            allFilesItem,
+            lockAdminItem,
+            writeSettingsItem,
+            dndItem,
+            storageItem,
+            shortcutsItem
+        )
         val granted = items.count { it.isGranted }
         val missingEssential = items.count { it.isEssential && !it.isGranted }
 
@@ -176,8 +224,65 @@ class AndroidPermissionManager(private val context: Context) {
         )
     }
 
+    private fun auditAllFilesStorage(granted: Boolean): CapabilityAuditItem {
+        val volumes = detectStorageVolumeLabels()
+        val volText = if (volumes.isNotEmpty()) volumes.joinToString(" + ") else "Dahili & SD Kart"
+        val isApi30Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        return CapabilityAuditItem(
+            capability = ZarCapability.ALL_FILES_STORAGE,
+            title = "Tam Depolama ve SD Kart Erişimi",
+            commandsHint = ".d  .big  .new  .sun  SD kart & tüm dosyalar",
+            rationale = "Dahili hafıza ve harici SD karttaki tüm klasörleri anında indekslemek, önizlemek ve yerel Wi-Fi sunucusundan paylaşmak için Android 'Tüm Dosyalara Erişim' izni gerekir.",
+            state = when {
+                granted -> CapabilityGrantState.GRANTED
+                isApi30Plus -> CapabilityGrantState.SETTINGS_REQUIRED
+                else -> CapabilityGrantState.NOT_REQUESTED
+            },
+            statusLabel = when {
+                granted -> "Aktif ($volText)"
+                isApi30Plus -> "İzin Gerekli"
+                else -> "SAF ile Bağla"
+            },
+            actionLabel = when {
+                granted -> null
+                isApi30Plus -> "İzin Ver"
+                else -> "Klasör Bağla"
+            },
+            isEssential = true
+        )
+    }
+
+    private fun auditLockScreenAdmin(): CapabilityAuditItem {
+        val active = isLockScreenAdminActive()
+        return CapabilityAuditItem(
+            capability = ZarCapability.LOCK_SCREEN_ADMIN,
+            title = "Ekran Kilidi (Çift Dokunuş)",
+            commandsHint = "Ana ekrana çift dokun · .kilit · .lock",
+            rationale = "Boş alana çift dokunarak veya .kilit komutuyla ekranı anında kilitlemek için yalnızca 'Ekranı Kilitle' yetkisine sahip Cihaz Yöneticisi izni gerekir.",
+            state = if (active) CapabilityGrantState.GRANTED else CapabilityGrantState.SETTINGS_REQUIRED,
+            statusLabel = if (active) "Aktif" else "Kapalı",
+            actionLabel = if (active) null else "Etkinleştir",
+            isEssential = false
+        )
+    }
+
+    private fun auditWriteSystemSettings(): CapabilityAuditItem {
+        val granted = isWriteSettingsGranted()
+        return CapabilityAuditItem(
+            capability = ZarCapability.WRITE_SYSTEM_SETTINGS,
+            title = "Sistem Ayarlarını Değiştirme",
+            commandsHint = "Otomatik Döndürme · Otomatik Parlaklık toggle",
+            rationale = "Listeden tek dokunuşla Otomatik Döndürme ve Otomatik Parlaklık anahtarlarını doğrudan açıp kapatmak için sistem ayarları yazma izni gerekir.",
+            state = if (granted) CapabilityGrantState.GRANTED else CapabilityGrantState.SETTINGS_REQUIRED,
+            statusLabel = if (granted) "Aktif" else "İsteğe Bağlı",
+            actionLabel = if (granted) null else "Ayarları Aç",
+            isEssential = false
+        )
+    }
+
     private fun auditStorageFolders(
-        mountedFolders: List<MountedFolderEntity>
+        mountedFolders: List<MountedFolderEntity>,
+        hasAllFilesAccess: Boolean
     ): Triple<CapabilityAuditItem, Int, Int> {
         val persistedReadable = runCatching {
             context.contentResolver.persistedUriPermissions
@@ -190,6 +295,11 @@ class AndroidPermissionManager(private val context: Context) {
         val revokedCount = mountedFolders.size - validCount
 
         val (state, statusLabel, actionLabel) = when {
+            mountedFolders.isEmpty() && hasAllFilesAccess -> Triple(
+                CapabilityGrantState.GRANTED,
+                "Tam erişimle kapsamda",
+                "Ek Klasör"
+            )
             mountedFolders.isEmpty() -> Triple(
                 CapabilityGrantState.NOT_REQUESTED,
                 "Klasör Bağlı Değil",
@@ -214,13 +324,13 @@ class AndroidPermissionManager(private val context: Context) {
 
         val item = CapabilityAuditItem(
             capability = ZarCapability.STORAGE_FOLDERS,
-            title = "Bağlı Klasörler (SAF)",
-            commandsHint = ".d  .big  .new  .sun  önizleme",
-            rationale = "Zar, geniş depolama izni istemeden yalnızca sizin seçtiğiniz klasörlere Android Depolama Çerçevesi (SAF) üzerinden güvenli erişim sağlar.",
+            title = "Ek Bağlı Klasörler (SAF)",
+            commandsHint = ".d.bağla  seçili özel klasörler",
+            rationale = "Tam depolama izni vermeden yalnızca belirli klasörlere erişmek veya ek SAF/SD klasörleri bağlamak için kullanabilirsiniz.",
             state = state,
             statusLabel = statusLabel,
             actionLabel = actionLabel,
-            isEssential = true
+            isEssential = !hasAllFilesAccess
         )
         return Triple(item, validCount, revokedCount)
     }
@@ -230,8 +340,8 @@ class AndroidPermissionManager(private val context: Context) {
         return CapabilityAuditItem(
             capability = ZarCapability.DND_SILENT_POLICY,
             title = "Rahatsız Etme / Sessiz Mod",
-            commandsHint = ".s.zil.sessiz  .s.sessiz",
-            rationale = "Android, zil sesini tam sessize almak (.s.zil.sessiz) için Rahatsız Etme politikasına erişim izni gerektirir.",
+            commandsHint = ".s.zil.sessiz · DND anlık aç/kapat",
+            rationale = "Rahatsız Etme modunu ve tam sessiz zil profilini doğrudan listeden açıp kapatmak için Rahatsız Etme politikasına erişim gerekir.",
             state = if (granted) CapabilityGrantState.GRANTED else CapabilityGrantState.SETTINGS_REQUIRED,
             statusLabel = if (granted) "Aktif" else "İsteğe Bağlı",
             actionLabel = if (granted) null else "Ayarları Aç",
@@ -277,6 +387,40 @@ class AndroidPermissionManager(private val context: Context) {
 
     fun createDndPolicySettingsIntent(): Intent =
         Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createAllFilesAccessIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            createAppDetailsSettingsIntent()
+        }
+    }
+
+    fun createAllFilesAccessFallbackIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            createAppDetailsSettingsIntent()
+        }
+    }
+
+    fun createDeviceAdminLockIntent(): Intent =
+        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, ZarDeviceAdminReceiver.componentName(context))
+            putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                context.getString(R.string.device_admin_lock_description)
+            )
+        }
+
+    fun createWriteSettingsIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 }

@@ -86,6 +86,7 @@ import com.example.system.CapabilityAuditItem
 import com.example.system.CapabilityGrantState
 import com.example.system.ContactEntry
 import com.example.system.FileCategory
+import com.example.system.HardwareToggleId
 import com.example.system.SafFileItem
 import com.example.system.ZarCapability
 import com.example.ui.InlineFeedbackCard
@@ -110,9 +111,12 @@ private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
 fun UniversalMatchRow(
     match: UniversalMatch,
     isSelected: Boolean,
+    hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
+    hapticEnabled: Boolean = true,
     onSelect: () -> Unit,
     onQuickContactAction: (ContactEntry, CommandDomain) -> Unit,
     onAppShortcutClick: (AppShortcutAction) -> Unit,
+    onHardwareToggle: (HardwareToggleId, Boolean) -> Unit = { _, _ -> },
     onLongPressPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -232,6 +236,49 @@ fun UniversalMatchRow(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                is UniversalMatch.HardwareToggleMatch -> {
+                    val liveOn = hardwareToggleStates[match.toggle.id] ?: match.toggle.isOn
+                    Surface(
+                        shape = CircleShape,
+                        color = if (liveOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = hardwareToggleLeadingIcon(match.toggle.id, liveOn),
+                                contentDescription = null,
+                                tint = if (liveOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = match.toggle.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${if (liveOn) "Açık" else "Kapalı"} · ${match.toggle.commandHint}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (liveOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HardwareInlineToggleIconButton(
+                        toggleId = match.toggle.id,
+                        title = match.toggle.title,
+                        isOn = liveOn,
+                        hapticEnabled = hapticEnabled,
+                        onToggle = { next -> onHardwareToggle(match.toggle.id, next) }
                     )
                 }
             }
@@ -1020,7 +1067,7 @@ fun InlineFeedbackCardView(
                             ".cam.video / .cam.selfie" to "Kamera & ses kaydı",
                             ".b.wifi / .b.dnd / .b.dev" to "30+ sistem ayarı",
                             ".z.alarm 7 30 / .z.ajanda" to "Alarm, sayaç, takvim",
-                            ".izin / .k.durum / .k.koyu" to "İzinler, durum, tema"
+                            ".izin / .kilit / .k.durum" to "İzinler, ekran kilidi, durum"
                         ),
                         "Android Intents & Web" to listOf(
                             ".i.view https://example.com" to "ACTION_VIEW",

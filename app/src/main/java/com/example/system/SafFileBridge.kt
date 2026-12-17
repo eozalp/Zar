@@ -3,8 +3,12 @@ package com.example.system
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import androidx.compose.runtime.Immutable
+import androidx.core.content.FileProvider
 import com.example.data.MountedFolderEntity
 import com.example.grammar.CommutativeIntent
 import com.example.grammar.FileFilterFacet
@@ -12,6 +16,7 @@ import com.example.grammar.SortFacet
 import com.example.grammar.ZarTokenizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 enum class FileCategory { IMAGE, VIDEO, AUDIO, PDF, TEXT_CODE, ARCHIVE, OTHER }
@@ -29,7 +34,8 @@ data class SafFileItem(
     val folderLabel: String,
     val extension: String,
     val category: FileCategory,
-    val normalizedFolderLabel: String = ZarTokenizer.normalize(folderLabel)
+    val normalizedFolderLabel: String = ZarTokenizer.normalize(folderLabel),
+    val localPath: String? = null
 ) {
     val formattedSize: String
         get() = formatBytes(sizeBytes)
@@ -48,6 +54,8 @@ data class SafFileItem(
 
 class SafFileBridge(private val context: Context) {
 
+    private val skippedDirs = setOf("Android", "LOST.DIR", "System Volume Information", ".thumbnails", ".trash")
+
     fun persistTreePermission(treeUri: Uri): String {
         runCatching {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -62,8 +70,66 @@ class SafFileBridge(private val context: Context) {
         return tail.ifBlank { "Bağlı Klasör" }
     }
 
-    suspend fun indexMountedFolders(folders: List<MountedFolderEntity>): List<SafFileItem> = withContext(Dispatchers.IO) {
+    /**
+     * Discovers all mounted storage roots (Internal Storage + External SD Cards / USB OTG)
+     * when Android 11+ Full Storage (MANAGE_EXTERNAL_STORAGE) is granted.
+     */
+    fun discoverStorageRoots(): List<Pair<String, File>> {
+        val roots = linkedMapOf<String, Pair<String, File>>()
+        runCatching {
+            val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            sm?.storageVolumes?.forEach { vol ->
+                if (vol.state != Environment.MEDIA_MOUNTED && vol.state != Environment.MEDIA_MOUNTED_READ_ONLY) {
+                    return@forEach
+                }
+                val dir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    vol.directory
+                } else {
+                    if (vol.isPrimary) Environment.getExternalStorageDirectory()
+                    else vol.uuid?.let { File("/storage/$it") }
+                }
+                if (dir != null && dir.exists() && dir.canRead()) {
+                    val label = if (vol.isPrimary) {
+                        "Dahili Depolama"
+                    } else {
+                        vol.getDescription(context)?.takeIf { it.isNotBlank() } ?: "SD Kart"
+                    }
+                    roots[dir.absolutePath] = label to dir
+                }
+            }
+        }
+        if (roots.isEmpty()) {
+            val primary = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+            if (primary != null && primary.exists() && primary.canRead()) {
+                roots[primary.absolutePath] = "Dahili Depolama" to primary
+            }
+        }
+        return roots.values.toList()
+    }
+
+    suspend fun indexAllFiles(
+        folders: List<MountedFolderEntity>,
+        hasAllFilesAccess: Boolean
+    ): List<SafFileItem> = withContext(Dispatchers.IO) {
         val results = mutableListOf<SafFileItem>()
+        val seenKeys = HashSet<String>()
+
+        if (hasAllFilesAccess) {
+            val roots = discoverStorageRoots()
+            val maxPerRoot = if (roots.size > 1) 600 else 1000
+            for ((volumeLabel, rootDir) in roots) {
+                traverseLocalDirectory(
+                    dir = rootDir,
+                    volumeLabel = volumeLabel,
+                    depth = 0,
+                    maxDepth = 4,
+                    maxItems = results.size + maxPerRoot,
+                    out = results,
+                    seenKeys = seenKeys
+                )
+            }
+        }
+
         for (folder in folders) {
             val treeUri = runCatching { Uri.parse(folder.uri) }.getOrNull() ?: continue
             val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
@@ -73,11 +139,74 @@ class SafFileBridge(private val context: Context) {
                 folderLabel = folder.label,
                 depth = 0,
                 maxDepth = 3,
-                maxItems = 500,
-                out = results
+                maxItems = results.size + 500,
+                out = results,
+                seenKeys = seenKeys
             )
         }
         results
+    }
+
+    suspend fun indexMountedFolders(folders: List<MountedFolderEntity>): List<SafFileItem> =
+        indexAllFiles(folders = folders, hasAllFilesAccess = false)
+
+    private fun traverseLocalDirectory(
+        dir: File,
+        volumeLabel: String,
+        depth: Int,
+        maxDepth: Int,
+        maxItems: Int,
+        out: MutableList<SafFileItem>,
+        seenKeys: MutableSet<String>
+    ) {
+        if (depth > maxDepth || out.size >= maxItems) return
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+        val subDirs = mutableListOf<File>()
+
+        for (child in children) {
+            if (out.size >= maxItems) break
+            val name = child.name
+            if (name.isBlank() || name.startsWith(".")) continue
+            if (child.isDirectory) {
+                if (name !in skippedDirs) subDirs.add(child)
+            } else if (child.isFile) {
+                val absPath = child.absolutePath
+                if (!seenKeys.add("path:$absPath")) continue
+                val ext = name.substringAfterLast('.', "").lowercase()
+                val mime = guessMimeFromExtension(ext)
+                val uri = toShareableUri(child)
+                val parentLabel = child.parentFile?.name?.takeIf { it.isNotBlank() }?.let {
+                    if (depth == 0) volumeLabel else "$volumeLabel / $it"
+                } ?: volumeLabel
+                out.add(
+                    SafFileItem(
+                        documentId = absPath,
+                        treeUri = Uri.fromFile(dir),
+                        documentUri = uri,
+                        name = name,
+                        normalizedName = ZarTokenizer.normalize(name),
+                        mimeType = mime,
+                        sizeBytes = child.length(),
+                        lastModified = child.lastModified(),
+                        folderLabel = parentLabel,
+                        extension = ext,
+                        category = categorize(mime, ext),
+                        localPath = absPath
+                    )
+                )
+            }
+        }
+
+        for (sub in subDirs) {
+            if (out.size >= maxItems) break
+            traverseLocalDirectory(sub, volumeLabel, depth + 1, maxDepth, maxItems, out, seenKeys)
+        }
+    }
+
+    private fun toShareableUri(file: File): Uri {
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrElse { Uri.fromFile(file) }
     }
 
     private fun traverseDirectory(
@@ -87,7 +216,8 @@ class SafFileBridge(private val context: Context) {
         depth: Int,
         maxDepth: Int,
         maxItems: Int,
-        out: MutableList<SafFileItem>
+        out: MutableList<SafFileItem>,
+        seenKeys: MutableSet<String>
     ) {
         if (depth > maxDepth || out.size >= maxItems) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
@@ -118,6 +248,8 @@ class SafFileBridge(private val context: Context) {
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (!name.startsWith(".")) subDirs.add(docId)
                     } else if (name.isNotBlank()) {
+                        val dedupKey = "saf:$name:$size:$modified"
+                        if (!seenKeys.add(dedupKey)) continue
                         val ext = name.substringAfterLast('.', "").lowercase()
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         out.add(
@@ -142,7 +274,7 @@ class SafFileBridge(private val context: Context) {
 
         for (subId in subDirs) {
             if (out.size >= maxItems) break
-            traverseDirectory(treeUri, subId, folderLabel, depth + 1, maxDepth, maxItems, out)
+            traverseDirectory(treeUri, subId, folderLabel, depth + 1, maxDepth, maxItems, out, seenKeys)
         }
     }
 
@@ -290,8 +422,14 @@ class SafFileBridge(private val context: Context) {
         runCatching {
             val clean = newName.trim()
             require(clean.isNotBlank()) { "Yeni dosya adı boş olamaz" }
-            DocumentsContract.renameDocument(context.contentResolver, file.documentUri, clean)
-                ?: error("Dosya yeniden adlandırılamadı")
+            if (file.localPath != null) {
+                val src = File(file.localPath)
+                val dst = File(src.parentFile, clean)
+                if (!src.renameTo(dst)) error("Dosya yeniden adlandırılamadı")
+            } else {
+                DocumentsContract.renameDocument(context.contentResolver, file.documentUri, clean)
+                    ?: error("Dosya yeniden adlandırılamadı")
+            }
             Unit
         }
     }
@@ -299,11 +437,13 @@ class SafFileBridge(private val context: Context) {
     suspend fun computeFileInfoSummary(file: SafFileItem): String = withContext(Dispatchers.IO) {
         val sha256 = runCatching {
             val md = java.security.MessageDigest.getInstance("SHA-256")
-            context.contentResolver.openInputStream(file.documentUri)?.use { input ->
+            val input = if (file.localPath != null) File(file.localPath).inputStream()
+            else context.contentResolver.openInputStream(file.documentUri)
+            input?.use { stream ->
                 val buf = ByteArray(16 * 1024)
                 var total = 0L
                 while (total < 32L * 1024L * 1024L) {
-                    val read = input.read(buf)
+                    val read = stream.read(buf)
                     if (read <= 0) break
                     md.update(buf, 0, read)
                     total += read
@@ -319,7 +459,11 @@ class SafFileBridge(private val context: Context) {
 
     suspend fun deleteFile(file: SafFileItem): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
-            DocumentsContract.deleteDocument(context.contentResolver, file.documentUri)
+            if (file.localPath != null) {
+                File(file.localPath).delete()
+            } else {
+                DocumentsContract.deleteDocument(context.contentResolver, file.documentUri)
+            }
         }
     }
 
@@ -335,14 +479,21 @@ class SafFileBridge(private val context: Context) {
                 file.name
             ) ?: error("Hedef klasörde dosya oluşturulamadı")
 
-            context.contentResolver.openInputStream(file.documentUri)?.use { input ->
+            val sourceStream = if (file.localPath != null) File(file.localPath).inputStream()
+            else context.contentResolver.openInputStream(file.documentUri)
+
+            sourceStream?.use { input ->
                 context.contentResolver.openOutputStream(createdUri)?.use { output ->
                     input.copyTo(output)
                     output.flush()
                 } ?: error("Hedef dosyaya yazılamadı")
             } ?: error("Kaynak dosya okunamadı")
 
-            DocumentsContract.deleteDocument(context.contentResolver, file.documentUri)
+            if (file.localPath != null) {
+                File(file.localPath).delete()
+            } else {
+                DocumentsContract.deleteDocument(context.contentResolver, file.documentUri)
+            }
             Unit
         }
     }

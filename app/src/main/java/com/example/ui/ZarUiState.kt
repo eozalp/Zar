@@ -18,6 +18,8 @@ import com.example.system.AppShortcutAction
 import com.example.system.CapabilityAuditItem
 import com.example.system.ContactEntry
 import com.example.system.DeviceTelemetry
+import com.example.system.HardwareToggleId
+import com.example.system.HardwareToggleItem
 import com.example.system.InstalledApp
 import com.example.system.OsCreatureItem
 import com.example.system.PermissionAuditSnapshot
@@ -78,6 +80,17 @@ sealed class UniversalMatch {
         override val id: String = "shortcut:${shortcut.packageName}:${shortcut.id}"
         override val displayTitle: String = "$appLabel · ${shortcut.shortLabel}"
     }
+
+    data class HardwareToggleMatch(
+        val toggle: HardwareToggleItem,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "hw:${toggle.id.name}"
+        override val displayTitle: String = toggle.title
+    }
 }
 
 @Immutable
@@ -115,6 +128,9 @@ sealed class ZarUiEvent {
     data object RequestRoleHome : ZarUiEvent()
     data object OpenAppPermissionSettings : ZarUiEvent()
     data object OpenDndPolicySettings : ZarUiEvent()
+    data object RequestAllFilesAccess : ZarUiEvent()
+    data object RequestDeviceAdminLock : ZarUiEvent()
+    data object RequestWriteSettings : ZarUiEvent()
     data object LaunchMountFolderPicker : ZarUiEvent()
     data object LaunchFilePicker : ZarUiEvent()
     data object LaunchPhotoPicker : ZarUiEvent()
@@ -148,6 +164,8 @@ data class ZarUiState(
     val deleteConfirmFile: SafFileItem? = null,
     val backupImportPreview: BackupImportPreview? = null,
     val hasContactsPermission: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
+    val hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
     val permissionAudit: PermissionAuditSnapshot = PermissionAuditSnapshot(),
     val pendingPermissionDialog: CapabilityAuditItem? = null,
     val mountedFolders: List<MountedFolderEntity> = emptyList(),

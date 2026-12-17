@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -424,16 +426,20 @@ private fun ActiveContentArea(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
+    val activity = LocalContext.current as? Activity
+
     if (isZeroState) {
         // ZERO-BURDEN SERENE CANVAS: Huge calm breathing room, one quiet clock,
-        // and at most 4 whisper-light quick pills sitting softly above the capsule.
+        // single tap focuses Command Capsule, double-tap locks screen via Device Admin!
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { runCatching { focusRequester.requestFocus() } },
+                .pointerInput(state.preferences.doubleTapToLock, activity) {
+                    detectTapGestures(
+                        onTap = { runCatching { focusRequester.requestFocus() } },
+                        onDoubleTap = { viewModel.handleHomeDoubleTap(activity) }
+                    )
+                },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.weight(1f))
@@ -478,7 +484,6 @@ private fun ActiveContentArea(
     // reverseLayout = true anchors the MOST RELEVANT item (#0) directly above the Command Capsule
     // so one-handed thumb reach hits the #1 match effortlessly every time.
     val intent = state.commandPlan?.primary
-    val activity = LocalContext.current as? Activity
     val listState = rememberLazyListState()
 
     LaunchedEffect(
@@ -575,9 +580,12 @@ private fun ActiveContentArea(
                             UniversalMatchRow(
                                 match = match,
                                 isSelected = idx == state.selectedIndex,
+                                hardwareToggleStates = state.hardwareToggleStates,
+                                hapticEnabled = state.preferences.hapticFeedback,
                                 onSelect = { viewModel.launchUniversalMatch(match) },
                                 onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
                                 onAppShortcutClick = viewModel::launchAppShortcut,
+                                onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) },
                                 onLongPressPreview = when (match) {
                                     is UniversalMatch.AppMatch -> ({ viewModel.previewApp(match.app) })
                                     is UniversalMatch.ContactMatch -> ({ viewModel.previewContact(match.contact) })
@@ -614,8 +622,11 @@ private fun ActiveContentArea(
                             OsCreatureRow(
                                 item = creature,
                                 isSelected = idx == state.selectedIndex,
+                                toggleStates = state.hardwareToggleStates,
+                                hapticEnabled = state.preferences.hapticFeedback,
                                 onExecute = { viewModel.executeCreature(creature) },
-                                onPreview = { viewModel.openCreaturePreview(creature) }
+                                onPreview = { viewModel.openCreaturePreview(creature) },
+                                onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) }
                             )
                             if (idx > 0) {
                                 HorizontalDivider(
@@ -663,7 +674,7 @@ private fun ActiveContentArea(
 
         // 5. Scenario 2: File matches — index 0 (#1 matched/sorted file) sits directly above the thumb!
         if (intent?.domain == CommandDomain.FILES) {
-            if (state.mountedFolders.isEmpty()) {
+            if (state.mountedFolders.isEmpty() && !state.hasAllFilesAccess) {
                 item(key = "mount_contextual") {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -671,20 +682,34 @@ private fun ActiveContentArea(
                         tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Dosyalar için bir klasör bağlayın",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
+                                text = "Dahili depolama ve SD kart dosyaları için tam erişim verin veya klasör bağlayın",
+                                style = MaterialTheme.typography.bodyMedium
                             )
-                            FilledTonalButton(
-                                onClick = viewModel::triggerMountFolder,
-                                modifier = Modifier.testTag("mount_folder_home_btn")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Bağla")
+                                FilledTonalButton(
+                                    onClick = { viewModel.requestCapability(ZarCapability.ALL_FILES_STORAGE, activity) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("grant_all_files_home_btn")
+                                ) {
+                                    Text("Tam Erişim (SD)")
+                                }
+                                FilledTonalButton(
+                                    onClick = viewModel::triggerMountFolder,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("mount_folder_home_btn")
+                                ) {
+                                    Text("Klasör Bağla")
+                                }
                             }
                         }
                     }

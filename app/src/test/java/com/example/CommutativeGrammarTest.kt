@@ -533,7 +533,33 @@ class CommutativeGrammarTest {
         assertEquals(SmartEntityKind.QUICK_NOTE, note?.kind)
         assertEquals("süt al", (note?.primaryAction?.command as? SmartActionCommand.SaveNote)?.content)
     }
+
+    @Test
+    fun `lock screen commands parse commutatively and core token cannot be shadowed`() {
+        listOf(".kilit", ".lock", ".ekrankilit", ".lockscreen", ".k.kilit", ".kilit.k").forEach { raw ->
+            val intent = CommutativeGrammar.parsePlan(raw).primary
+            assertEquals("Expected SYSTEM domain for $raw", CommandDomain.SYSTEM, intent.domain)
+            assertTrue("Expected LOCK_SCREEN action for $raw", PipeActionFacet.LOCK_SCREEN in intent.pipeActions)
+        }
+
+        val shadowed = UserGrammarEngine.validate(".kilit", ".f.off", emptyList())
+        assertFalse("Built-in .kilit token must not be shadowable", shadowed.isValid)
+        assertFalse(shadowed.checks.first { it.id == ConsistencyRuleId.NO_CORE_SHADOWING }.passed)
+    }
+
+    @Test
+    fun `os creature explorer exposes inline toggle ids for toggleable hardware actions`() {
+        val allSettings = com.example.system.OsCreatureExplorer.querySettingCreatures(
+            context = null,
+            intent = CommutativeGrammar.parsePlan(".b").primary
+        )
+        val toggleIds = allSettings.mapNotNull { it.toggleId }.toSet()
+        assertTrue(com.example.system.HardwareToggleId.TORCH in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.WIFI in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.BLUETOOTH in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.DND in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.RINGER_SILENT in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.AUTO_ROTATE in toggleIds)
+        assertTrue(com.example.system.HardwareToggleId.DOUBLE_TAP_LOCK in toggleIds)
+    }
 }
-
-
-

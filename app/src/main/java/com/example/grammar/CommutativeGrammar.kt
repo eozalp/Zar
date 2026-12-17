@@ -549,8 +549,8 @@ object CommutativeGrammar {
             pipeActions.any {
                 it in setOf(
                     PipeActionFacet.STATUS, PipeActionFacet.EXPORT_JSON, PipeActionFacet.IMPORT_JSON,
-                    PipeActionFacet.DEFAULT_LAUNCHER, PipeActionFacet.PERMISSIONS, PipeActionFacet.GRAMMAR_RULE,
-                    PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.HELP,
+                    PipeActionFacet.DEFAULT_LAUNCHER, PipeActionFacet.PERMISSIONS, PipeActionFacet.LOCK_SCREEN,
+                    PipeActionFacet.GRAMMAR_RULE, PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.HELP,
                     PipeActionFacet.HISTORY, PipeActionFacet.REFRESH
                 )
             } -> CommandDomain.SYSTEM
@@ -799,6 +799,7 @@ object CommutativeGrammar {
         ".ice", ".import" -> PipeActionFacet.IMPORT_JSON
         ".baslatici", ".launcher" -> PipeActionFacet.DEFAULT_LAUNCHER
         ".izin", ".izinler", ".perm", ".perms", ".permissions" -> PipeActionFacet.PERMISSIONS
+        ".kilit", ".lock", ".ekrankilit", ".lockscreen" -> PipeActionFacet.LOCK_SCREEN
         ".kural", ".kurallar", ".rule", ".rules" -> PipeActionFacet.GRAMMAR_RULE
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST
@@ -836,6 +837,7 @@ object CommutativeGrammar {
         ".ice", ".import" -> PipeActionFacet.IMPORT_JSON
         ".baslatici", ".launcher" -> PipeActionFacet.DEFAULT_LAUNCHER
         ".izin", ".izinler", ".perm", ".perms", ".permissions" -> PipeActionFacet.PERMISSIONS
+        ".kilit", ".lock", ".ekrankilit", ".lockscreen" -> PipeActionFacet.LOCK_SCREEN
         ".kural", ".kurallar", ".rule", ".rules" -> PipeActionFacet.GRAMMAR_RULE
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST

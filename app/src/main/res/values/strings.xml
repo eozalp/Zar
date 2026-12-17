@@ -19,4 +19,6 @@
     <string name="grant_permission">İzin Ver</string>
     <string name="mount_folder">Klasör Bağla</string>
     <string name="set_default_launcher">Varsayılan Başlatıcı Yap</string>
+    <string name="device_admin_lock_label">Zar Ekran Kilidi</string>
+    <string name="device_admin_lock_description">Ana ekrana çift dokunarak veya .kilit komutuyla ekranı anında kilitlemek için yalnızca ekran kilitleme yetkisini kullanır.</string>
 </resources>
