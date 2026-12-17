@@ -124,6 +124,49 @@ class HardwareSystemBridge(private val context: Context) {
         return runCatching { dpm.lockNow() }
     }
 
+    /**
+     * Expands the Android system Notification Shade via StatusBarManager (backed by EXPAND_STATUS_BAR).
+     * Falls back gracefully to Android's Notification History settings if OEM blocks reflection.
+     */
+    @Suppress("PrivateApi", "DiscouragedPrivateApi", "WrongConstant")
+    fun expandNotificationShade(): Result<Boolean> {
+        val reflected = runCatching {
+            val service = context.getSystemService("statusbar")
+                ?: error("StatusBar servisi bulunamadı")
+            val clazz = Class.forName("android.app.StatusBarManager")
+            val method = clazz.getMethod("expandNotificationsPanel")
+            method.invoke(service)
+            true
+        }
+        if (reflected.isSuccess) return reflected
+        return runCatching {
+            val fallback = Intent("android.settings.NOTIFICATION_HISTORY").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallback)
+            false
+        }
+    }
+
+    /**
+     * Expands the Android Quick Settings panel via StatusBarManager (backed by EXPAND_STATUS_BAR).
+     */
+    @Suppress("PrivateApi", "DiscouragedPrivateApi", "WrongConstant")
+    fun expandQuickSettingsPanel(): Result<Boolean> {
+        val reflected = runCatching {
+            val service = context.getSystemService("statusbar")
+                ?: error("StatusBar servisi bulunamadı")
+            val clazz = Class.forName("android.app.StatusBarManager")
+            val method = clazz.getMethod("expandSettingsPanel")
+            method.invoke(service)
+            true
+        }
+        if (reflected.isSuccess) return reflected
+        return runCatching {
+            val fallback = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallback)
+            false
+        }
+    }
+
     fun isWifiEnabled(): Boolean = runCatching {
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         wm?.isWifiEnabled == true

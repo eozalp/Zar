@@ -562,4 +562,88 @@ class CommutativeGrammarTest {
         assertTrue(com.example.system.HardwareToggleId.AUTO_ROTATE in toggleIds)
         assertTrue(com.example.system.HardwareToggleId.DOUBLE_TAP_LOCK in toggleIds)
     }
+
+    @Test
+    fun `home gesture config encodes, decodes, and supports full custom command repertoire`() {
+        val defaults = com.example.system.HomeGestureConfig()
+        assertEquals(
+            com.example.system.HomeGestureAction.LOCK_SCREEN,
+            defaults.bindingFor(com.example.system.HomeGestureTrigger.DOUBLE_TAP).action
+        )
+        assertEquals(
+            com.example.system.HomeGestureAction.NOTIFICATION_SHADE,
+            defaults.bindingFor(com.example.system.HomeGestureTrigger.SWIPE_DOWN).action
+        )
+        assertEquals(
+            com.example.system.HomeGestureAction.HOME_MENU,
+            defaults.bindingFor(com.example.system.HomeGestureTrigger.LONG_PRESS).action
+        )
+
+        val customized = defaults
+            .withBinding(
+                com.example.system.HomeGestureTrigger.SWIPE_LEFT,
+                com.example.system.GestureBinding(
+                    com.example.system.HomeGestureAction.CUSTOM_COMMAND,
+                    ".d.new download"
+                )
+            )
+            .withBinding(
+                com.example.system.HomeGestureTrigger.TWO_FINGER_SWIPE_DOWN,
+                com.example.system.GestureBinding(com.example.system.HomeGestureAction.TOGGLE_TORCH)
+            )
+
+        val decoded = com.example.system.HomeGestureConfig.decode(customized.encode())
+        val swipeLeft = decoded.bindingFor(com.example.system.HomeGestureTrigger.SWIPE_LEFT)
+        assertEquals(com.example.system.HomeGestureAction.CUSTOM_COMMAND, swipeLeft.action)
+        assertEquals(".d.new download", swipeLeft.customCommand)
+        assertEquals(
+            com.example.system.HomeGestureAction.TOGGLE_TORCH,
+            decoded.bindingFor(com.example.system.HomeGestureTrigger.TWO_FINGER_SWIPE_DOWN).action
+        )
+    }
+
+    @Test
+    fun `home widget entries serialize and clamp resize bounds cleanly`() {
+        val list = listOf(
+            com.example.system.HomeWidgetEntry(101, "com.example/.ClockWidget", "Saat", heightDp = 180, fullWidth = true, orderIndex = 0),
+            com.example.system.HomeWidgetEntry(102, "com.example/.WeatherWidget", "Hava", heightDp = 240, fullWidth = false, orderIndex = 1)
+        )
+        val restored = com.example.system.HomeWidgetEntry.decodeList(
+            com.example.system.HomeWidgetEntry.encodeList(list)
+        )
+        assertEquals(2, restored.size)
+        assertEquals(180, restored[0].heightDp)
+        assertTrue(restored[0].fullWidth)
+        assertEquals(240, restored[1].heightDp)
+        assertFalse(restored[1].fullWidth)
+    }
+
+    @Test
+    fun `notification shade, quick settings, widget, wallpaper, and gesture commands parse without colliding with volume panel`() {
+        val shade = CommutativeGrammar.parsePlan(".bildirimpaneli").primary
+        assertEquals(CommandDomain.SYSTEM, shade.domain)
+        assertTrue(PipeActionFacet.NOTIFICATION_SHADE in shade.pipeActions)
+
+        val qs = CommutativeGrammar.parsePlan(".qs").primary
+        assertEquals(CommandDomain.SYSTEM, qs.domain)
+        assertTrue(PipeActionFacet.QUICK_SETTINGS in qs.pipeActions)
+
+        val widget = CommutativeGrammar.parsePlan(".widget").primary
+        assertEquals(CommandDomain.SYSTEM, widget.domain)
+        assertTrue(PipeActionFacet.WIDGETS in widget.pipeActions)
+
+        val wallpaper = CommutativeGrammar.parsePlan(".duvar").primary
+        assertEquals(CommandDomain.SYSTEM, wallpaper.domain)
+        assertTrue(PipeActionFacet.WALLPAPER in wallpaper.pipeActions)
+
+        val gesture = CommutativeGrammar.parsePlan(".hareket").primary
+        assertEquals(CommandDomain.SYSTEM, gesture.domain)
+        assertTrue(PipeActionFacet.GESTURES in gesture.pipeActions)
+
+        // Ensure .s.panel still parses as Volume Panel (no regression!)
+        val volPanel = CommutativeGrammar.parsePlan(".s.panel").primary
+        assertEquals(CommandDomain.VOLUME, volPanel.domain)
+        assertEquals(com.example.grammar.VolumeActionFacet.PANEL, volPanel.volumeAction)
+    }
 }
+

@@ -52,9 +52,27 @@ data class SafFileItem(
     }
 }
 
+@Immutable
+data class StorageMountOption(
+    val label: String,
+    val path: String,
+    val subtitle: String,
+    val isRemovableSd: Boolean = false
+) {
+    val mountUri: String get() = "${SafFileBridge.LOCAL_URI_PREFIX}$path"
+}
+
 class SafFileBridge(private val context: Context) {
 
     private val skippedDirs = setOf("Android", "LOST.DIR", "System Volume Information", ".thumbnails", ".trash")
+    private val priorityDirNames = listOf(
+        "Download", "Downloads", "Documents", "DCIM", "Pictures", "Music", "Movies", "Books", "Podcasts", "Recordings"
+    )
+
+    fun isLocalMountUri(uriString: String): Boolean = uriString.startsWith(LOCAL_URI_PREFIX)
+
+    fun localPathFromMountUri(uriString: String): String? =
+        uriString.takeIf { it.startsWith(LOCAL_URI_PREFIX) }?.removePrefix(LOCAL_URI_PREFIX)
 
     fun persistTreePermission(treeUri: Uri): String {
         runCatching {
@@ -65,17 +83,34 @@ class SafFileBridge(private val context: Context) {
     }
 
     fun extractFolderLabel(treeUri: Uri): String {
+        val raw = treeUri.toString()
+        if (raw.startsWith(LOCAL_URI_PREFIX)) {
+            val file = File(raw.removePrefix(LOCAL_URI_PREFIX))
+            return file.name.ifBlank { file.absolutePath }
+        }
         val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
         val tail = docId.substringAfterLast(':').substringAfterLast('/').trim()
         return tail.ifBlank { "Bağlı Klasör" }
     }
 
     /**
-     * Discovers all mounted storage roots (Internal Storage + External SD Cards / USB OTG)
-     * when Android 11+ Full Storage (MANAGE_EXTERNAL_STORAGE) is granted.
+     * Multi-strategy storage root discovery for Internal Storage + External SD Cards / USB OTG:
+     * 1. StorageManager.storageVolumes (API 30+ directory or /storage/<uuid>)
+     * 2. Context.getExternalFilesDirs(null) root extraction (catches SD cards on OEMs where StorageVolume.directory is null)
+     * 3. Direct /storage/ scan for readable removable volumes
      */
     fun discoverStorageRoots(): List<Pair<String, File>> {
         val roots = linkedMapOf<String, Pair<String, File>>()
+
+        fun registerRoot(dir: File?, label: String) {
+            if (dir == null) return
+            val canonical = runCatching { dir.canonicalFile }.getOrDefault(dir)
+            if (canonical.exists() && canonical.isDirectory && canonical.canRead()) {
+                roots.putIfAbsent(canonical.absolutePath, label to canonical)
+            }
+        }
+
+        // Strategy 1: StorageManager volumes
         runCatching {
             val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
             sm?.storageVolumes?.forEach { vol ->
@@ -83,28 +118,129 @@ class SafFileBridge(private val context: Context) {
                     return@forEach
                 }
                 val dir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    vol.directory
+                    vol.directory ?: if (vol.isPrimary) Environment.getExternalStorageDirectory() else vol.uuid?.let { File("/storage/$it") }
                 } else {
                     if (vol.isPrimary) Environment.getExternalStorageDirectory()
                     else vol.uuid?.let { File("/storage/$it") }
                 }
-                if (dir != null && dir.exists() && dir.canRead()) {
-                    val label = if (vol.isPrimary) {
-                        "Dahili Depolama"
-                    } else {
-                        vol.getDescription(context)?.takeIf { it.isNotBlank() } ?: "SD Kart"
-                    }
-                    roots[dir.absolutePath] = label to dir
+                val label = if (vol.isPrimary) {
+                    "Dahili Depolama"
+                } else {
+                    vol.getDescription(context)?.takeIf { it.isNotBlank() } ?: "SD Kart"
+                }
+                registerRoot(dir, label)
+            }
+        }
+
+        // Strategy 2: External files dirs root extraction (/storage/<uuid>/Android/data/... -> /storage/<uuid>)
+        runCatching {
+            val externalDirs = context.getExternalFilesDirs(null)
+            externalDirs?.forEachIndexed { idx, appDir ->
+                val path = appDir?.absolutePath ?: return@forEachIndexed
+                val androidIdx = path.indexOf("/Android/")
+                if (androidIdx > 0) {
+                    val volumeRoot = File(path.substring(0, androidIdx))
+                    val label = if (idx == 0) "Dahili Depolama" else "SD Kart (${volumeRoot.name})"
+                    registerRoot(volumeRoot, label)
                 }
             }
         }
-        if (roots.isEmpty()) {
-            val primary = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
-            if (primary != null && primary.exists() && primary.canRead()) {
-                roots[primary.absolutePath] = "Dahili Depolama" to primary
+
+        // Strategy 3: Direct /storage scan for removable volumes (e.g. /storage/XXXX-XXXX)
+        runCatching {
+            val storageDir = File("/storage")
+            storageDir.listFiles()?.forEach { candidate ->
+                val name = candidate.name
+                if (candidate.isDirectory &&
+                    name != "self" &&
+                    name != "emulated" &&
+                    !name.startsWith(".") &&
+                    candidate.canRead()
+                ) {
+                    registerRoot(candidate, "SD Kart ($name)")
+                }
             }
         }
+
+        if (roots.isEmpty()) {
+            registerRoot(runCatching { Environment.getExternalStorageDirectory() }.getOrNull(), "Dahili Depolama")
+        }
         return roots.values.toList()
+    }
+
+    /**
+     * Returns ready-to-add local storage locations (Full Internal, Download, Documents, DCIM,
+     * Full SD Card, SD Card / Download, etc.) that Android SAF normally blocks from being picked.
+     */
+    fun discoverQuickMountOptions(): List<StorageMountOption> {
+        val options = mutableListOf<StorageMountOption>()
+        val seenPaths = HashSet<String>()
+        val roots = discoverStorageRoots()
+
+        fun addOption(label: String, dir: File, isRemovable: Boolean) {
+            val canonical = runCatching { dir.canonicalFile }.getOrDefault(dir)
+            if (!canonical.exists() || !canonical.isDirectory || !canonical.canRead()) return
+            if (!seenPaths.add(canonical.absolutePath)) return
+            val freeSpace = runCatching { SafFileItem.formatBytes(canonical.usableSpace) }.getOrDefault("")
+            val subtitle = buildString {
+                append(canonical.absolutePath)
+                if (freeSpace.isNotBlank()) append(" · $freeSpace boş")
+            }
+            options.add(
+                StorageMountOption(
+                    label = label,
+                    path = canonical.absolutePath,
+                    subtitle = subtitle,
+                    isRemovableSd = isRemovable
+                )
+            )
+        }
+
+        for ((volumeLabel, rootDir) in roots) {
+            val isSd = volumeLabel != "Dahili Depolama"
+            addOption(
+                label = if (isSd) "$volumeLabel (Tamamı)" else "Dahili Depolama (Tamamı)",
+                dir = rootDir,
+                isRemovable = isSd
+            )
+            val keySubfolders = listOf(
+                "Download" to "Download (İndirilenler)",
+                "Documents" to "Belgeler (Documents)",
+                "DCIM" to "DCIM (Kamera)",
+                "Pictures" to "Resimler (Pictures)",
+                "Music" to "Müzik (Music)",
+                "Movies" to "Videolar (Movies)"
+            )
+            for ((dirName, friendly) in keySubfolders) {
+                val sub = File(rootDir, dirName)
+                if (sub.exists() && sub.isDirectory && sub.canRead()) {
+                    val label = if (isSd) "$volumeLabel / $dirName" else friendly
+                    addOption(label = label, dir = sub, isRemovable = isSd)
+                }
+            }
+        }
+        return options
+    }
+
+    /**
+     * Lists immediate readable child subdirectories for local folder browsing when Full Storage is granted.
+     */
+    fun listSubdirectories(path: String): List<StorageMountOption> {
+        val dir = File(path)
+        if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return emptyList()
+        return runCatching {
+            dir.listFiles()
+                ?.filter { it.isDirectory && !it.name.startsWith(".") && it.name !in skippedDirs && it.canRead() }
+                ?.sortedBy { it.name.lowercase() }
+                ?.map { sub ->
+                    StorageMountOption(
+                        label = sub.name,
+                        path = sub.absolutePath,
+                        subtitle = sub.absolutePath,
+                        isRemovableSd = !sub.absolutePath.startsWith("/storage/emulated")
+                    )
+                }.orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     suspend fun indexAllFiles(
@@ -114,15 +250,31 @@ class SafFileBridge(private val context: Context) {
         val results = mutableListOf<SafFileItem>()
         val seenKeys = HashSet<String>()
 
+        // 1. Explicitly mounted local paths first (e.g. Download, specific SD folders)
         if (hasAllFilesAccess) {
+            for (folder in folders) {
+                val localPath = localPathFromMountUri(folder.uri) ?: continue
+                val dir = File(localPath)
+                if (dir.exists() && dir.isDirectory && dir.canRead()) {
+                    traverseLocalBfs(
+                        rootDir = dir,
+                        volumeLabel = folder.label,
+                        maxDepth = 6,
+                        maxItems = results.size + 2500,
+                        out = results,
+                        seenKeys = seenKeys
+                    )
+                }
+            }
+
+            // 2. Full discovery across Internal Storage + all External SD Cards (Download prioritized first!)
             val roots = discoverStorageRoots()
-            val maxPerRoot = if (roots.size > 1) 600 else 1000
+            val maxPerRoot = if (roots.size > 1) 3000 else 4500
             for ((volumeLabel, rootDir) in roots) {
-                traverseLocalDirectory(
-                    dir = rootDir,
+                traverseLocalBfs(
+                    rootDir = rootDir,
                     volumeLabel = volumeLabel,
-                    depth = 0,
-                    maxDepth = 4,
+                    maxDepth = 6,
                     maxItems = results.size + maxPerRoot,
                     out = results,
                     seenKeys = seenKeys
@@ -130,7 +282,9 @@ class SafFileBridge(private val context: Context) {
             }
         }
 
+        // 3. SAF document tree folders
         for (folder in folders) {
+            if (isLocalMountUri(folder.uri)) continue
             val treeUri = runCatching { Uri.parse(folder.uri) }.getOrNull() ?: continue
             val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
             traverseDirectory(
@@ -138,8 +292,8 @@ class SafFileBridge(private val context: Context) {
                 parentDocId = rootDocId,
                 folderLabel = folder.label,
                 depth = 0,
-                maxDepth = 3,
-                maxItems = results.size + 500,
+                maxDepth = 4,
+                maxItems = results.size + 1000,
                 out = results,
                 seenKeys = seenKeys
             )
@@ -150,34 +304,68 @@ class SafFileBridge(private val context: Context) {
     suspend fun indexMountedFolders(folders: List<MountedFolderEntity>): List<SafFileItem> =
         indexAllFiles(folders = folders, hasAllFilesAccess = false)
 
-    private fun traverseLocalDirectory(
-        dir: File,
+    /**
+     * Breadth-First Search with priority ordering (Download, Documents, DCIM, etc. scanned first)
+     * so large media trees never crowd out Download or SD card folders.
+     */
+    private fun traverseLocalBfs(
+        rootDir: File,
         volumeLabel: String,
-        depth: Int,
         maxDepth: Int,
         maxItems: Int,
         out: MutableList<SafFileItem>,
         seenKeys: MutableSet<String>
     ) {
-        if (depth > maxDepth || out.size >= maxItems) return
-        val children = runCatching { dir.listFiles() }.getOrNull() ?: return
-        val subDirs = mutableListOf<File>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(rootDir to 0)
 
-        for (child in children) {
-            if (out.size >= maxItems) break
-            val name = child.name
-            if (name.isBlank() || name.startsWith(".")) continue
-            if (child.isDirectory) {
-                if (name !in skippedDirs) subDirs.add(child)
-            } else if (child.isFile) {
+        while (queue.isNotEmpty() && out.size < maxItems) {
+            val (dir, depth) = queue.removeFirst()
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+
+            val files = mutableListOf<File>()
+            val subDirs = mutableListOf<File>()
+            for (child in children) {
+                val name = child.name
+                if (name.isBlank() || name.startsWith(".")) continue
+                if (child.isDirectory) {
+                    if (depth < maxDepth && name !in skippedDirs && child.canRead()) {
+                        subDirs.add(child)
+                    }
+                } else if (child.isFile) {
+                    files.add(child)
+                }
+            }
+
+            // Sort priority folders first at root level (Download -> Documents -> DCIM -> ...)
+            if (depth == 0) {
+                subDirs.sortBy { d ->
+                    val idx = priorityDirNames.indexOfFirst { it.equals(d.name, ignoreCase = true) }
+                    if (idx >= 0) idx else priorityDirNames.size + 1
+                }
+            }
+
+            // Newest files first within each folder so recent downloads surface immediately
+            files.sortByDescending { it.lastModified() }
+
+            for (child in files) {
+                if (out.size >= maxItems) break
                 val absPath = child.absolutePath
                 if (!seenKeys.add("path:$absPath")) continue
+                val name = child.name
                 val ext = name.substringAfterLast('.', "").lowercase()
                 val mime = guessMimeFromExtension(ext)
                 val uri = toShareableUri(child)
-                val parentLabel = child.parentFile?.name?.takeIf { it.isNotBlank() }?.let {
-                    if (depth == 0) volumeLabel else "$volumeLabel / $it"
-                } ?: volumeLabel
+                val parentLabel = if (depth == 0) {
+                    volumeLabel
+                } else {
+                    val relParent = child.parentFile?.name?.takeIf { it.isNotBlank() }
+                    if (relParent != null && !volumeLabel.endsWith(relParent, ignoreCase = true)) {
+                        "$volumeLabel / $relParent"
+                    } else {
+                        volumeLabel
+                    }
+                }
                 out.add(
                     SafFileItem(
                         documentId = absPath,
@@ -195,11 +383,10 @@ class SafFileBridge(private val context: Context) {
                     )
                 )
             }
-        }
 
-        for (sub in subDirs) {
-            if (out.size >= maxItems) break
-            traverseLocalDirectory(sub, volumeLabel, depth + 1, maxDepth, maxItems, out, seenKeys)
+            for (sub in subDirs) {
+                queue.add(sub to (depth + 1))
+            }
         }
     }
 
@@ -469,6 +656,27 @@ class SafFileBridge(private val context: Context) {
 
     suspend fun moveFile(file: SafFileItem, targetFolder: MountedFolderEntity): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val localTargetDirPath = localPathFromMountUri(targetFolder.uri)
+            if (localTargetDirPath != null) {
+                val targetDir = File(localTargetDirPath)
+                if (!targetDir.exists() || !targetDir.isDirectory) error("Hedef klasör bulunamadı")
+                val destFile = File(targetDir, file.name)
+                if (file.localPath != null) {
+                    val srcFile = File(file.localPath)
+                    if (srcFile.renameTo(destFile)) return@runCatching Unit
+                    srcFile.inputStream().use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output); output.flush() }
+                    }
+                    srcFile.delete()
+                } else {
+                    context.contentResolver.openInputStream(file.documentUri)?.use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output); output.flush() }
+                    } ?: error("Kaynak dosya okunamadı")
+                    DocumentsContract.deleteDocument(context.contentResolver, file.documentUri)
+                }
+                return@runCatching Unit
+            }
+
             val targetTreeUri = Uri.parse(targetFolder.uri)
             val targetParentId = DocumentsContract.getTreeDocumentId(targetTreeUri)
             val targetParentUri = DocumentsContract.buildDocumentUriUsingTree(targetTreeUri, targetParentId)
@@ -499,6 +707,8 @@ class SafFileBridge(private val context: Context) {
     }
 
     companion object {
+        const val LOCAL_URI_PREFIX = "local:"
+
         fun categorize(mime: String, ext: String): FileCategory {
             val m = mime.lowercase()
             return when {

@@ -2,7 +2,12 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -21,7 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
@@ -40,11 +47,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.preview.UniversalFilePreviewOverlay
 import com.example.system.CapabilityGrantState
+import com.example.system.WallpaperMode
+import com.example.system.ZarCapability
 import com.example.ui.CommandStudioScreen
 import com.example.ui.LauncherHomeScreen
 import com.example.ui.ZarScreen
 import com.example.ui.ZarUiEvent
 import com.example.ui.ZarViewModel
+import com.example.ui.components.GestureActionPickerSheet
+import com.example.ui.components.LocalStorageQuickMountSheet
+import com.example.ui.components.WallpaperStudioSheet
+import com.example.ui.components.WidgetPickerSheet
 import com.example.ui.theme.ZarTheme
 import kotlinx.coroutines.flow.collectLatest
 
@@ -66,16 +79,37 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Auto re-audit Android permissions whenever returning from Settings, Role dialog, or SAF picker
+    var pendingBindWidgetId by remember { mutableIntStateOf(-1) }
+    var pendingConfigureWidgetId by remember { mutableIntStateOf(-1) }
+
+    // Toggle Android Live System Wallpaper transparency flag reactively when user chooses it
+    LaunchedEffect(state.preferences.wallpaperConfig.mode, activity) {
+        val win = activity?.window ?: return@LaunchedEffect
+        if (state.preferences.wallpaperConfig.mode == WallpaperMode.LIVE_SYSTEM_WALLPAPER) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            win.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+        } else {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        }
+    }
+
+    // Lifecycle observer: manage AppWidgetHost listening (ON_START/ON_STOP) & permission re-audit (ON_RESUME)
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && activity != null) {
-                viewModel.onHostResumed(activity)
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.widgetController.startListening()
+                Lifecycle.Event.ON_STOP -> viewModel.widgetController.stopListening()
+                Lifecycle.Event.ON_RESUME -> if (activity != null) viewModel.onHostResumed(activity)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            viewModel.widgetController.startListening()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.widgetController.stopListening()
         }
     }
 
@@ -94,6 +128,26 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
         onResult = { viewModel.refreshPermissions(activity) }
     )
 
+    val widgetBindLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingBindWidgetId)
+                ?: pendingBindWidgetId
+            viewModel.onWidgetBindResult(result.resultCode, id)
+            pendingBindWidgetId = -1
+        }
+    )
+
+    val widgetConfigureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { result ->
+            val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingConfigureWidgetId)
+                ?: pendingConfigureWidgetId
+            viewModel.onWidgetConfigureResult(result.resultCode, id)
+            pendingConfigureWidgetId = -1
+        }
+    )
+
     val mountFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
         onResult = { uri ->
@@ -110,6 +164,11 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri -> uri?.let(viewModel::onExternalFilePicked) }
+    )
+
+    val pickWallpaperPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri -> uri?.let(viewModel::onWallpaperPhotoPicked) }
     )
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -172,11 +231,37 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 ZarUiEvent.LaunchPhotoPicker -> {
                     pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 }
+                ZarUiEvent.LaunchWallpaperPhotoPicker -> {
+                    pickWallpaperPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
                 ZarUiEvent.LaunchExportJsonPicker -> {
                     exportJsonLauncher.launch("zar-yedek.json")
                 }
                 ZarUiEvent.LaunchImportJsonPicker -> {
                     importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                }
+                ZarUiEvent.FocusCommandCapsule -> {
+                    runCatching { focusRequester.requestFocus() }
+                }
+                is ZarUiEvent.LaunchWidgetBind -> {
+                    pendingBindWidgetId = event.appWidgetId
+                    runCatching { widgetBindLauncher.launch(event.bindIntent) }
+                        .onFailure { viewModel.onWidgetBindResult(Activity.RESULT_CANCELED, event.appWidgetId) }
+                }
+                is ZarUiEvent.LaunchWidgetConfigure -> {
+                    val info = viewModel.widgetController.getProviderInfo(event.appWidgetId)
+                    val cfg = info?.configure
+                    if (cfg != null) {
+                        pendingConfigureWidgetId = event.appWidgetId
+                        val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                            component = cfg
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, event.appWidgetId)
+                        }
+                        runCatching { widgetConfigureLauncher.launch(cfgIntent) }
+                            .onFailure { viewModel.onWidgetConfigureResult(Activity.RESULT_OK, event.appWidgetId) }
+                    } else {
+                        viewModel.onWidgetConfigureResult(Activity.RESULT_OK, event.appWidgetId)
+                    }
                 }
             }
         }
@@ -266,6 +351,50 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                     onDelete = viewModel::requestDeleteFile,
                     onCopyText = { viewModel.copyText(it, "İçerik panoya kopyalandı") },
                     onClose = viewModel::closeFilePreview
+                )
+            }
+
+            // Shared Customization Modals (reachable from both Home and Studio)
+            state.editingGestureTrigger?.let { trigger ->
+                GestureActionPickerSheet(
+                    trigger = trigger,
+                    currentBinding = state.preferences.gestureConfig.bindingFor(trigger),
+                    onDismiss = viewModel::dismissGestureEditor,
+                    onSelectBinding = { binding -> viewModel.setGestureBinding(trigger, binding, activity) }
+                )
+            }
+
+            if (state.showWidgetPickerSheet) {
+                WidgetPickerSheet(
+                    availableWidgets = state.availableWidgets,
+                    onDismiss = viewModel::dismissWidgetPicker,
+                    onSelectWidget = viewModel::requestAddWidget
+                )
+            }
+
+            if (state.showWallpaperSheet) {
+                WallpaperStudioSheet(
+                    config = state.preferences.wallpaperConfig,
+                    onDismiss = viewModel::dismissWallpaperSheet,
+                    onSelectMode = viewModel::setWallpaperMode,
+                    onSelectPreset = viewModel::setWallpaperPreset,
+                    onScrimChange = viewModel::setWallpaperScrim,
+                    onPickGalleryPhoto = viewModel::triggerPickWallpaperPhoto,
+                    onApplyToSystemWallpaper = viewModel::applyWallpaperToSystem,
+                    onOpenSystemWallpaperChooser = viewModel::openSystemWallpaperChooser
+                )
+            }
+
+            if (state.showStorageMountSheet) {
+                val mountedUris = remember(state.mountedFolders) { state.mountedFolders.map { it.uri }.toSet() }
+                LocalStorageQuickMountSheet(
+                    hasAllFilesAccess = state.hasAllFilesAccess,
+                    mountedUris = mountedUris,
+                    quickOptions = state.storageMountOptions,
+                    onDismiss = viewModel::dismissStorageMountSheet,
+                    onRequestAllFilesAccess = { viewModel.requestCapability(ZarCapability.ALL_FILES_STORAGE, activity) },
+                    onMountLocalOption = viewModel::mountLocalStorageOption,
+                    onLaunchSafFolderPicker = viewModel::triggerMountFolder
                 )
             }
 

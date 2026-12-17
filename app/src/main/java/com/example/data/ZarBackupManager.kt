@@ -33,7 +33,11 @@ data class BackupPreferencesDto(
     val autoFocusKeyboard: Boolean = false,
     val hapticFeedback: Boolean = true,
     val wifiPreferHttps: Boolean = true,
-    val wifiRequirePin: Boolean = false
+    val wifiRequirePin: Boolean = false,
+    val gestureBindingsEncoded: String = "",
+    val wallpaperMode: String = "CLEAN_CANVAS",
+    val wallpaperPreset: String = "NIGHT_OCEAN",
+    val wallpaperScrimAlpha: Float = 0.28f
 )
 
 data class ZarBackupPayload(

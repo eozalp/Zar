@@ -1,10 +1,14 @@
 package com.example.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,13 +33,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -59,6 +66,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,8 +74,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,22 +95,29 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.grammar.CommandDomain
 import com.example.system.CapabilityGrantState
+import com.example.system.HomeGestureTrigger
 import com.example.system.SafFileItem
+import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
 import com.example.ui.components.CalculatorLiveCard
 import com.example.ui.components.CommandCapsuleBar
 import com.example.ui.components.ContactCommandRow
 import com.example.ui.components.GestureFileRow
+import com.example.ui.components.HomeLongPressMenuSheet
+import com.example.ui.components.HomeWidgetSection
 import com.example.ui.components.InlineFeedbackCardView
 import com.example.ui.components.OsCreaturePreviewSheet
 import com.example.ui.components.OsCreatureRow
 import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +130,7 @@ fun LauncherHomeScreen(
         state.feedbackCard == null &&
         !state.wifiSession.isRunning
 
+    val wp = state.preferences.wallpaperConfig
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
     val backgroundColor = MaterialTheme.colorScheme.background
     val calmCanvasBrush = remember(primaryContainerColor, backgroundColor) {
@@ -121,17 +143,87 @@ fun LauncherHomeScreen(
         )
     }
 
+    val customWallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, wp.mode, wp.customImagePath) {
+        value = if (wp.mode == WallpaperMode.CUSTOM_PHOTO && !wp.customImagePath.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(wp.customImagePath)
+                    if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+                }.getOrNull()
+            }
+        } else null
+    }
+
     val batteryPercent = state.telemetry?.batteryPercent
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(calmCanvasBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Optional Wallpaper Layer (Sade Tuval / Canlı Sistem Duvar Kağıdı / Gradyan / Özel Fotoğraf)
+        when (wp.mode) {
+            WallpaperMode.CLEAN_CANVAS -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(calmCanvasBrush)
+                )
+            }
+            WallpaperMode.LIVE_SYSTEM_WALLPAPER -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = wp.scrimAlpha))
+                )
+            }
+            WallpaperMode.PRESET_GRADIENT -> {
+                val presetBrush = remember(wp.preset) {
+                    Brush.verticalGradient(wp.preset.composeColors())
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(presetBrush)
+                )
+                if (wp.scrimAlpha > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = wp.scrimAlpha))
+                    )
+                }
+            }
+            WallpaperMode.CUSTOM_PHOTO -> {
+                val bmp = customWallpaperBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (wp.scrimAlpha > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = wp.scrimAlpha))
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(calmCanvasBrush)
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpanded = maxWidth >= 820.dp
 
             if (isExpanded) {
@@ -150,6 +242,7 @@ fun LauncherHomeScreen(
                     ) {
                         SereneClockHero(
                             batteryPercent = batteryPercent,
+                            onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
                             onStatusClick = { viewModel.executeRawCommand(".k.durum") }
                         )
                     }
@@ -213,6 +306,22 @@ fun LauncherHomeScreen(
                 }
             }
         }
+    }
+    }
+
+    // Home Long-Press Quick Customization Sheet (Widgets, Wallpaper, Gestures, SD Storage, Studio)
+    if (state.showHomeLongPressMenu) {
+        HomeLongPressMenuSheet(
+            hasWidgets = state.preferences.homeWidgets.isNotEmpty(),
+            isWidgetEditMode = state.isWidgetEditMode,
+            onDismiss = viewModel::dismissHomeLongPressMenu,
+            onAddWidget = viewModel::openWidgetPicker,
+            onToggleWidgetEditMode = viewModel::toggleWidgetEditMode,
+            onOpenWallpaper = viewModel::openWallpaperSheet,
+            onOpenGestures = viewModel::openStudio,
+            onOpenStorageMount = viewModel::openStorageMountSheet,
+            onOpenStudio = viewModel::openStudio
+        )
     }
 
     // OS Creature Preview Sheet (Intents, System Settings, App Packages, Contacts)
@@ -322,6 +431,7 @@ fun LauncherHomeScreen(
 @Composable
 private fun SereneClockHero(
     batteryPercent: Int?,
+    onDarkWallpaper: Boolean = false,
     onStatusClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -406,13 +516,13 @@ private fun SereneClockHero(
             lineHeight = 68.sp,
             fontWeight = FontWeight.Normal,
             letterSpacing = (-2.0).sp,
-            color = MaterialTheme.colorScheme.onSurface
+            color = if (onDarkWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = "$dateText$batterySuffix",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (onDarkWallpaper) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -427,29 +537,136 @@ private fun ActiveContentArea(
     modifier: Modifier = Modifier
 ) {
     val activity = LocalContext.current as? Activity
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = remember(density) { with(density) { 58.dp.toPx() } }
+    val hasWallpaperBackdrop = state.preferences.wallpaperConfig.mode != WallpaperMode.CLEAN_CANVAS
 
     if (isZeroState) {
-        // ZERO-BURDEN SERENE CANVAS: Huge calm breathing room, one quiet clock,
-        // single tap focuses Command Capsule, double-tap locks screen via Device Admin!
+        // ZERO-BURDEN SERENE CANVAS + CONFIGURABLE HOME GESTURES + RESIZABLE WIDGETS:
+        // Supports tap, double-tap, long-press, 1-finger swipes (up/down/left/right),
+        // and 2-finger swipes (up/down) — all fully customizable in Studio or Home Menu!
+        val widgets = state.preferences.homeWidgets
+        val triggerGesture: (HomeGestureTrigger) -> Unit = { trigger ->
+            if (state.preferences.hapticFeedback) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            viewModel.executeHomeGesture(trigger, activity)
+        }
+
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .pointerInput(state.preferences.doubleTapToLock, activity) {
+                .pointerInput(state.preferences.gestureConfig, state.preferences.hapticFeedback, activity) {
                     detectTapGestures(
-                        onTap = { runCatching { focusRequester.requestFocus() } },
-                        onDoubleTap = { viewModel.handleHomeDoubleTap(activity) }
+                        onTap = {
+                            if (state.isWidgetEditMode) viewModel.exitWidgetEditMode()
+                            else runCatching { focusRequester.requestFocus() }
+                        },
+                        onDoubleTap = { triggerGesture(HomeGestureTrigger.DOUBLE_TAP) },
+                        onLongPress = { triggerGesture(HomeGestureTrigger.LONG_PRESS) }
                     )
+                }
+                .pointerInput(
+                    state.preferences.gestureConfig,
+                    state.preferences.hapticFeedback,
+                    state.isWidgetEditMode,
+                    activity
+                ) {
+                    if (state.isWidgetEditMode) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPositions = mutableMapOf(down.id to down.position)
+                        var maxPointerCount = 1
+                        var lastPositions = mutableMapOf(down.id to down.position)
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val activeChanges = event.changes.filter { it.pressed }
+                            if (activeChanges.size > maxPointerCount) {
+                                maxPointerCount = activeChanges.size
+                            }
+                            event.changes.forEach { ch ->
+                                if (ch.id !in startPositions) {
+                                    startPositions[ch.id] = ch.position
+                                }
+                                lastPositions[ch.id] = ch.position
+                            }
+                            if (activeChanges.isEmpty()) break
+                        }
+
+                        if (startPositions.isNotEmpty()) {
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var count = 0
+                            startPositions.forEach { (id, startPos) ->
+                                val endPos = lastPositions[id] ?: startPos
+                                totalDx += (endPos.x - startPos.x)
+                                totalDy += (endPos.y - startPos.y)
+                                count++
+                            }
+                            val avgDx = if (count > 0) totalDx / count else 0f
+                            val avgDy = if (count > 0) totalDy / count else 0f
+
+                            if (maxPointerCount >= 2 && abs(avgDy) > swipeThresholdPx && abs(avgDy) > abs(avgDx)) {
+                                if (avgDy > 0f) triggerGesture(HomeGestureTrigger.TWO_FINGER_SWIPE_DOWN)
+                                else triggerGesture(HomeGestureTrigger.TWO_FINGER_SWIPE_UP)
+                            } else if (maxPointerCount == 1) {
+                                val absX = abs(avgDx)
+                                val absY = abs(avgDy)
+                                if (absY > swipeThresholdPx && absY > absX * 1.25f) {
+                                    if (avgDy > 0f) triggerGesture(HomeGestureTrigger.SWIPE_DOWN)
+                                    else triggerGesture(HomeGestureTrigger.SWIPE_UP)
+                                } else if (absX > swipeThresholdPx && absX > absY * 1.25f) {
+                                    if (avgDx > 0f) triggerGesture(HomeGestureTrigger.SWIPE_RIGHT)
+                                    else triggerGesture(HomeGestureTrigger.SWIPE_LEFT)
+                                }
+                            }
+                        }
+                    }
                 },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.weight(1f))
-            if (showCenterClock) {
-                SereneClockHero(
-                    batteryPercent = state.telemetry?.batteryPercent,
-                    onStatusClick = { viewModel.executeRawCommand(".k.durum") }
-                )
+            if (widgets.isEmpty()) {
+                Spacer(Modifier.weight(1f))
+                if (showCenterClock) {
+                    SereneClockHero(
+                        batteryPercent = state.telemetry?.batteryPercent,
+                        onDarkWallpaper = hasWallpaperBackdrop,
+                        onStatusClick = { viewModel.executeRawCommand(".k.durum") }
+                    )
+                }
+                Spacer(Modifier.weight(1.3f))
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 18.dp, bottom = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    if (showCenterClock) {
+                        SereneClockHero(
+                            batteryPercent = state.telemetry?.batteryPercent,
+                            onDarkWallpaper = hasWallpaperBackdrop,
+                            onStatusClick = { viewModel.executeRawCommand(".k.durum") }
+                        )
+                    }
+                    HomeWidgetSection(
+                        widgets = widgets,
+                        widgetController = viewModel.widgetController,
+                        isEditMode = state.isWidgetEditMode,
+                        onExitEditMode = viewModel::exitWidgetEditMode,
+                        onAddWidgetClick = viewModel::openWidgetPicker,
+                        onResizeWidget = viewModel::resizeHomeWidget,
+                        onToggleWidth = viewModel::toggleHomeWidgetWidth,
+                        onMoveWidget = viewModel::moveHomeWidget,
+                        onRemoveWidget = viewModel::removeHomeWidget
+                    )
+                }
             }
-            Spacer(Modifier.weight(1.3f))
 
             // Whisper-quiet row of at most 4 pinned shortcuts (no header, no borders, zero noise)
             val pinned = remember(state.customCommands) { state.customCommands.filter { it.isPinned }.take(4) }
@@ -463,7 +680,9 @@ private fun ActiveContentArea(
                         Surface(
                             onClick = { viewModel.executeRawCommand(macro.expansion, "macro:${macro.trigger}") },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            color = MaterialTheme.colorScheme.surfaceContainer.copy(
+                                alpha = if (hasWallpaperBackdrop) 0.85f else 1f
+                            ),
                             modifier = Modifier.testTag("pinned_macro_${macro.trigger}")
                         ) {
                             Text(
@@ -741,14 +960,24 @@ private fun ActiveContentArea(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (state.fileMatches.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(
-                                onClick = viewModel::serveFilteredFilesWifi,
-                                modifier = Modifier.testTag("serve_filtered_wifi_btn")
+                                onClick = viewModel::openStorageMountSheet,
+                                modifier = Modifier.testTag("open_sd_storage_bar_btn")
                             ) {
-                                Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Wi-Fi'a Aç")
+                                Icon(Icons.Default.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("SD / Klasör")
+                            }
+                            if (state.fileMatches.isNotEmpty()) {
+                                TextButton(
+                                    onClick = viewModel::serveFilteredFilesWifi,
+                                    modifier = Modifier.testTag("serve_filtered_wifi_btn")
+                                ) {
+                                    Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Wi-Fi")
+                                }
                             }
                         }
                     }

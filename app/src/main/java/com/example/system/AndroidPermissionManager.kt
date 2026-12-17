@@ -291,7 +291,13 @@ class AndroidPermissionManager(private val context: Context) {
                 .toSet()
         }.getOrDefault(emptySet())
 
-        val validCount = mountedFolders.count { it.uri in persistedReadable }
+        val validCount = mountedFolders.count { folder ->
+            if (folder.uri.startsWith(SafFileBridge.LOCAL_URI_PREFIX)) {
+                hasAllFilesAccess && java.io.File(folder.uri.removePrefix(SafFileBridge.LOCAL_URI_PREFIX)).canRead()
+            } else {
+                folder.uri in persistedReadable
+            }
+        }
         val revokedCount = mountedFolders.size - validCount
 
         val (state, statusLabel, actionLabel) = when {

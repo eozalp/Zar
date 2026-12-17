@@ -135,7 +135,11 @@ class ZarRepository(
                 autoFocusKeyboard = prefs.autoFocusKeyboard,
                 hapticFeedback = prefs.hapticFeedback,
                 wifiPreferHttps = prefs.wifiPreferHttps,
-                wifiRequirePin = prefs.wifiRequirePin
+                wifiRequirePin = prefs.wifiRequirePin,
+                gestureBindingsEncoded = prefs.gestureConfig.encode(),
+                wallpaperMode = prefs.wallpaperConfig.mode.name,
+                wallpaperPreset = prefs.wallpaperConfig.preset.name,
+                wallpaperScrimAlpha = prefs.wallpaperConfig.scrimAlpha
             )
         )
     }
@@ -180,13 +184,26 @@ class ZarRepository(
         }
         val mode = runCatching { ZarThemeMode.valueOf(payload.preferences.themeMode) }
             .getOrDefault(ZarThemeMode.LIGHT)
+        val restoredGestures = com.example.system.HomeGestureConfig.decode(
+            payload.preferences.gestureBindingsEncoded.takeIf { it.isNotBlank() }
+        )
+        val wpMode = runCatching { com.example.system.WallpaperMode.valueOf(payload.preferences.wallpaperMode) }
+            .getOrDefault(com.example.system.WallpaperMode.CLEAN_CANVAS)
+        val wpPreset = runCatching { com.example.system.WallpaperPreset.valueOf(payload.preferences.wallpaperPreset) }
+            .getOrDefault(com.example.system.WallpaperPreset.NIGHT_OCEAN)
         preferencesStore.applyAll(
             ZarPreferences(
                 themeMode = mode,
                 autoFocusKeyboard = payload.preferences.autoFocusKeyboard,
                 hapticFeedback = payload.preferences.hapticFeedback,
                 wifiPreferHttps = payload.preferences.wifiPreferHttps,
-                wifiRequirePin = payload.preferences.wifiRequirePin
+                wifiRequirePin = payload.preferences.wifiRequirePin,
+                gestureConfig = restoredGestures,
+                wallpaperConfig = com.example.system.WallpaperConfig(
+                    mode = wpMode,
+                    preset = wpPreset,
+                    scrimAlpha = payload.preferences.wallpaperScrimAlpha.coerceIn(0f, 0.75f)
+                )
             )
         )
     }

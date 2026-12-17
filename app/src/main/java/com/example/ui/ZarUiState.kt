@@ -15,15 +15,18 @@ import com.example.grammar.SmartContextSuggestion
 import com.example.preview.FilePreviewContent
 import com.example.server.LocalShareSession
 import com.example.system.AppShortcutAction
+import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityAuditItem
 import com.example.system.ContactEntry
 import com.example.system.DeviceTelemetry
 import com.example.system.HardwareToggleId
 import com.example.system.HardwareToggleItem
+import com.example.system.HomeGestureTrigger
 import com.example.system.InstalledApp
 import com.example.system.OsCreatureItem
 import com.example.system.PermissionAuditSnapshot
 import com.example.system.SafFileItem
+import com.example.system.StorageMountOption
 
 enum class ZarScreen { HOME, STUDIO }
 
@@ -134,8 +137,12 @@ sealed class ZarUiEvent {
     data object LaunchMountFolderPicker : ZarUiEvent()
     data object LaunchFilePicker : ZarUiEvent()
     data object LaunchPhotoPicker : ZarUiEvent()
+    data object LaunchWallpaperPhotoPicker : ZarUiEvent()
     data object LaunchExportJsonPicker : ZarUiEvent()
     data object LaunchImportJsonPicker : ZarUiEvent()
+    data object FocusCommandCapsule : ZarUiEvent()
+    data class LaunchWidgetBind(val appWidgetId: Int, val bindIntent: android.content.Intent) : ZarUiEvent()
+    data class LaunchWidgetConfigure(val appWidgetId: Int) : ZarUiEvent()
 }
 
 @Immutable
@@ -168,6 +175,14 @@ data class ZarUiState(
     val hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
     val permissionAudit: PermissionAuditSnapshot = PermissionAuditSnapshot(),
     val pendingPermissionDialog: CapabilityAuditItem? = null,
+    val showHomeLongPressMenu: Boolean = false,
+    val showWidgetPickerSheet: Boolean = false,
+    val availableWidgets: List<AvailableWidgetInfo> = emptyList(),
+    val isWidgetEditMode: Boolean = false,
+    val showWallpaperSheet: Boolean = false,
+    val showStorageMountSheet: Boolean = false,
+    val storageMountOptions: List<StorageMountOption> = emptyList(),
+    val editingGestureTrigger: HomeGestureTrigger? = null,
     val mountedFolders: List<MountedFolderEntity> = emptyList(),
     val customCommands: List<CustomCommandEntity> = emptyList(),
     val quickNotes: List<QuickNoteEntity> = emptyList(),

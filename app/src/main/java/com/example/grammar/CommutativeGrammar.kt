@@ -550,6 +550,8 @@ object CommutativeGrammar {
                 it in setOf(
                     PipeActionFacet.STATUS, PipeActionFacet.EXPORT_JSON, PipeActionFacet.IMPORT_JSON,
                     PipeActionFacet.DEFAULT_LAUNCHER, PipeActionFacet.PERMISSIONS, PipeActionFacet.LOCK_SCREEN,
+                    PipeActionFacet.NOTIFICATION_SHADE, PipeActionFacet.QUICK_SETTINGS,
+                    PipeActionFacet.WIDGETS, PipeActionFacet.WALLPAPER, PipeActionFacet.GESTURES,
                     PipeActionFacet.GRAMMAR_RULE, PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.HELP,
                     PipeActionFacet.HISTORY, PipeActionFacet.REFRESH
                 )
@@ -800,6 +802,11 @@ object CommutativeGrammar {
         ".baslatici", ".launcher" -> PipeActionFacet.DEFAULT_LAUNCHER
         ".izin", ".izinler", ".perm", ".perms", ".permissions" -> PipeActionFacet.PERMISSIONS
         ".kilit", ".lock", ".ekrankilit", ".lockscreen" -> PipeActionFacet.LOCK_SCREEN
+        ".bildirimpaneli", ".shade", ".cekmece" -> PipeActionFacet.NOTIFICATION_SHADE
+        ".hizliayar", ".qs", ".quicksettings" -> PipeActionFacet.QUICK_SETTINGS
+        ".widget", ".widgets", ".arac" -> PipeActionFacet.WIDGETS
+        ".duvar", ".duvarkagidi", ".wallpaper", ".wpbg" -> PipeActionFacet.WALLPAPER
+        ".hareket", ".hareketler", ".jest", ".gesture", ".gestures" -> PipeActionFacet.GESTURES
         ".kural", ".kurallar", ".rule", ".rules" -> PipeActionFacet.GRAMMAR_RULE
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST
@@ -838,6 +845,11 @@ object CommutativeGrammar {
         ".baslatici", ".launcher" -> PipeActionFacet.DEFAULT_LAUNCHER
         ".izin", ".izinler", ".perm", ".perms", ".permissions" -> PipeActionFacet.PERMISSIONS
         ".kilit", ".lock", ".ekrankilit", ".lockscreen" -> PipeActionFacet.LOCK_SCREEN
+        ".bildirimpaneli", ".shade", ".cekmece" -> PipeActionFacet.NOTIFICATION_SHADE
+        ".hizliayar", ".qs", ".quicksettings" -> PipeActionFacet.QUICK_SETTINGS
+        ".widget", ".widgets", ".arac" -> PipeActionFacet.WIDGETS
+        ".duvar", ".duvarkagidi", ".wallpaper", ".wpbg" -> PipeActionFacet.WALLPAPER
+        ".hareket", ".hareketler", ".jest", ".gesture", ".gestures" -> PipeActionFacet.GESTURES
         ".kural", ".kurallar", ".rule", ".rules" -> PipeActionFacet.GRAMMAR_RULE
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST

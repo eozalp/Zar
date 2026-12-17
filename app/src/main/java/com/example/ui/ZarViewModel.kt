@@ -44,17 +44,29 @@ import com.example.server.QrCodeGenerator
 import com.example.system.AndroidPermissionManager
 import com.example.system.AppBridge
 import com.example.system.AppShortcutAction
+import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityGrantState
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
+import com.example.system.GestureBinding
 import com.example.system.HardwareSystemBridge
 import com.example.system.HardwareToggleId
+import com.example.system.HomeGestureAction
+import com.example.system.HomeGestureTrigger
+import com.example.system.HomeWidgetController
+import com.example.system.HomeWidgetEntry
 import com.example.system.InstalledApp
 import com.example.system.IntentBridge
 import com.example.system.OsCreatureExplorer
 import com.example.system.OsCreatureItem
 import com.example.system.SafFileBridge
 import com.example.system.SafFileItem
+import com.example.system.StorageMountOption
+import com.example.system.SystemWallpaperTarget
+import com.example.system.WallpaperHelper
+import com.example.system.WallpaperMode
+import com.example.system.WallpaperPreset
+import com.example.system.WidgetBindOutcome
 import com.example.system.ZarCapability
 import com.example.ui.theme.ZarThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +99,17 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private val previewLoader = FilePreviewLoader(application)
     private val backupManager = ZarBackupManager(application)
     private val permissionManager = AndroidPermissionManager(application)
+    val widgetController = HomeWidgetController(application)
+    private val wallpaperHelper = WallpaperHelper(application)
+
+    private data class PendingWidgetPlacement(
+        val appWidgetId: Int,
+        val providerFlatName: String,
+        val label: String,
+        val defaultHeightDp: Int
+    )
+
+    private var pendingWidgetPlacement: PendingWidgetPlacement? = null
 
     private val _uiState = MutableStateFlow(ZarUiState())
     val uiState: StateFlow<ZarUiState> = _uiState.asStateFlow()
@@ -1806,6 +1829,26 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 lockScreenNow()
                 "Ekran kilidi"
             }
+            PipeActionFacet.NOTIFICATION_SHADE -> {
+                expandNotificationShade()
+                "Bildirim paneli"
+            }
+            PipeActionFacet.QUICK_SETTINGS -> {
+                expandQuickSettings()
+                "Hızlı ayarlar"
+            }
+            PipeActionFacet.WIDGETS -> {
+                openWidgetPicker()
+                "Widget seçici"
+            }
+            PipeActionFacet.WALLPAPER -> {
+                openWallpaperSheet()
+                "Duvar kağıdı"
+            }
+            PipeActionFacet.GESTURES -> {
+                openStudio()
+                "Hareket ayarları"
+            }
             PipeActionFacet.GRAMMAR_RULE -> executeGrammarRuleCli(intent.raw)
             PipeActionFacet.HELP -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.HelpCard) }
@@ -2458,6 +2501,406 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Home Screen Gestures (Configurable Repertoire) ----
+
+    fun executeHomeGesture(trigger: HomeGestureTrigger, activity: Activity? = null) {
+        val binding = _uiState.value.preferences.gestureConfig.bindingFor(trigger)
+        when (binding.action) {
+            HomeGestureAction.NONE -> Unit
+            HomeGestureAction.LOCK_SCREEN -> lockScreenNow(activity)
+            HomeGestureAction.NOTIFICATION_SHADE -> expandNotificationShade()
+            HomeGestureAction.QUICK_SETTINGS -> expandQuickSettings()
+            HomeGestureAction.DEVICE_STATUS -> executeRawCommand(".k.durum")
+            HomeGestureAction.OPEN_PERMISSIONS -> executeRawCommand(".izin")
+            HomeGestureAction.TOGGLE_TORCH -> {
+                val next = !hardwareBridge.isTorchOn()
+                toggleHardwareAction(HardwareToggleId.TORCH, next, activity)
+            }
+            HomeGestureAction.TOGGLE_DND -> {
+                val next = !hardwareBridge.isDndEnabled()
+                toggleHardwareAction(HardwareToggleId.DND, next, activity)
+            }
+            HomeGestureAction.TOGGLE_SILENT -> {
+                val next = !hardwareBridge.isRingerMutedOrVibrate()
+                toggleHardwareAction(HardwareToggleId.RINGER_SILENT, next, activity)
+            }
+            HomeGestureAction.TOGGLE_MEDIA_MUTE -> {
+                val next = !hardwareBridge.isMediaMuted()
+                toggleHardwareAction(HardwareToggleId.MEDIA_MUTE, next, activity)
+            }
+            HomeGestureAction.TOGGLE_AUTO_ROTATE -> {
+                val next = !hardwareBridge.isAutoRotateEnabled()
+                toggleHardwareAction(HardwareToggleId.AUTO_ROTATE, next, activity)
+            }
+            HomeGestureAction.MEDIA_PLAY_PAUSE -> {
+                hardwareBridge.dispatchMedia(com.example.grammar.MediaActionFacet.TOGGLE)
+                showStatus("Medya oynat / duraklat")
+            }
+            HomeGestureAction.OPEN_CAMERA -> {
+                hardwareBridge.launchCamera(com.example.grammar.CameraActionFacet.PHOTO)
+            }
+            HomeGestureAction.VOICE_RECORD -> {
+                hardwareBridge.launchCamera(com.example.grammar.CameraActionFacet.VOICE)
+            }
+            HomeGestureAction.FOCUS_SEARCH -> {
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_APPS -> {
+                onInputChanged(".u ")
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_FILES -> {
+                onInputChanged(".d ")
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_DOWNLOADS -> {
+                onInputChanged(".d.new download")
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_CONTACTS -> {
+                onInputChanged(".c ")
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_SETTINGS_EXPLORER -> {
+                onInputChanged(".b ")
+                _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+            }
+            HomeGestureAction.OPEN_STUDIO -> openStudio()
+            HomeGestureAction.HOME_MENU -> openHomeLongPressMenu()
+            HomeGestureAction.ADD_WIDGET -> openWidgetPicker()
+            HomeGestureAction.CHANGE_WALLPAPER -> openWallpaperSheet()
+            HomeGestureAction.TOGGLE_DARK_THEME -> {
+                val nextDark = _uiState.value.preferences.themeMode != ZarThemeMode.DARK
+                toggleHardwareAction(HardwareToggleId.DARK_THEME, nextDark, activity)
+            }
+            HomeGestureAction.CUSTOM_COMMAND -> {
+                val cmd = binding.customCommand.trim()
+                if (cmd.isNotBlank()) {
+                    executeRawCommand(cmd)
+                } else {
+                    showStatus("Özel komut atanmamış", isError = true)
+                }
+            }
+        }
+    }
+
+    fun expandNotificationShade() {
+        hardwareBridge.expandNotificationShade().onFailure {
+            showStatus("Bildirim paneli açılamadı", isError = true)
+        }
+    }
+
+    fun expandQuickSettings() {
+        hardwareBridge.expandQuickSettingsPanel().onFailure {
+            showStatus("Hızlı ayarlar açılamadı", isError = true)
+        }
+    }
+
+    fun openHomeLongPressMenu() {
+        _uiState.update { it.copy(showHomeLongPressMenu = true) }
+    }
+
+    fun dismissHomeLongPressMenu() {
+        _uiState.update { it.copy(showHomeLongPressMenu = false) }
+    }
+
+    fun openGestureEditor(trigger: HomeGestureTrigger) {
+        _uiState.update { it.copy(editingGestureTrigger = trigger) }
+    }
+
+    fun dismissGestureEditor() {
+        _uiState.update { it.copy(editingGestureTrigger = null) }
+    }
+
+    fun setGestureBinding(trigger: HomeGestureTrigger, binding: GestureBinding, activity: Activity? = null) {
+        viewModelScope.launch {
+            repository.preferencesStore.setGestureBinding(trigger, binding)
+            _uiState.update { it.copy(editingGestureTrigger = null) }
+            if (binding.action == HomeGestureAction.LOCK_SCREEN && !permissionManager.isLockScreenAdminActive()) {
+                requestCapability(ZarCapability.LOCK_SCREEN_ADMIN, activity)
+            }
+        }
+    }
+
+    fun resetGesturesToDefault() {
+        viewModelScope.launch {
+            repository.preferencesStore.resetGesturesToDefault()
+            showStatus("Tüm ana ekran hareketleri varsayılanlara sıfırlandı.")
+        }
+    }
+
+    // ---- Resizable Android AppWidgetHost Controls ----
+
+    fun openWidgetPicker() {
+        viewModelScope.launch {
+            val available = withContext(Dispatchers.Default) { widgetController.listAvailableWidgets() }
+            _uiState.update {
+                it.copy(
+                    showHomeLongPressMenu = false,
+                    showWidgetPickerSheet = true,
+                    availableWidgets = available
+                )
+            }
+        }
+    }
+
+    fun dismissWidgetPicker() {
+        _uiState.update { it.copy(showWidgetPickerSheet = false) }
+    }
+
+    fun requestAddWidget(info: AvailableWidgetInfo) {
+        val nextOrder = (_uiState.value.preferences.homeWidgets.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        _uiState.update { it.copy(showWidgetPickerSheet = false) }
+        when (val outcome = widgetController.allocateAndTryBind(
+            providerFlatName = info.providerFlatName,
+            label = info.widgetLabel,
+            defaultHeightDp = info.defaultHeightDp,
+            nextOrderIndex = nextOrder
+        )) {
+            is WidgetBindOutcome.BoundReady -> {
+                addWidgetEntry(outcome.entry)
+            }
+            is WidgetBindOutcome.NeedsBindPermission -> {
+                pendingWidgetPlacement = PendingWidgetPlacement(
+                    appWidgetId = outcome.appWidgetId,
+                    providerFlatName = info.providerFlatName,
+                    label = outcome.label,
+                    defaultHeightDp = outcome.defaultHeightDp
+                )
+                _events.tryEmit(ZarUiEvent.LaunchWidgetBind(outcome.appWidgetId, outcome.bindIntent))
+            }
+            is WidgetBindOutcome.NeedsConfigure -> {
+                pendingWidgetPlacement = PendingWidgetPlacement(
+                    appWidgetId = outcome.appWidgetId,
+                    providerFlatName = info.providerFlatName,
+                    label = outcome.label,
+                    defaultHeightDp = outcome.defaultHeightDp
+                )
+                _events.tryEmit(ZarUiEvent.LaunchWidgetConfigure(outcome.appWidgetId))
+            }
+            is WidgetBindOutcome.Failed -> {
+                showStatus(outcome.reason, isError = true)
+            }
+        }
+    }
+
+    fun onWidgetBindResult(resultCode: Int, appWidgetId: Int) {
+        val pending = pendingWidgetPlacement
+        if (resultCode != Activity.RESULT_OK || pending == null || pending.appWidgetId != appWidgetId) {
+            if (appWidgetId > 0) widgetController.deleteWidgetId(appWidgetId)
+            pendingWidgetPlacement = null
+            return
+        }
+        val providerInfo = widgetController.getProviderInfo(appWidgetId)
+        if (providerInfo?.configure != null) {
+            _events.tryEmit(ZarUiEvent.LaunchWidgetConfigure(appWidgetId))
+            return
+        }
+        finalizePendingWidget(pending)
+    }
+
+    fun onWidgetConfigureResult(resultCode: Int, appWidgetId: Int) {
+        val pending = pendingWidgetPlacement
+        if (resultCode != Activity.RESULT_OK || pending == null) {
+            if (appWidgetId > 0) widgetController.deleteWidgetId(appWidgetId)
+            pendingWidgetPlacement = null
+            return
+        }
+        finalizePendingWidget(pending)
+    }
+
+    private fun finalizePendingWidget(pending: PendingWidgetPlacement) {
+        val nextOrder = (_uiState.value.preferences.homeWidgets.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        pendingWidgetPlacement = null
+        addWidgetEntry(
+            HomeWidgetEntry(
+                appWidgetId = pending.appWidgetId,
+                providerFlatName = pending.providerFlatName,
+                label = pending.label,
+                heightDp = pending.defaultHeightDp,
+                fullWidth = true,
+                orderIndex = nextOrder
+            )
+        )
+    }
+
+    private fun addWidgetEntry(entry: HomeWidgetEntry) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.homeWidgets
+            repository.preferencesStore.setHomeWidgets(current + entry)
+            _uiState.update { it.copy(currentScreen = ZarScreen.HOME, isWidgetEditMode = true) }
+            showStatus("'${entry.label}' eklendi. Alt tutamaçtan boyutlandırabilirsiniz.")
+        }
+    }
+
+    fun toggleWidgetEditMode() {
+        _uiState.update { it.copy(isWidgetEditMode = !it.isWidgetEditMode, currentScreen = ZarScreen.HOME) }
+    }
+
+    fun exitWidgetEditMode() {
+        _uiState.update { it.copy(isWidgetEditMode = false) }
+    }
+
+    fun resizeHomeWidget(appWidgetId: Int, newHeightDp: Int) {
+        viewModelScope.launch {
+            val clamped = newHeightDp.coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, HomeWidgetEntry.MAX_HEIGHT_DP)
+            val updated = _uiState.value.preferences.homeWidgets.map {
+                if (it.appWidgetId == appWidgetId) it.copy(heightDp = clamped) else it
+            }
+            repository.preferencesStore.setHomeWidgets(updated)
+        }
+    }
+
+    fun toggleHomeWidgetWidth(appWidgetId: Int) {
+        viewModelScope.launch {
+            val updated = _uiState.value.preferences.homeWidgets.map {
+                if (it.appWidgetId == appWidgetId) it.copy(fullWidth = !it.fullWidth) else it
+            }
+            repository.preferencesStore.setHomeWidgets(updated)
+        }
+    }
+
+    fun moveHomeWidget(appWidgetId: Int, delta: Int) {
+        viewModelScope.launch {
+            val list = _uiState.value.preferences.homeWidgets.sortedBy { it.orderIndex }.toMutableList()
+            val idx = list.indexOfFirst { it.appWidgetId == appWidgetId }
+            val target = (idx + delta).coerceIn(0, list.lastIndex)
+            if (idx >= 0 && target != idx) {
+                val item = list.removeAt(idx)
+                list.add(target, item)
+                val reordered = list.mapIndexed { i, e -> e.copy(orderIndex = i) }
+                repository.preferencesStore.setHomeWidgets(reordered)
+            }
+        }
+    }
+
+    fun removeHomeWidget(appWidgetId: Int) {
+        viewModelScope.launch {
+            widgetController.deleteWidgetId(appWidgetId)
+            val remaining = _uiState.value.preferences.homeWidgets
+                .filterNot { it.appWidgetId == appWidgetId }
+                .mapIndexed { idx, e -> e.copy(orderIndex = idx) }
+            repository.preferencesStore.setHomeWidgets(remaining)
+            if (remaining.isEmpty()) {
+                _uiState.update { it.copy(isWidgetEditMode = false) }
+            }
+        }
+    }
+
+    // ---- Wallpaper Studio Controls ----
+
+    fun openWallpaperSheet() {
+        _uiState.update { it.copy(showHomeLongPressMenu = false, showWallpaperSheet = true) }
+    }
+
+    fun dismissWallpaperSheet() {
+        _uiState.update { it.copy(showWallpaperSheet = false) }
+    }
+
+    fun setWallpaperMode(mode: WallpaperMode) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.wallpaperConfig
+            repository.preferencesStore.setWallpaperConfig(current.copy(mode = mode))
+        }
+    }
+
+    fun setWallpaperPreset(preset: WallpaperPreset) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.wallpaperConfig
+            repository.preferencesStore.setWallpaperConfig(
+                current.copy(mode = WallpaperMode.PRESET_GRADIENT, preset = preset)
+            )
+        }
+    }
+
+    fun setWallpaperScrim(alpha: Float) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.wallpaperConfig
+            repository.preferencesStore.setWallpaperConfig(current.copy(scrimAlpha = alpha.coerceIn(0f, 0.72f)))
+        }
+    }
+
+    fun triggerPickWallpaperPhoto() {
+        _events.tryEmit(ZarUiEvent.LaunchWallpaperPhotoPicker)
+    }
+
+    fun onWallpaperPhotoPicked(uri: Uri) {
+        viewModelScope.launch {
+            wallpaperHelper.importPickedPhoto(uri).fold(
+                onSuccess = { path ->
+                    val current = _uiState.value.preferences.wallpaperConfig
+                    repository.preferencesStore.setWallpaperConfig(
+                        current.copy(mode = WallpaperMode.CUSTOM_PHOTO, customImagePath = path)
+                    )
+                    showStatus("Özel duvar kağıdı uygulandı.")
+                },
+                onFailure = { e ->
+                    showStatus("Fotoğraf yüklenemedi: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun applyWallpaperToSystem(target: SystemWallpaperTarget) {
+        val wp = _uiState.value.preferences.wallpaperConfig
+        viewModelScope.launch {
+            val result = when (wp.mode) {
+                WallpaperMode.CUSTOM_PHOTO -> {
+                    val path = wp.customImagePath
+                    if (path != null) wallpaperHelper.applyCustomPhotoAsSystemWallpaper(path, target)
+                    else Result.failure(IllegalStateException("Önce galeriden fotoğraf seçin"))
+                }
+                else -> wallpaperHelper.applyPresetAsSystemWallpaper(wp.preset, target)
+            }
+            result.fold(
+                onSuccess = { showStatus("Sistem duvar kağıdı güncellendi (${target.label}).") },
+                onFailure = { e -> showStatus("Duvar kağıdı uygulanamadı: ${e.localizedMessage}", isError = true) }
+            )
+        }
+    }
+
+    fun openSystemWallpaperChooser() {
+        runCatching {
+            getApplication<Application>().startActivity(wallpaperHelper.createSystemWallpaperChooserIntent())
+        }.onFailure {
+            showStatus("Sistem duvar kağıdı seçici açılamadı", isError = true)
+        }
+    }
+
+    // ---- Direct Local Storage / Download / Full SD Card Quick-Mount ----
+
+    fun openStorageMountSheet() {
+        viewModelScope.launch {
+            val hasAll = permissionManager.isAllFilesAccessGranted()
+            val options = withContext(Dispatchers.IO) { fileBridge.discoverQuickMountOptions() }
+            _uiState.update {
+                it.copy(
+                    showHomeLongPressMenu = false,
+                    showStorageMountSheet = true,
+                    hasAllFilesAccess = hasAll,
+                    storageMountOptions = options
+                )
+            }
+        }
+    }
+
+    fun dismissStorageMountSheet() {
+        _uiState.update { it.copy(showStorageMountSheet = false) }
+    }
+
+    fun mountLocalStorageOption(option: StorageMountOption) {
+        viewModelScope.launch {
+            val alreadyMounted = _uiState.value.mountedFolders.any { it.uri == option.mountUri }
+            if (alreadyMounted) {
+                repository.removeMountedFolder(option.mountUri)
+                showStatus("'${option.label}' listeden kaldırıldı.")
+            } else {
+                repository.addMountedFolder(option.mountUri, option.label)
+                showStatus("'${option.label}' doğrudan eklendi ve taranıyor.")
+            }
+        }
+    }
+
     fun triggerExportJson() {
         _events.tryEmit(ZarUiEvent.LaunchExportJsonPicker)
     }
@@ -2527,6 +2970,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         suggestionJob?.cancel()
         reindexJob?.cancel()
         creaturePreviewJob?.cancel()
+        widgetController.stopListening()
         wifiServer.destroy()
     }
 }
