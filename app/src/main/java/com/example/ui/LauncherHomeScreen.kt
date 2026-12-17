@@ -51,7 +51,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -101,6 +100,7 @@ import com.example.ui.components.OsCreatureRow
 import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
+import com.example.ui.components.ZarOutlinedTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -442,11 +442,12 @@ fun LauncherHomeScreen(
             onDismissRequest = viewModel::dismissCreateFolderDialog,
             title = { Text("Yeni Klasör") },
             text = {
-                OutlinedTextField(
+                ZarOutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
-                    label = { Text("Klasör adı") },
+                    labelText = "Klasör adı",
                     singleLine = true,
+                    onSubmit = { if (folderName.isNotBlank()) viewModel.confirmCreateSubfolder(folderName) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("create_folder_input")
@@ -482,11 +483,12 @@ fun LauncherHomeScreen(
                 )
             },
             text = {
-                OutlinedTextField(
+                ZarOutlinedTextField(
                     value = updatedName,
                     onValueChange = { updatedName = it },
-                    label = { Text("Yeni ad") },
+                    labelText = "Yeni ad",
                     singleLine = true,
+                    onSubmit = { if (updatedName.isNotBlank()) viewModel.confirmRenameTarget(updatedName) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("rename_target_input")

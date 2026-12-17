@@ -39,6 +39,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -76,6 +77,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -93,11 +95,12 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
         }
     }
 
-    // Lifecycle observer: manage AppWidgetHost listening (ON_START/ON_STOP) & permission re-audit (ON_RESUME)
-    DisposableEffect(lifecycleOwner, activity) {
+    // Lifecycle observer: manage AppWidgetHost listening (ON_START/ON_STOP), IME focus safety (ON_PAUSE), & permission re-audit (ON_RESUME)
+    DisposableEffect(lifecycleOwner, activity, focusManager) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.widgetController.startListening()
+                Lifecycle.Event.ON_PAUSE -> runCatching { focusManager.clearFocus(force = true) }
                 Lifecycle.Event.ON_STOP -> viewModel.widgetController.stopListening()
                 Lifecycle.Event.ON_RESUME -> if (activity != null) viewModel.onHostResumed(activity)
                 else -> Unit

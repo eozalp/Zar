@@ -39,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -74,6 +73,7 @@ import com.example.grammar.UserGrammarEngine
 import com.example.system.HomeGestureTrigger
 import com.example.system.ZarCapability
 import com.example.ui.components.PermissionCapabilityRow
+import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.ZarThemeMode
@@ -481,27 +481,28 @@ fun CommandStudioScreen(
                                 }
                             }
 
-                            OutlinedTextField(
+                            ZarOutlinedTextField(
                                 value = newTrigger,
                                 onValueChange = { newTrigger = it },
-                                label = { Text("Kural eki veya kısayol (örn. .film, .güvenli, gece)") },
+                                labelText = "Kural eki veya kısayol (örn. .film, .güvenli, gece)",
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("macro_trigger_input")
                             )
-                            OutlinedTextField(
+                            ZarOutlinedTextField(
                                 value = newExpansion,
                                 onValueChange = { newExpansion = it },
-                                label = { Text("Hedef gramer zinciri (örn. .vid.big.size veya .w Annem '\$*')") },
+                                labelText = "Hedef gramer zinciri (örn. .vid.big.size veya .w Annem '\$*')",
+                                singleLine = false,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("macro_expansion_input")
                             )
-                            OutlinedTextField(
+                            ZarOutlinedTextField(
                                 value = newDesc,
                                 onValueChange = { newDesc = it },
-                                label = { Text("Açıklama (isteğe bağlı)") },
+                                labelText = "Açıklama (isteğe bağlı)",
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

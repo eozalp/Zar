@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -264,10 +263,10 @@ fun GestureActionPickerSheet(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(action.title, style = MaterialTheme.typography.titleSmall)
-                                        OutlinedTextField(
+                                        ZarOutlinedTextField(
                                             value = customCmd,
                                             onValueChange = { customCmd = it },
-                                            label = { Text("Zar komutu (ör. .d.new.pdf veya .f.on)") },
+                                            labelText = "Zar komutu (ör. .d.new.pdf veya .f.on)",
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -361,10 +360,10 @@ fun WidgetPickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("Widget Ekle (${filtered.size})", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            ZarOutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Uygulama veya widget ara...") },
+                labelText = "Uygulama veya widget ara...",
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()

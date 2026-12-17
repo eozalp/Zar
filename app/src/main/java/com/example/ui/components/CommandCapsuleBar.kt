@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -36,19 +39,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -56,15 +64,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,31 +99,30 @@ fun CommandCapsuleBar(
     var isFocused by remember { mutableStateOf(false) }
     var swipeAccumulator by remember { mutableFloatStateOf(0f) }
 
-    // Track TextFieldValue so programmatic command-chain mutations (chip taps, ghost accept,
-    // help examples, clear) ALWAYS place the cursor at the very end of the chain, while manual
-    // user typing & IME composition stay uninterrupted.
-    var textFieldValueState by remember {
-        mutableStateOf(
-            TextFieldValue(
-                text = inputText,
-                selection = TextRange(inputText.length)
-            )
-        )
+    // Modern Compose 1.7 TextFieldState — completely avoids CoreTextField /
+    // LegacyCursorAnchorInfoController (fixes AOSP #343638941 NPE on Android 14/15).
+    val textFieldState = rememberTextFieldState(initialText = inputText)
+    val textScrollState = rememberScrollState()
+    val pendingDispatched = remember { ArrayDeque<String>() }
+    val latestInputText by rememberUpdatedState(inputText)
+    val latestOnInputChange by rememberUpdatedState(onInputChange)
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { typed ->
+            if (typed != latestInputText) {
+                if (pendingDispatched.size >= 12) pendingDispatched.removeFirst()
+                pendingDispatched.addLast(typed)
+                latestOnInputChange(typed)
+            }
+        }
     }
-    val syncedTextFieldValue = if (textFieldValueState.text != inputText) {
-        TextFieldValue(
-            text = inputText,
-            selection = TextRange(inputText.length),
-            composition = null
-        )
-    } else {
-        textFieldValueState
-    }
-    SideEffect {
-        if (textFieldValueState.text != syncedTextFieldValue.text ||
-            textFieldValueState.selection != syncedTextFieldValue.selection
-        ) {
-            textFieldValueState = syncedTextFieldValue
+
+    LaunchedEffect(inputText) {
+        val idx = pendingDispatched.indexOf(inputText)
+        if (idx >= 0) {
+            repeat(idx + 1) { pendingDispatched.removeFirst() }
+        } else if (textFieldState.text.toString() != inputText) {
+            textFieldState.setTextAndPlaceCursorAtEnd(inputText)
         }
     }
 
@@ -134,8 +136,10 @@ fun CommandCapsuleBar(
         )
     }
 
-    val syntaxTransformation = remember(zarColors, prediction.ghostSuffix) {
-        ZarCommandVisualTransformation(zarColors, prediction.ghostSuffix)
+    val liveText = textFieldState.text.toString()
+    val isCommandMode = liveText.startsWith(".")
+    val styledCommandText = remember(liveText, prediction.ghostSuffix, zarColors) {
+        buildSyntaxAnnotatedString(liveText, prediction.ghostSuffix, zarColors)
     }
 
     Column(
@@ -213,7 +217,7 @@ fun CommandCapsuleBar(
 
         // 3. Serene Floating Google-AI Capsule
         val capsuleShape = RoundedCornerShape(30.dp)
-        val borderModifier = if (isFocused && inputText.isNotEmpty()) {
+        val borderModifier = if (isFocused && liveText.isNotEmpty()) {
             Modifier.border(width = 1.5.dp, brush = focusBrush, shape = capsuleShape)
         } else {
             Modifier
@@ -227,7 +231,7 @@ fun CommandCapsuleBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(borderModifier)
-                .pointerInput(prediction.acceptCompletionText, inputText) {
+                .pointerInput(prediction.acceptCompletionText, liveText) {
                     detectHorizontalDragGestures(
                         onDragStart = { swipeAccumulator = 0f },
                         onHorizontalDrag = { _, dragAmount ->
@@ -241,7 +245,7 @@ fun CommandCapsuleBar(
                                     }
                                     runCatching { focusRequester.requestFocus() }
                                 }
-                                swipeAccumulator < -64f && inputText.isNotEmpty() -> {
+                                swipeAccumulator < -64f && liveText.isNotEmpty() -> {
                                     if (hapticEnabled) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
@@ -259,7 +263,7 @@ fun CommandCapsuleBar(
                     .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (inputText.startsWith(".")) {
+                if (isCommandMode) {
                     Text(
                         text = ".",
                         fontFamily = JetBrainsMonoFontFamily,
@@ -278,51 +282,59 @@ fun CommandCapsuleBar(
 
                 Spacer(Modifier.width(12.dp))
 
-                Box(
+                val sharedTextStyle = TextStyle(
+                    fontFamily = if (isCommandMode) JetBrainsMonoFontFamily else MaterialTheme.typography.bodyLarge.fontFamily,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                BasicTextField(
+                    state = textFieldState,
+                    scrollState = textScrollState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = sharedTextStyle.copy(color = Color.Transparent),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    onKeyboardAction = { onExecute() },
+                    decorator = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp)
+                                .clipToBounds(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (liveText.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.command_hint),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                // GPU-translated syntax-highlighted + ghost text layer synced to BasicTextField scrollState
+                                Text(
+                                    text = styledCommandText,
+                                    style = sharedTextStyle,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible,
+                                    modifier = Modifier.graphicsLayer {
+                                        translationX = -textScrollState.value.toFloat()
+                                    }
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (inputText.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.command_hint),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = syncedTextFieldValue,
-                        onValueChange = { newValue ->
-                            textFieldValueState = newValue
-                            if (newValue.text != inputText) {
-                                onInputChange(newValue.text)
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = if (inputText.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.bodyLarge.fontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        visualTransformation = syntaxTransformation,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(
-                            onGo = { onExecute() },
-                            onDone = { onExecute() },
-                            onSearch = { onExecute() }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { isFocused = it.isFocused }
-                            .testTag("command_input_field")
-                    )
-                }
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .testTag("command_input_field")
+                )
 
                 if (prediction.ghostSuffix.isNotEmpty() && prediction.acceptCompletionText != null) {
                     IconButton(
@@ -343,7 +355,7 @@ fun CommandCapsuleBar(
                     }
                 }
 
-                if (inputText.isEmpty()) {
+                if (liveText.isEmpty()) {
                     IconButton(
                         onClick = onOpenStudio,
                         modifier = Modifier.testTag("open_studio_button")
@@ -396,58 +408,48 @@ fun CommandCapsuleBar(
     }
 }
 
-private class ZarCommandVisualTransformation(
-    private val semantics: ZarSemanticColors,
-    private val ghostSuffix: String
-) : VisualTransformation {
-
-    override fun filter(text: AnnotatedString): TransformedText {
-        val raw = text.text
-        val tokenized = ZarTokenizer.tokenize(raw)
-        val styled = buildAnnotatedString {
-            append(raw)
-            var seenFirstDot = false
-            for (tok in tokenized.tokens) {
-                val start = tok.startIndex.coerceIn(0, raw.length)
-                val end = tok.endIndex.coerceIn(start, raw.length)
-                if (start >= end) continue
-                when (tok.kind) {
-                    RawTokenKind.DOT_TOKEN -> {
-                        val color = when {
-                            tok.normalized in PIPE_HIGHLIGHT_TOKENS -> semantics.pipeToken
-                            !seenFirstDot -> {
-                                seenFirstDot = true
-                                semantics.domainToken
-                            }
-                            else -> semantics.modifierToken
+private fun buildSyntaxAnnotatedString(
+    raw: String,
+    ghostSuffix: String,
+    semantics: ZarSemanticColors
+): AnnotatedString {
+    val tokenized = ZarTokenizer.tokenize(raw)
+    return buildAnnotatedString {
+        append(raw)
+        var seenFirstDot = false
+        for (tok in tokenized.tokens) {
+            val start = tok.startIndex.coerceIn(0, raw.length)
+            val end = tok.endIndex.coerceIn(start, raw.length)
+            if (start >= end) continue
+            when (tok.kind) {
+                RawTokenKind.DOT_TOKEN -> {
+                    val color = when {
+                        tok.normalized in PIPE_HIGHLIGHT_TOKENS -> semantics.pipeToken
+                        !seenFirstDot -> {
+                            seenFirstDot = true
+                            semantics.domainToken
                         }
-                        addStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold), start, end)
+                        else -> semantics.modifierToken
                     }
-                    RawTokenKind.PIPE_SEPARATOR, RawTokenKind.CHAIN_SEPARATOR -> {
-                        addStyle(SpanStyle(color = semantics.pipeToken, fontWeight = FontWeight.SemiBold), start, end)
-                    }
-                    RawTokenKind.QUOTED_TEXT -> {
-                        addStyle(SpanStyle(color = semantics.pipeToken), start, end)
-                    }
-                    RawTokenKind.GLOB_PATTERN -> {
-                        addStyle(SpanStyle(color = semantics.modifierToken, fontWeight = FontWeight.Medium), start, end)
-                    }
-                    RawTokenKind.WORD -> Unit
+                    addStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold), start, end)
                 }
-            }
-            if (ghostSuffix.isNotEmpty()) {
-                val ghostStart = raw.length
-                append(ghostSuffix)
-                addStyle(SpanStyle(color = semantics.ghostText), ghostStart, ghostStart + ghostSuffix.length)
+                RawTokenKind.PIPE_SEPARATOR, RawTokenKind.CHAIN_SEPARATOR -> {
+                    addStyle(SpanStyle(color = semantics.pipeToken, fontWeight = FontWeight.SemiBold), start, end)
+                }
+                RawTokenKind.QUOTED_TEXT -> {
+                    addStyle(SpanStyle(color = semantics.pipeToken), start, end)
+                }
+                RawTokenKind.GLOB_PATTERN -> {
+                    addStyle(SpanStyle(color = semantics.modifierToken, fontWeight = FontWeight.Medium), start, end)
+                }
+                RawTokenKind.WORD -> Unit
             }
         }
-
-        val originalLen = raw.length
-        val offsetMapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int = offset.coerceIn(0, originalLen)
-            override fun transformedToOriginal(offset: Int): Int = offset.coerceIn(0, originalLen)
+        if (ghostSuffix.isNotEmpty()) {
+            val ghostStart = raw.length
+            append(ghostSuffix)
+            addStyle(SpanStyle(color = semantics.ghostText), ghostStart, ghostStart + ghostSuffix.length)
         }
-        return TransformedText(styled, offsetMapping)
     }
 }
 
