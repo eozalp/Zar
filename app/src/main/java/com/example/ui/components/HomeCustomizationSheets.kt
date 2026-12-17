@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Swipe
@@ -132,8 +133,8 @@ fun HomeLongPressMenuSheet(
             if (hasWidgets) {
                 MenuActionCard(
                     icon = Icons.Default.Tune,
-                    title = if (isWidgetEditMode) "Widget Düzenlemeyi Bitir" else "Widget Boyutlandır & Düzenle",
-                    subtitle = "Sürükleyerek yükseklik, genişlik ve sırayı ayarla",
+                    title = if (isWidgetEditMode) "Widget Düzenlemeyi Bitir" else "Widget Boyutlandır & Çerçeve",
+                    subtitle = "Çerçevesiz / İnce / Kart seç, saat ayarları ve boyut",
                     tag = "home_menu_edit_widgets",
                     onClick = { onDismiss(); onToggleWidgetEditMode() }
                 )
@@ -141,7 +142,7 @@ fun HomeLongPressMenuSheet(
             MenuActionCard(
                 icon = Icons.Default.Widgets,
                 title = "Widget Ekle",
-                subtitle = "Yeniden boyutlandırılabilir Android widget seç",
+                subtitle = "Ayarlanabilir Saat widget'ı ve tüm Android widget'ları",
                 tag = "home_menu_add_widget",
                 isPrimary = true,
                 onClick = { onDismiss(); onAddWidget() }
@@ -388,8 +389,10 @@ fun WidgetPickerSheet(
                         Surface(
                             onClick = { onSelectWidget(info) },
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            color = if (info.isBuiltIn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(if (info.isBuiltIn) "widget_picker_builtin_clock" else "widget_picker_item")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -399,23 +402,32 @@ fun WidgetPickerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Widgets,
+                                    imageVector = if (info.isBuiltIn) Icons.Default.Schedule else Icons.Default.Widgets,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (info.isBuiltIn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = info.widgetLabel,
                                         style = MaterialTheme.typography.titleSmall,
+                                        color = if (info.isBuiltIn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${info.appLabel} · ${info.defaultHeightDp}dp" +
-                                            if (info.isResizable) " · Boyutlandırılabilir" else "",
+                                        text = if (info.isBuiltIn) {
+                                            "Zar Yerleşik · Tarih, pil, saniye, hiza ve boyut ayarlanabilir"
+                                        } else {
+                                            "${info.appLabel} · ${info.defaultHeightDp}dp" +
+                                                if (info.isResizable) " · Boyutlandırılabilir" else ""
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (info.isBuiltIn) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -423,7 +435,7 @@ fun WidgetPickerSheet(
                                 Icon(
                                     Icons.Default.Add,
                                     contentDescription = "Ekle",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (info.isBuiltIn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

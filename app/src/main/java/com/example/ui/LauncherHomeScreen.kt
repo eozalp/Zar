@@ -1,16 +1,13 @@
 package com.example.ui
 
+import android.app.Activity
 import android.graphics.BitmapFactory
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,8 +36,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
@@ -52,20 +51,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import android.app.Activity
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,14 +78,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.grammar.CommandDomain
 import com.example.system.CapabilityGrantState
@@ -102,7 +90,9 @@ import com.example.system.ZarCapability
 import com.example.ui.components.CalculatorLiveCard
 import com.example.ui.components.CommandCapsuleBar
 import com.example.ui.components.ContactCommandRow
-import com.example.ui.components.GestureFileRow
+import com.example.ui.components.FolderNavigationBar
+import com.example.ui.components.GraduatedFileRow
+import com.example.ui.components.GraduatedFolderRow
 import com.example.ui.components.HomeLongPressMenuSheet
 import com.example.ui.components.HomeWidgetSection
 import com.example.ui.components.InlineFeedbackCardView
@@ -114,9 +104,6 @@ import com.example.ui.components.WifiShareLiveCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,6 +113,10 @@ fun LauncherHomeScreen(
     focusRequester: FocusRequester,
     viewModel: ZarViewModel
 ) {
+    BackHandler(enabled = state.folderStack.isNotEmpty()) {
+        viewModel.navigateFolderUp()
+    }
+
     val isZeroState = state.inputText.isBlank() &&
         state.feedbackCard == null &&
         !state.wifiSession.isRunning
@@ -233,29 +224,44 @@ fun LauncherHomeScreen(
                         .padding(horizontal = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(32.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.4f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        SereneClockHero(
-                            batteryPercent = batteryPercent,
-                            onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
-                            onStatusClick = { viewModel.executeRawCommand(".k.durum") }
-                        )
+                    if (state.preferences.homeWidgets.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.42f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 20.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            HomeWidgetSection(
+                                widgets = state.preferences.homeWidgets,
+                                widgetController = viewModel.widgetController,
+                                batteryPercent = batteryPercent,
+                                onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
+                                isEditMode = state.isWidgetEditMode,
+                                onExitEditMode = viewModel::exitWidgetEditMode,
+                                onAddWidgetClick = viewModel::openWidgetPicker,
+                                onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
+                                onResizeWidget = viewModel::resizeHomeWidget,
+                                onToggleWidth = viewModel::toggleHomeWidgetWidth,
+                                onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
+                                onUpdateClockConfig = viewModel::updateClockWidgetConfig,
+                                onMoveWidget = viewModel::moveHomeWidget,
+                                onRemoveWidget = viewModel::removeHomeWidget
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier
-                            .weight(0.6f)
+                            .weight(if (state.preferences.homeWidgets.isNotEmpty()) 0.58f else 1f)
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.Bottom
                     ) {
                         ActiveContentArea(
                             state = state,
                             isZeroState = isZeroState,
-                            showCenterClock = false,
+                            showWidgetsInline = false,
                             viewModel = viewModel,
                             focusRequester = focusRequester,
                             modifier = Modifier.weight(1f)
@@ -281,11 +287,11 @@ fun LauncherHomeScreen(
                         .widthIn(max = 600.dp)
                         .align(Alignment.Center)
                 ) {
-                    // Pure open top canvas — Studio trigger now lives inside the bottom thumb capsule!
+                    // Pure open top canvas — optional widgets (including configurable Clock) live here when added
                     ActiveContentArea(
                         state = state,
                         isZeroState = isZeroState,
-                        showCenterClock = true,
+                        showWidgetsInline = true,
                         viewModel = viewModel,
                         focusRequester = focusRequester,
                         modifier = Modifier.weight(1f)
@@ -356,6 +362,8 @@ fun LauncherHomeScreen(
             onPreview = { viewModel.openFilePreview(file) },
             onWifiServe = { viewModel.serveSingleFileWifi(file) },
             onShare = { viewModel.dismissFileHoldMenu(); viewModel.shareFile(file) },
+            onCopy = { viewModel.dismissFileHoldMenu(); viewModel.copyFileToBuffer(file) },
+            onRename = { viewModel.openRenameFileDialog(file) },
             onMove = { viewModel.requestMoveFile(file) },
             onOpenExternal = { viewModel.dismissFileHoldMenu(); viewModel.openFileExternal(file) },
             onDelete = { viewModel.requestDeleteFile(file) }
@@ -426,103 +434,75 @@ fun LauncherHomeScreen(
             dismissButton = { TextButton(onClick = viewModel::dismissDeleteDialog) { Text("İptal") } }
         )
     }
-}
 
-@Composable
-private fun SereneClockHero(
-    batteryPercent: Int?,
-    onDarkWallpaper: Boolean = false,
-    onStatusClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    // Zero-polling clock: relies solely on Android's system ACTION_TIME_TICK broadcast
-    // while the launcher is visible (ON_START -> ON_STOP), waking 0 times in background
-    // and keeping clock recompositions strictly isolated to this tiny composable.
-    DisposableEffect(context, lifecycleOwner) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                nowMillis = System.currentTimeMillis()
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
-        }
-        var registered = false
-
-        fun registerSafe() {
-            if (!registered) {
-                runCatching {
-                    ContextCompat.registerReceiver(
-                        context,
-                        receiver,
-                        filter,
-                        ContextCompat.RECEIVER_NOT_EXPORTED
-                    )
-                    registered = true
+    // Create Subfolder Dialog (inside active folder)
+    if (state.showCreateFolderDialog) {
+        var folderName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCreateFolderDialog,
+            title = { Text("Yeni Klasör") },
+            text = {
+                OutlinedTextField(
+                    value = folderName,
+                    onValueChange = { folderName = it },
+                    label = { Text("Klasör adı") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_folder_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { if (folderName.isNotBlank()) viewModel.confirmCreateSubfolder(folderName) },
+                    enabled = folderName.isNotBlank()
+                ) {
+                    Text("Oluştur")
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissCreateFolderDialog) { Text("İptal") }
             }
-            nowMillis = System.currentTimeMillis()
-        }
-
-        fun unregisterSafe() {
-            if (registered) {
-                runCatching { context.unregisterReceiver(receiver) }
-                registered = false
-            }
-        }
-
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> registerSafe()
-                Lifecycle.Event.ON_STOP -> unregisterSafe()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            registerSafe()
-        }
-
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            unregisterSafe()
-        }
+        )
     }
 
-    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val dateFormatter = remember { SimpleDateFormat("d MMMM EEEE", Locale.forLanguageTag("tr")) }
-    val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
-    val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)) }
-    val batterySuffix = batteryPercent?.let { " · %$it" }.orEmpty()
-
-    Column(
-        modifier = modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onStatusClick
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = timeText,
-            fontSize = 64.sp,
-            lineHeight = 68.sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = (-2.0).sp,
-            color = if (onDarkWallpaper) Color.White else MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "$dateText$batterySuffix",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (onDarkWallpaper) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+    // Rename File or Folder Dialog
+    state.renameDialogTarget?.let { target ->
+        val initialName = when (target) {
+            is RenameDialogTarget.FileTarget -> target.file.name
+            is RenameDialogTarget.FolderTarget -> target.folder.name
+        }
+        var updatedName by remember(target) { mutableStateOf(initialName) }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissRenameDialog,
+            title = {
+                Text(
+                    if (target is RenameDialogTarget.FolderTarget) "Klasörü Yeniden Adlandır"
+                    else "Dosyayı Yeniden Adlandır"
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = updatedName,
+                    onValueChange = { updatedName = it },
+                    label = { Text("Yeni ad") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_target_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { if (updatedName.isNotBlank()) viewModel.confirmRenameTarget(updatedName) },
+                    enabled = updatedName.isNotBlank() && updatedName.trim() != initialName
+                ) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissRenameDialog) { Text("İptal") }
+            }
         )
     }
 }
@@ -531,7 +511,7 @@ private fun SereneClockHero(
 private fun ActiveContentArea(
     state: ZarUiState,
     isZeroState: Boolean,
-    showCenterClock: Boolean,
+    showWidgetsInline: Boolean,
     viewModel: ZarViewModel,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
@@ -627,16 +607,8 @@ private fun ActiveContentArea(
                 },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (widgets.isEmpty()) {
+            if (widgets.isEmpty() || !showWidgetsInline) {
                 Spacer(Modifier.weight(1f))
-                if (showCenterClock) {
-                    SereneClockHero(
-                        batteryPercent = state.telemetry?.batteryPercent,
-                        onDarkWallpaper = hasWallpaperBackdrop,
-                        onStatusClick = { viewModel.executeRawCommand(".k.durum") }
-                    )
-                }
-                Spacer(Modifier.weight(1.3f))
             } else {
                 Column(
                     modifier = Modifier
@@ -645,23 +617,21 @@ private fun ActiveContentArea(
                         .verticalScroll(rememberScrollState())
                         .padding(top = 18.dp, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (showCenterClock) {
-                        SereneClockHero(
-                            batteryPercent = state.telemetry?.batteryPercent,
-                            onDarkWallpaper = hasWallpaperBackdrop,
-                            onStatusClick = { viewModel.executeRawCommand(".k.durum") }
-                        )
-                    }
                     HomeWidgetSection(
                         widgets = widgets,
                         widgetController = viewModel.widgetController,
+                        batteryPercent = state.telemetry?.batteryPercent,
+                        onDarkWallpaper = hasWallpaperBackdrop,
                         isEditMode = state.isWidgetEditMode,
                         onExitEditMode = viewModel::exitWidgetEditMode,
                         onAddWidgetClick = viewModel::openWidgetPicker,
+                        onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
                         onResizeWidget = viewModel::resizeHomeWidget,
                         onToggleWidth = viewModel::toggleHomeWidgetWidth,
+                        onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
+                        onUpdateClockConfig = viewModel::updateClockWidgetConfig,
                         onMoveWidget = viewModel::moveHomeWidget,
                         onRemoveWidget = viewModel::removeHomeWidget
                     )
@@ -707,8 +677,10 @@ private fun ActiveContentArea(
 
     LaunchedEffect(
         state.inputText,
+        state.folderStack.size,
         state.smartContext?.title,
         state.universalMatches.firstOrNull()?.id,
+        state.folderMatches.firstOrNull()?.id,
         state.fileMatches.firstOrNull()?.documentUri,
         state.contactActionMatches.firstOrNull()?.id,
         state.osCreatureMatches.firstOrNull()?.id
@@ -934,17 +906,72 @@ private fun ActiveContentArea(
                     }
                 }
             } else {
+                // Thumb-zone Folder Navigation Bar (Back + Breadcrumbs + New Folder + Wi-Fi + Paste)
+                if (state.folderStack.isNotEmpty()) {
+                    item(key = "folder_nav_bar_item") {
+                        FolderNavigationBar(
+                            folderStack = state.folderStack,
+                            copiedItemLabel = state.copiedItemLabel,
+                            onNavigateBack = viewModel::navigateFolderUp,
+                            onJumpToIndex = viewModel::jumpToFolderBreadcrumb,
+                            onExitToRoot = viewModel::exitFolderNavigation,
+                            onPasteCopied = viewModel::pasteCopiedIntoCurrentFolder,
+                            onClearCopied = viewModel::clearCopiedBuffer,
+                            onCreateSubfolder = viewModel::openCreateFolderDialog,
+                            onServeCurrentFolderWifi = viewModel::serveCurrentFolderWifi
+                        )
+                    }
+                }
+
+                // Folders right near thumb (tap to browse inside & keep typing below to filter/search)
+                if (state.folderMatches.isNotEmpty()) {
+                    itemsIndexed(state.folderMatches, key = { _, folder -> "dir_${folder.id}" }) { _, folder ->
+                        GraduatedFolderRow(
+                            folder = folder,
+                            isSelected = false,
+                            hapticEnabled = state.preferences.hapticFeedback,
+                            onTapEnter = { viewModel.enterFolder(folder) },
+                            onActionShare = { viewModel.shareFolder(folder) },
+                            onActionCopy = { viewModel.copyFolderToBuffer(folder) },
+                            onActionWifiServe = { viewModel.serveFolderWifi(folder) },
+                            onActionRename = { viewModel.openRenameFolderDialog(folder) },
+                            onConfirmedDelete = { viewModel.deleteFolderDirectly(folder) }
+                        )
+                    }
+                }
+
+                // Files with 5-stage graduated left-swipe (Paylaş -> Kopyala -> Wi-Fi -> Taşı/Ad -> Sil with small-icon confirm)
                 itemsIndexed(state.fileMatches, key = { _, f -> f.documentUri.toString() }) { idx, file ->
-                    GestureFileRow(
+                    GraduatedFileRow(
                         file = file,
                         isSelected = idx == state.selectedIndex,
                         hapticEnabled = state.preferences.hapticFeedback,
                         onTapPreview = { viewModel.openFilePreview(file) },
                         onDoubleTapOpen = { viewModel.openFileExternal(file) },
                         onLongPressMenu = { viewModel.openFileHoldMenu(file) },
-                        onSwipeShare = { viewModel.shareFile(file) },
-                        onSwipeDelete = { viewModel.requestDeleteFile(file) }
+                        onActionShare = { viewModel.shareFile(file) },
+                        onActionCopy = { viewModel.copyFileToBuffer(file) },
+                        onActionWifiServe = { viewModel.serveSingleFileWifi(file) },
+                        onActionMoveOrRename = { viewModel.openFileHoldMenu(file) },
+                        onConfirmedDelete = { viewModel.deleteFileDirectly(file) }
                     )
+                }
+
+                if (state.folderStack.isNotEmpty() && state.folderMatches.isEmpty() && state.fileMatches.isEmpty() && !state.isIndexingFiles) {
+                    item(key = "empty_folder_hint") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Bu klasörde eşleşen dosya veya alt klasör yok.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                            )
+                        }
+                    }
                 }
 
                 item(key = "file_bar") {
@@ -955,8 +982,13 @@ private fun ActiveContentArea(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val summary = when {
+                            state.isIndexingFiles -> "Taranıyor..."
+                            state.folderMatches.isNotEmpty() -> "${state.folderMatches.size} klasör · ${state.fileMatches.size} dosya"
+                            else -> "${state.fileMatches.size} dosya"
+                        }
                         Text(
-                            text = if (state.isIndexingFiles) "Taranıyor..." else "${state.fileMatches.size} dosya",
+                            text = summary,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1058,6 +1090,8 @@ private fun FileHoldActionSheet(
     onPreview: () -> Unit,
     onWifiServe: () -> Unit,
     onShare: () -> Unit,
+    onCopy: () -> Unit,
+    onRename: () -> Unit,
     onMove: () -> Unit,
     onOpenExternal: () -> Unit,
     onDelete: () -> Unit
@@ -1089,9 +1123,11 @@ private fun FileHoldActionSheet(
             // Destructive & secondary actions higher up (prevent accidental taps),
             // primary frequent actions at the BOTTOM closest to thumb!
             HoldActionRow(Icons.Default.DeleteOutline, "Sil", tint = MaterialTheme.colorScheme.error, onClick = onDelete)
+            HoldActionRow(Icons.Default.Edit, "Yeniden Adlandır", onClick = onRename)
             if (hasMountedFolders) {
                 HoldActionRow(Icons.Default.DriveFileMove, "Taşı", onClick = onMove)
             }
+            HoldActionRow(Icons.Default.ContentCopy, "Kopyala", onClick = onCopy)
             HoldActionRow(Icons.AutoMirrored.Filled.OpenInNew, "Dış Uygulamada Aç", onClick = onOpenExternal)
             HoldActionRow(Icons.Default.Share, "Paylaş", onClick = onShare)
             HoldActionRow(Icons.Default.WifiTethering, "Wi-Fi HTTPS ile Paylaş (QR)", tint = MaterialTheme.colorScheme.primary, onClick = onWifiServe)

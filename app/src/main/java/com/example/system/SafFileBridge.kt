@@ -706,6 +706,383 @@ class SafFileBridge(private val context: Context) {
         }
     }
 
+    // ---- Folder Navigation, In-Folder Listing & Folder CRUD ----
+
+    suspend fun listRootFolders(
+        mountedFolders: List<MountedFolderEntity>,
+        hasAllFilesAccess: Boolean
+    ): List<FolderEntry> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<FolderEntry>()
+        val seenIds = HashSet<String>()
+
+        if (hasAllFilesAccess) {
+            for (opt in discoverQuickMountOptions()) {
+                val dir = File(opt.path)
+                if (!dir.exists() || !dir.isDirectory || !dir.canRead()) continue
+                val id = "local:${dir.absolutePath}"
+                if (!seenIds.add(id)) continue
+                val count = runCatching { dir.listFiles()?.count { !it.name.startsWith(".") } ?: 0 }.getOrDefault(0)
+                result.add(
+                    FolderEntry(
+                        id = id,
+                        name = opt.label,
+                        normalizedName = ZarTokenizer.normalize(opt.label),
+                        localPath = dir.absolutePath,
+                        treeUri = null,
+                        documentId = null,
+                        itemCount = count,
+                        lastModified = dir.lastModified(),
+                        isRemovableSd = opt.isRemovableSd,
+                        subtitle = opt.subtitle
+                    )
+                )
+            }
+        }
+
+        for (mounted in mountedFolders) {
+            val localPath = localPathFromMountUri(mounted.uri)
+            if (localPath != null) {
+                if (!hasAllFilesAccess) continue
+                val dir = File(localPath)
+                if (!dir.exists() || !dir.isDirectory || !dir.canRead()) continue
+                val id = "local:${dir.absolutePath}"
+                if (!seenIds.add(id)) continue
+                val count = runCatching { dir.listFiles()?.count { !it.name.startsWith(".") } ?: 0 }.getOrDefault(0)
+                result.add(
+                    FolderEntry(
+                        id = id,
+                        name = mounted.label,
+                        normalizedName = ZarTokenizer.normalize(mounted.label),
+                        localPath = dir.absolutePath,
+                        treeUri = null,
+                        documentId = null,
+                        itemCount = count,
+                        lastModified = dir.lastModified(),
+                        isRemovableSd = !dir.absolutePath.startsWith("/storage/emulated"),
+                        subtitle = dir.absolutePath
+                    )
+                )
+            } else {
+                val treeUri = runCatching { Uri.parse(mounted.uri) }.getOrNull() ?: continue
+                val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: continue
+                val id = "saf:${treeUri}:$docId"
+                if (!seenIds.add(id)) continue
+                result.add(
+                    FolderEntry(
+                        id = id,
+                        name = mounted.label,
+                        normalizedName = ZarTokenizer.normalize(mounted.label),
+                        localPath = null,
+                        treeUri = treeUri,
+                        documentId = docId,
+                        itemCount = -1,
+                        lastModified = System.currentTimeMillis(),
+                        isRemovableSd = false,
+                        subtitle = "Bağlı Klasör (SAF)"
+                    )
+                )
+            }
+        }
+        result
+    }
+
+    suspend fun listFolderContents(folder: FolderEntry): Pair<List<FolderEntry>, List<SafFileItem>> =
+        withContext(Dispatchers.IO) {
+            val subFolders = mutableListOf<FolderEntry>()
+            val files = mutableListOf<SafFileItem>()
+
+            if (folder.localPath != null) {
+                val dir = File(folder.localPath)
+                val children = runCatching { dir.listFiles() }.getOrNull().orEmpty()
+                for (child in children) {
+                    val name = child.name
+                    if (name.isBlank() || name.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        if (name in skippedDirs || !child.canRead()) continue
+                        val count = runCatching { child.listFiles()?.count { !it.name.startsWith(".") } ?: 0 }.getOrDefault(0)
+                        subFolders.add(
+                            FolderEntry(
+                                id = "local:${child.absolutePath}",
+                                name = name,
+                                normalizedName = ZarTokenizer.normalize(name),
+                                localPath = child.absolutePath,
+                                treeUri = null,
+                                documentId = null,
+                                itemCount = count,
+                                lastModified = child.lastModified(),
+                                isRemovableSd = folder.isRemovableSd,
+                                subtitle = "$count öğe"
+                            )
+                        )
+                    } else if (child.isFile) {
+                        val absPath = child.absolutePath
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        val mime = guessMimeFromExtension(ext)
+                        files.add(
+                            SafFileItem(
+                                documentId = absPath,
+                                treeUri = Uri.fromFile(dir),
+                                documentUri = toShareableUri(child),
+                                name = name,
+                                normalizedName = ZarTokenizer.normalize(name),
+                                mimeType = mime,
+                                sizeBytes = child.length(),
+                                lastModified = child.lastModified(),
+                                folderLabel = folder.name,
+                                extension = ext,
+                                category = categorize(mime, ext),
+                                localPath = absPath
+                            )
+                        )
+                    }
+                }
+            } else if (folder.treeUri != null && folder.documentId != null) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(folder.treeUri, folder.documentId)
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                )
+                runCatching {
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                        while (cursor.moveToNext()) {
+                            val docId = if (idIdx >= 0) cursor.getString(idIdx) ?: continue else continue
+                            val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                            if (name.isBlank() || name.startsWith(".")) continue
+                            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                            val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                            val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                subFolders.add(
+                                    FolderEntry(
+                                        id = "saf:${folder.treeUri}:$docId",
+                                        name = name,
+                                        normalizedName = ZarTokenizer.normalize(name),
+                                        localPath = null,
+                                        treeUri = folder.treeUri,
+                                        documentId = docId,
+                                        itemCount = -1,
+                                        lastModified = modified,
+                                        isRemovableSd = false,
+                                        subtitle = "Klasör"
+                                    )
+                                )
+                            } else {
+                                val ext = name.substringAfterLast('.', "").lowercase()
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(folder.treeUri, docId)
+                                files.add(
+                                    SafFileItem(
+                                        documentId = docId,
+                                        treeUri = folder.treeUri,
+                                        documentUri = docUri,
+                                        name = name,
+                                        normalizedName = ZarTokenizer.normalize(name),
+                                        mimeType = mime.ifBlank { guessMimeFromExtension(ext) },
+                                        sizeBytes = size,
+                                        lastModified = modified,
+                                        folderLabel = folder.name,
+                                        extension = ext,
+                                        category = categorize(mime, ext)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            subFolders.sortBy { it.normalizedName }
+            files.sortByDescending { it.lastModified }
+            subFolders to files
+        }
+
+    suspend fun collectFilesInFolder(folder: FolderEntry, maxFiles: Int = 500): List<SafFileItem> =
+        withContext(Dispatchers.IO) {
+            val out = mutableListOf<SafFileItem>()
+            val seen = HashSet<String>()
+            if (folder.localPath != null) {
+                val dir = File(folder.localPath)
+                if (dir.exists() && dir.isDirectory && dir.canRead()) {
+                    traverseLocalBfs(dir, folder.name, maxDepth = 4, maxItems = maxFiles, out = out, seenKeys = seen)
+                }
+            } else if (folder.treeUri != null && folder.documentId != null) {
+                traverseDirectory(folder.treeUri, folder.documentId, folder.name, 0, 3, maxFiles, out, seen)
+            }
+            out
+        }
+
+    fun filterAndSortFolders(folders: List<FolderEntry>, intent: CommutativeIntent): List<FolderEntry> {
+        var seq = folders.asSequence()
+        val queryWords = intent.freeWords.map { ZarTokenizer.normalize(it) }.filter { it.isNotBlank() }
+        if (queryWords.isNotEmpty()) {
+            seq = seq.filter { f ->
+                queryWords.all { q -> f.normalizedName.contains(q) || ZarTokenizer.normalize(f.subtitle).contains(q) }
+            }
+        }
+        val list = seq.toList()
+        return when (intent.sort) {
+            SortFacet.AZ -> list.sortedBy { it.normalizedName }
+            SortFacet.ZA -> list.sortedByDescending { it.normalizedName }
+            SortFacet.NEWEST -> list.sortedByDescending { it.lastModified }
+            SortFacet.OLDEST -> list.sortedBy { it.lastModified }
+            else -> list.sortedBy { it.normalizedName }
+        }
+    }
+
+    suspend fun createSubfolder(parent: FolderEntry, folderName: String): Result<FolderEntry> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val clean = folderName.trim()
+                require(clean.isNotBlank()) { "Klasör adı boş olamaz" }
+                if (parent.localPath != null) {
+                    val created = File(parent.localPath, clean)
+                    if (!created.exists() && !created.mkdirs()) error("Klasör oluşturulamadı")
+                    FolderEntry(
+                        id = "local:${created.absolutePath}",
+                        name = created.name,
+                        normalizedName = ZarTokenizer.normalize(created.name),
+                        localPath = created.absolutePath,
+                        treeUri = null,
+                        documentId = null,
+                        itemCount = 0,
+                        lastModified = created.lastModified(),
+                        isRemovableSd = parent.isRemovableSd,
+                        subtitle = "0 öğe"
+                    )
+                } else if (parent.treeUri != null && parent.documentId != null) {
+                    val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parent.treeUri, parent.documentId)
+                    val createdUri = DocumentsContract.createDocument(
+                        context.contentResolver,
+                        parentDocUri,
+                        DocumentsContract.Document.MIME_TYPE_DIR,
+                        clean
+                    ) ?: error("Klasör oluşturulamadı")
+                    val createdDocId = DocumentsContract.getDocumentId(createdUri)
+                    FolderEntry(
+                        id = "saf:${parent.treeUri}:$createdDocId",
+                        name = clean,
+                        normalizedName = ZarTokenizer.normalize(clean),
+                        localPath = null,
+                        treeUri = parent.treeUri,
+                        documentId = createdDocId,
+                        itemCount = 0,
+                        lastModified = System.currentTimeMillis(),
+                        isRemovableSd = false,
+                        subtitle = "Klasör"
+                    )
+                } else {
+                    error("Bu konumda yeni klasör oluşturulamıyor")
+                }
+            }
+        }
+
+    suspend fun copyFileIntoFolder(file: SafFileItem, targetFolder: FolderEntry): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (targetFolder.localPath != null) {
+                    val destDir = File(targetFolder.localPath)
+                    if (!destDir.exists() || !destDir.isDirectory) error("Hedef klasör bulunamadı")
+                    val destFile = uniqueFileInDir(destDir, file.name)
+                    val sourceStream = if (file.localPath != null) File(file.localPath).inputStream()
+                    else context.contentResolver.openInputStream(file.documentUri)
+                    sourceStream?.use { input ->
+                        destFile.outputStream().use { output -> input.copyTo(output); output.flush() }
+                    } ?: error("Kaynak dosya okunamadı")
+                } else if (targetFolder.treeUri != null && targetFolder.documentId != null) {
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(targetFolder.treeUri, targetFolder.documentId)
+                    val createdUri = DocumentsContract.createDocument(
+                        context.contentResolver,
+                        parentUri,
+                        file.mimeType,
+                        file.name
+                    ) ?: error("Hedef dosya oluşturulamadı")
+                    val sourceStream = if (file.localPath != null) File(file.localPath).inputStream()
+                    else context.contentResolver.openInputStream(file.documentUri)
+                    sourceStream?.use { input ->
+                        context.contentResolver.openOutputStream(createdUri)?.use { output ->
+                            input.copyTo(output)
+                            output.flush()
+                        } ?: error("Hedef dosyaya yazılamadı")
+                    } ?: error("Kaynak dosya okunamadı")
+                } else {
+                    error("Geçersiz hedef klasör")
+                }
+                Unit
+            }
+        }
+
+    suspend fun copyFolderIntoFolder(source: FolderEntry, targetParent: FolderEntry): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val srcPath = source.localPath ?: error("Yalnızca yerel klasörler kopyalanabilir")
+                val dstParentPath = targetParent.localPath ?: error("Hedef yerel klasör olmalı")
+                val srcDir = File(srcPath)
+                val dstDir = uniqueFileInDir(File(dstParentPath), srcDir.name)
+                if (dstDir.canonicalPath.startsWith(srcDir.canonicalPath)) {
+                    error("Klasör kendi içine kopyalanamaz")
+                }
+                srcDir.copyRecursively(dstDir, overwrite = false)
+                Unit
+            }
+        }
+
+    suspend fun renameFolder(folder: FolderEntry, newName: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val clean = newName.trim()
+                require(clean.isNotBlank()) { "Yeni klasör adı boş olamaz" }
+                if (folder.localPath != null) {
+                    val src = File(folder.localPath)
+                    val dst = File(src.parentFile, clean)
+                    if (!src.renameTo(dst)) error("Klasör yeniden adlandırılamadı")
+                } else if (folder.treeUri != null && folder.documentId != null) {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(folder.treeUri, folder.documentId)
+                    DocumentsContract.renameDocument(context.contentResolver, docUri, clean)
+                        ?: error("Klasör yeniden adlandırılamadı")
+                } else {
+                    error("Klasör yeniden adlandırılamadı")
+                }
+                Unit
+            }
+        }
+
+    suspend fun deleteFolder(folder: FolderEntry): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (folder.localPath != null) {
+                    File(folder.localPath).deleteRecursively()
+                } else if (folder.treeUri != null && folder.documentId != null) {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(folder.treeUri, folder.documentId)
+                    DocumentsContract.deleteDocument(context.contentResolver, docUri)
+                } else {
+                    false
+                }
+            }
+        }
+
+    private fun uniqueFileInDir(dir: File, originalName: String): File {
+        var candidate = File(dir, originalName)
+        if (!candidate.exists()) return candidate
+        val dot = originalName.lastIndexOf('.')
+        val stem = if (dot > 0) originalName.substring(0, dot) else originalName
+        val ext = if (dot > 0) originalName.substring(dot) else ""
+        var index = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$stem ($index)$ext")
+            index++
+        }
+        return candidate
+    }
+
     companion object {
         const val LOCAL_URI_PREFIX = "local:"
 
@@ -746,3 +1123,17 @@ class SafFileBridge(private val context: Context) {
         }
     }
 }
+
+@Immutable
+data class FolderEntry(
+    val id: String,
+    val name: String,
+    val normalizedName: String,
+    val localPath: String?,
+    val treeUri: Uri?,
+    val documentId: String?,
+    val itemCount: Int,
+    val lastModified: Long,
+    val isRemovableSd: Boolean = false,
+    val subtitle: String = ""
+)

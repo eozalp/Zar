@@ -645,5 +645,54 @@ class CommutativeGrammarTest {
         assertEquals(CommandDomain.VOLUME, volPanel.domain)
         assertEquals(com.example.grammar.VolumeActionFacet.PANEL, volPanel.volumeAction)
     }
+
+    @Test
+    fun `builtin clock widget config and borderless thin card frame styles roundtrip cleanly`() {
+        val clock = com.example.system.HomeWidgetEntry.createBuiltInClock(orderIndex = 0).copy(
+            frameStyle = com.example.system.WidgetFrameStyle.THIN,
+            clockConfig = com.example.system.ClockWidgetConfig(
+                showDate = true,
+                showBattery = false,
+                showSeconds = true,
+                alignment = com.example.system.ClockAlignment.START,
+                fontScale = 1.25f
+            )
+        )
+        assertTrue(clock.isBuiltInClock)
+        assertEquals(com.example.system.WidgetFrameStyle.CARD, clock.frameStyle.next())
+        assertEquals(com.example.system.WidgetFrameStyle.NONE, clock.frameStyle.next().next())
+
+        val restored = com.example.system.HomeWidgetEntry.decodeList(
+            com.example.system.HomeWidgetEntry.encodeList(listOf(clock))
+        ).single()
+
+        assertTrue(restored.isBuiltInClock)
+        assertEquals(com.example.system.WidgetFrameStyle.THIN, restored.frameStyle)
+        assertTrue(restored.clockConfig.showDate)
+        assertFalse(restored.clockConfig.showBattery)
+        assertTrue(restored.clockConfig.showSeconds)
+        assertEquals(com.example.system.ClockAlignment.START, restored.clockConfig.alignment)
+        assertEquals(1.25f, restored.clockConfig.fontScale, 0.001f)
+
+        // Legacy 6-column entries default to NONE (borderless) frame style
+        val legacy = com.example.system.HomeWidgetEntry.decodeList("42|com.foo/.Widget|Notlar|160|true|0").single()
+        assertEquals(com.example.system.WidgetFrameStyle.NONE, legacy.frameStyle)
+        assertFalse(legacy.isBuiltInClock)
+    }
+
+    @Test
+    fun `graduated left swipe ladder transitions smoothly across all five stages and flags delete as dangerous`() {
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.NONE, com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(12f))
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.SHARE, com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(48f))
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.COPY, com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(100f))
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.WIFI_SERVE, com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(155f))
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.MOVE_OR_RENAME, com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(210f))
+        val deleteStage = com.example.ui.components.GraduatedSwipeStage.fromLeftDragDp(265f)
+        assertEquals(com.example.ui.components.GraduatedSwipeStage.DELETE, deleteStage)
+        assertTrue(deleteStage.isDangerous)
+        assertFalse(com.example.ui.components.GraduatedSwipeStage.SHARE.isDangerous)
+        assertFalse(com.example.ui.components.GraduatedSwipeStage.COPY.isDangerous)
+    }
 }
+
 

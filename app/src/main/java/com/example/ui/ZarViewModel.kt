@@ -46,8 +46,10 @@ import com.example.system.AppBridge
 import com.example.system.AppShortcutAction
 import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityGrantState
+import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
+import com.example.system.FolderEntry
 import com.example.system.GestureBinding
 import com.example.system.HardwareSystemBridge
 import com.example.system.HardwareToggleId
@@ -124,6 +126,12 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var indexedFiles: List<SafFileItem> = emptyList()
     @Volatile
+    private var rootFoldersCache: List<FolderEntry> = emptyList()
+    @Volatile
+    private var activeFolderSubfolders: List<FolderEntry> = emptyList()
+    @Volatile
+    private var activeFolderFiles: List<SafFileItem> = emptyList()
+    @Volatile
     private var usageMap: Map<String, UsageStatEntity> = emptyMap()
     @Volatile
     private var cachedUsageBoosts: Map<String, Double> = emptyMap()
@@ -135,6 +143,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionJob: Job? = null
     private var reindexJob: Job? = null
+    private var folderLoadJob: Job? = null
     private var creaturePreviewJob: Job? = null
 
     init {
@@ -563,20 +572,29 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val hasAllFiles = permissionManager.isAllFilesAccessGranted()
         if (folders.isEmpty() && !hasAllFiles) {
             indexedFiles = emptyList()
-            _uiState.update { it.copy(isIndexingFiles = false, indexedFileCount = 0) }
+            rootFoldersCache = emptyList()
+            _uiState.update { it.copy(isIndexingFiles = false, indexedFileCount = 0, folderMatches = emptyList()) }
             if (_uiState.value.inputText.isNotBlank()) recomputeSuggestions(_uiState.value.inputText)
             return
         }
         reindexJob = viewModelScope.launch {
             _uiState.update { it.copy(isIndexingFiles = true) }
-            indexedFiles = fileBridge.indexAllFiles(folders, hasAllFiles)
+            val (roots, files) = coroutineScope {
+                val rootsDef = async { fileBridge.listRootFolders(folders, hasAllFiles) }
+                val filesDef = async { fileBridge.indexAllFiles(folders, hasAllFiles) }
+                rootsDef.await() to filesDef.await()
+            }
+            rootFoldersCache = roots
+            indexedFiles = files
             _uiState.update {
                 it.copy(
                     isIndexingFiles = false,
                     indexedFileCount = indexedFiles.size
                 )
             }
-            if (_uiState.value.inputText.isNotBlank()) {
+            if (_uiState.value.folderStack.isNotEmpty()) {
+                reloadCurrentFolder()
+            } else if (_uiState.value.inputText.isNotBlank()) {
                 recomputeSuggestions(_uiState.value.inputText)
             }
         }
@@ -589,6 +607,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearInput() {
         suggestionJob?.cancel()
+        folderLoadJob?.cancel()
+        activeFolderSubfolders = emptyList()
+        activeFolderFiles = emptyList()
         _uiState.update {
             it.copy(
                 inputText = "",
@@ -600,6 +621,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 smartContext = null,
                 universalMatches = emptyList(),
                 fileMatches = emptyList(),
+                folderStack = emptyList(),
+                folderMatches = emptyList(),
                 contactActionMatches = emptyList(),
                 osCreatureMatches = emptyList()
             )
@@ -707,10 +730,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         when {
             state.activePreviewFile != null -> closeFilePreview()
             state.activeCreaturePreview != null -> dismissCreaturePreview()
+            state.showCreateFolderDialog -> dismissCreateFolderDialog()
+            state.renameDialogTarget != null -> dismissRenameDialog()
             state.fileActionMenuTarget != null -> _uiState.update { it.copy(fileActionMenuTarget = null) }
             state.moveDialogFile != null -> _uiState.update { it.copy(moveDialogFile = null) }
             state.deleteConfirmFile != null -> _uiState.update { it.copy(deleteConfirmFile = null) }
             state.currentScreen == ZarScreen.STUDIO -> closeStudio()
+            state.folderStack.isNotEmpty() -> navigateFolderUp()
             state.inputText.isNotEmpty() -> clearInput()
             state.feedbackCard != null -> _uiState.update { it.copy(feedbackCard = null) }
         }
@@ -725,6 +751,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private fun recomputeSuggestions(raw: String) {
         suggestionJob?.cancel()
         if (raw.isBlank()) {
+            activeFolderSubfolders = emptyList()
+            activeFolderFiles = emptyList()
             _uiState.update {
                 it.copy(
                     commandPlan = null,
@@ -733,6 +761,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     smartContext = null,
                     universalMatches = emptyList(),
                     fileMatches = emptyList(),
+                    folderStack = emptyList(),
+                    folderMatches = emptyList(),
                     contactActionMatches = emptyList(),
                     osCreatureMatches = emptyList()
                 )
@@ -743,6 +773,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val userRules = cachedUserGrammarRules
         val boosts = cachedUsageBoosts
         val filesSnapshot = indexedFiles
+        val inFolder = _uiState.value.folderStack.isNotEmpty()
+        val folderSubsSnapshot = activeFolderSubfolders
+        val folderFilesSnapshot = activeFolderFiles
+        val rootFoldersSnapshot = rootFoldersCache
 
         suggestionJob = viewModelScope.launch(Dispatchers.Default) {
             val plan = CommutativeGrammar.parsePlan(raw, userRules)
@@ -769,10 +803,21 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 else -> emptyList()
             }
 
-            val files = if (intent.domain == CommandDomain.FILES) {
-                fileBridge.filterAndSort(filesSnapshot, intent)
+            val (folders, files) = if (intent.domain == CommandDomain.FILES) {
+                val hasFileOnlyFilter = intent.fileFilters.isNotEmpty() || intent.globPatterns.isNotEmpty()
+                if (inFolder) {
+                    val matchedSubs = if (hasFileOnlyFilter) emptyList()
+                    else fileBridge.filterAndSortFolders(folderSubsSnapshot, intent)
+                    val matchedFiles = fileBridge.filterAndSort(folderFilesSnapshot, intent)
+                    matchedSubs to matchedFiles
+                } else {
+                    val matchedRoots = if (hasFileOnlyFilter) emptyList()
+                    else fileBridge.filterAndSortFolders(rootFoldersSnapshot, intent)
+                    val matchedFiles = fileBridge.filterAndSort(filesSnapshot, intent)
+                    matchedRoots to matchedFiles
+                }
             } else {
-                emptyList()
+                emptyList<FolderEntry>() to emptyList()
             }
 
             val contactCandidates = if (
@@ -809,6 +854,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     smartContext = smartContext,
                     universalMatches = universal,
                     fileMatches = files,
+                    folderMatches = folders,
                     contactActionMatches = contactCandidates,
                     osCreatureMatches = osCreatures
                 )
@@ -2371,6 +2417,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                         if (_uiState.value.activePreviewFile?.documentUri == file.documentUri) {
                             closeFilePreview()
                         }
+                        if (_uiState.value.folderStack.isNotEmpty()) reloadCurrentFolder()
                         reindexFiles(_uiState.value.mountedFolders)
                         showStatus("'${file.name}' silindi.")
                     } else {
@@ -2382,6 +2429,281 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    // ---- Folder Navigation, In-Folder Search/Filter & Graduated File/Folder Actions ----
+
+    fun enterFolder(folder: FolderEntry) {
+        val nextStack = _uiState.value.folderStack + folder
+        // Keep `.d ` active in the command capsule so typing immediately searches/filters inside this folder
+        val nextInput = ".d "
+        _uiState.update {
+            it.copy(
+                folderStack = nextStack,
+                inputText = nextInput,
+                selectedIndex = 0
+            )
+        }
+        loadFolderIntoState(folder, nextInput)
+    }
+
+    fun navigateFolderUp() {
+        val currentStack = _uiState.value.folderStack
+        if (currentStack.isEmpty()) return
+        val nextStack = currentStack.dropLast(1)
+        val nextInput = ".d "
+        if (nextStack.isEmpty()) {
+            folderLoadJob?.cancel()
+            activeFolderSubfolders = emptyList()
+            activeFolderFiles = emptyList()
+            _uiState.update {
+                it.copy(
+                    folderStack = emptyList(),
+                    inputText = nextInput,
+                    selectedIndex = 0
+                )
+            }
+            recomputeSuggestions(nextInput)
+        } else {
+            val parent = nextStack.last()
+            _uiState.update {
+                it.copy(
+                    folderStack = nextStack,
+                    inputText = nextInput,
+                    selectedIndex = 0
+                )
+            }
+            loadFolderIntoState(parent, nextInput)
+        }
+    }
+
+    fun jumpToFolderBreadcrumb(index: Int) {
+        val stack = _uiState.value.folderStack
+        if (index !in stack.indices) return
+        val nextStack = stack.take(index + 1)
+        val target = nextStack.last()
+        val nextInput = ".d "
+        _uiState.update {
+            it.copy(
+                folderStack = nextStack,
+                inputText = nextInput,
+                selectedIndex = 0
+            )
+        }
+        loadFolderIntoState(target, nextInput)
+    }
+
+    fun exitFolderNavigation() {
+        folderLoadJob?.cancel()
+        activeFolderSubfolders = emptyList()
+        activeFolderFiles = emptyList()
+        val nextInput = ".d "
+        _uiState.update {
+            it.copy(
+                folderStack = emptyList(),
+                inputText = nextInput,
+                selectedIndex = 0
+            )
+        }
+        recomputeSuggestions(nextInput)
+    }
+
+    private fun reloadCurrentFolder() {
+        val current = _uiState.value.folderStack.lastOrNull() ?: return
+        loadFolderIntoState(current, _uiState.value.inputText.ifBlank { ".d " })
+    }
+
+    private fun loadFolderIntoState(folder: FolderEntry, rawForRecompute: String) {
+        folderLoadJob?.cancel()
+        folderLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isIndexingFiles = true) }
+            val (subs, files) = fileBridge.listFolderContents(folder)
+            activeFolderSubfolders = subs
+            activeFolderFiles = files
+            _uiState.update { it.copy(isIndexingFiles = false) }
+            recomputeSuggestions(rawForRecompute)
+        }
+    }
+
+    fun copyFileToBuffer(file: SafFileItem) {
+        val copyHint = file.localPath ?: file.name
+        hardwareBridge.copyToClipboard(file.name, copyHint)
+        _uiState.update { it.copy(copiedFile = file, copiedFolder = null) }
+        showStatus("'${file.name}' kopyalandı — bir klasöre girip yapıştırabilirsiniz.")
+    }
+
+    fun copyFolderToBuffer(folder: FolderEntry) {
+        val copyHint = folder.localPath ?: folder.name
+        hardwareBridge.copyToClipboard(folder.name, copyHint)
+        _uiState.update { it.copy(copiedFolder = folder, copiedFile = null) }
+        showStatus("'${folder.name}' kopyalandı — hedef klasöre girip yapıştırabilirsiniz.")
+    }
+
+    fun clearCopiedBuffer() {
+        _uiState.update { it.copy(copiedFile = null, copiedFolder = null) }
+    }
+
+    fun pasteCopiedIntoCurrentFolder() {
+        val targetFolder = _uiState.value.folderStack.lastOrNull() ?: run {
+            showStatus("Yapıştırmak için önce bir klasöre girin.", isError = true)
+            return
+        }
+        val fileToCopy = _uiState.value.copiedFile
+        val folderToCopy = _uiState.value.copiedFolder
+        viewModelScope.launch {
+            when {
+                fileToCopy != null -> {
+                    fileBridge.copyFileIntoFolder(fileToCopy, targetFolder).fold(
+                        onSuccess = {
+                            reloadCurrentFolder()
+                            reindexFiles(_uiState.value.mountedFolders)
+                            showStatus("'${fileToCopy.name}' → '${targetFolder.name}' içine yapıştırıldı.")
+                        },
+                        onFailure = { e ->
+                            showStatus("Yapıştırma hatası: ${e.localizedMessage}", isError = true)
+                        }
+                    )
+                }
+                folderToCopy != null -> {
+                    fileBridge.copyFolderIntoFolder(folderToCopy, targetFolder).fold(
+                        onSuccess = {
+                            reloadCurrentFolder()
+                            reindexFiles(_uiState.value.mountedFolders)
+                            showStatus("'${folderToCopy.name}' → '${targetFolder.name}' içine kopyalandı.")
+                        },
+                        onFailure = { e ->
+                            showStatus("Klasör kopyalanamadı: ${e.localizedMessage}", isError = true)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun openCreateFolderDialog() {
+        _uiState.update { it.copy(showCreateFolderDialog = true) }
+    }
+
+    fun dismissCreateFolderDialog() {
+        _uiState.update { it.copy(showCreateFolderDialog = false) }
+    }
+
+    fun confirmCreateSubfolder(folderName: String) {
+        val parent = _uiState.value.folderStack.lastOrNull() ?: return
+        _uiState.update { it.copy(showCreateFolderDialog = false) }
+        viewModelScope.launch {
+            fileBridge.createSubfolder(parent, folderName).fold(
+                onSuccess = { created ->
+                    reloadCurrentFolder()
+                    showStatus("'${created.name}' klasörü oluşturuldu.")
+                },
+                onFailure = { e ->
+                    showStatus("Klasör oluşturulamadı: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun openRenameFileDialog(file: SafFileItem) {
+        _uiState.update { it.copy(fileActionMenuTarget = null, renameDialogTarget = RenameDialogTarget.FileTarget(file)) }
+    }
+
+    fun openRenameFolderDialog(folder: FolderEntry) {
+        _uiState.update { it.copy(renameDialogTarget = RenameDialogTarget.FolderTarget(folder)) }
+    }
+
+    fun dismissRenameDialog() {
+        _uiState.update { it.copy(renameDialogTarget = null) }
+    }
+
+    fun confirmRenameTarget(newName: String) {
+        val target = _uiState.value.renameDialogTarget ?: return
+        _uiState.update { it.copy(renameDialogTarget = null) }
+        viewModelScope.launch {
+            when (target) {
+                is RenameDialogTarget.FileTarget -> {
+                    fileBridge.renameFile(target.file, newName).fold(
+                        onSuccess = {
+                            if (_uiState.value.folderStack.isNotEmpty()) reloadCurrentFolder()
+                            reindexFiles(_uiState.value.mountedFolders)
+                            showStatus("'${target.file.name}' → '$newName' olarak yeniden adlandırıldı.")
+                        },
+                        onFailure = { e ->
+                            showStatus("Yeniden adlandırılamadı: ${e.localizedMessage}", isError = true)
+                        }
+                    )
+                }
+                is RenameDialogTarget.FolderTarget -> {
+                    fileBridge.renameFolder(target.folder, newName).fold(
+                        onSuccess = {
+                            if (_uiState.value.folderStack.isNotEmpty()) reloadCurrentFolder()
+                            reindexFiles(_uiState.value.mountedFolders)
+                            showStatus("'${target.folder.name}' → '$newName' olarak yeniden adlandırıldı.")
+                        },
+                        onFailure = { e ->
+                            showStatus("Klasör yeniden adlandırılamadı: ${e.localizedMessage}", isError = true)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteFileDirectly(file: SafFileItem) {
+        confirmDeleteFile(file)
+    }
+
+    fun deleteFolderDirectly(folder: FolderEntry) {
+        viewModelScope.launch {
+            fileBridge.deleteFolder(folder).fold(
+                onSuccess = { deleted ->
+                    if (deleted) {
+                        if (_uiState.value.folderStack.isNotEmpty()) reloadCurrentFolder()
+                        reindexFiles(_uiState.value.mountedFolders)
+                        showStatus("'${folder.name}' klasörü silindi.")
+                    } else {
+                        showStatus("Klasör silinemedi.", isError = true)
+                    }
+                },
+                onFailure = { e ->
+                    showStatus("Klasör silme hatası: ${e.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun shareFolder(folder: FolderEntry) {
+        viewModelScope.launch {
+            val files = fileBridge.collectFilesInFolder(folder, maxFiles = 20)
+            if (files.isNotEmpty()) {
+                fileBridge.shareMultipleFiles(files)
+            } else {
+                hardwareBridge.shareText(folder.localPath ?: folder.name, folder.name)
+                showStatus("'${folder.name}' boş olduğu için yolu paylaşıldı.")
+            }
+        }
+    }
+
+    fun serveFolderWifi(folder: FolderEntry) {
+        viewModelScope.launch {
+            val files = fileBridge.collectFilesInFolder(folder, maxFiles = 400)
+            if (files.isEmpty()) {
+                showStatus("'${folder.name}' içinde paylaşılacak dosya bulunamadı.", isError = true)
+                return@launch
+            }
+            val prefs = _uiState.value.preferences
+            wifiServer.start(
+                title = folder.name,
+                files = files,
+                useHttps = prefs.wifiPreferHttps,
+                requirePin = prefs.wifiRequirePin
+            )
+        }
+    }
+
+    fun serveCurrentFolderWifi() {
+        val current = _uiState.value.folderStack.lastOrNull() ?: return
+        serveFolderWifi(current)
     }
 
     // --- Quick Tools, Notes, QR, Export/Import & Studio ---
@@ -2760,6 +3082,35 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cycleWidgetFrameStyle(appWidgetId: Int) {
+        viewModelScope.launch {
+            var nextLabel = ""
+            val updated = _uiState.value.preferences.homeWidgets.map {
+                if (it.appWidgetId == appWidgetId) {
+                    val next = it.frameStyle.next()
+                    nextLabel = next.label
+                    it.copy(frameStyle = next)
+                } else it
+            }
+            repository.preferencesStore.setHomeWidgets(updated)
+            if (nextLabel.isNotBlank()) showStatus("Widget çerçevesi: $nextLabel")
+        }
+    }
+
+    fun updateClockWidgetConfig(appWidgetId: Int, config: ClockWidgetConfig) {
+        viewModelScope.launch {
+            val updated = _uiState.value.preferences.homeWidgets.map {
+                if (it.appWidgetId == appWidgetId) it.copy(clockConfig = config) else it
+            }
+            repository.preferencesStore.setHomeWidgets(updated)
+        }
+    }
+
+    fun addBuiltInClockWidget() {
+        val nextOrder = (_uiState.value.preferences.homeWidgets.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        addWidgetEntry(HomeWidgetEntry.createBuiltInClock(nextOrder))
+    }
+
     fun moveHomeWidget(appWidgetId: Int, delta: Int) {
         viewModelScope.launch {
             val list = _uiState.value.preferences.homeWidgets.sortedBy { it.orderIndex }.toMutableList()
@@ -2776,7 +3127,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeHomeWidget(appWidgetId: Int) {
         viewModelScope.launch {
-            widgetController.deleteWidgetId(appWidgetId)
+            if (appWidgetId > 0) widgetController.deleteWidgetId(appWidgetId)
             val remaining = _uiState.value.preferences.homeWidgets
                 .filterNot { it.appWidgetId == appWidgetId }
                 .mapIndexed { idx, e -> e.copy(orderIndex = idx) }
@@ -2969,6 +3320,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         suggestionJob?.cancel()
         reindexJob?.cancel()
+        folderLoadJob?.cancel()
         creaturePreviewJob?.cancel()
         widgetController.stopListening()
         wifiServer.destroy()

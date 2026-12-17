@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.Tune
@@ -370,7 +371,7 @@ fun CommandStudioScreen(
                 item(key = "widgets_wallpaper_card") {
                     StudioCard(title = "Widget & Duvar Kağıdı") {
                         Text(
-                            text = "Ana ekrana yeniden boyutlandırılabilir Android widget'ları yerleştirin veya isteğe bağlı canlı sistem duvar kağıdı / özel fotoğraf kullanın.",
+                            text = "Saat isteğe bağlı ve ayarlanabilir bir widget olarak sunulur. Tüm widget'lar varsayılan olarak çerçevesizdir; düzenleme modunda Çerçevesiz / İnce / Kart seçebilirsiniz.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -399,6 +400,19 @@ fun CommandStudioScreen(
                                 Text("Duvar Kağıdı", maxLines = 1)
                             }
                         }
+                        val hasClockWidget = state.preferences.homeWidgets.any { it.isBuiltInClock }
+                        if (!hasClockWidget) {
+                            OutlinedButton(
+                                onClick = viewModel::addBuiltInClockWidget,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_add_clock_widget_btn")
+                            ) {
+                                Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Ayarlanabilir Saat Widget'ı Ekle")
+                            }
+                        }
                         if (state.preferences.homeWidgets.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = {
@@ -409,7 +423,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Ana Ekranda Widget Boyutlandır")
+                                Text("Widget Boyutu, Çerçeve & Saat Ayarları")
                             }
                         }
                     }

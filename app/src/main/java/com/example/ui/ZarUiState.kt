@@ -19,6 +19,7 @@ import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityAuditItem
 import com.example.system.ContactEntry
 import com.example.system.DeviceTelemetry
+import com.example.system.FolderEntry
 import com.example.system.HardwareToggleId
 import com.example.system.HardwareToggleItem
 import com.example.system.HomeGestureTrigger
@@ -146,6 +147,12 @@ sealed class ZarUiEvent {
 }
 
 @Immutable
+sealed class RenameDialogTarget {
+    data class FileTarget(val file: SafFileItem) : RenameDialogTarget()
+    data class FolderTarget(val folder: FolderEntry) : RenameDialogTarget()
+}
+
+@Immutable
 data class ZarUiState(
     val currentScreen: ZarScreen = ZarScreen.HOME,
     val inputText: String = "",
@@ -156,6 +163,12 @@ data class ZarUiState(
     val smartContext: SmartContextSuggestion? = null,
     val universalMatches: List<UniversalMatch> = emptyList(),
     val fileMatches: List<SafFileItem> = emptyList(),
+    val folderStack: List<FolderEntry> = emptyList(),
+    val folderMatches: List<FolderEntry> = emptyList(),
+    val copiedFile: SafFileItem? = null,
+    val copiedFolder: FolderEntry? = null,
+    val showCreateFolderDialog: Boolean = false,
+    val renameDialogTarget: RenameDialogTarget? = null,
     val contactActionMatches: List<ContactEntry> = emptyList(),
     val osCreatureMatches: List<OsCreatureItem> = emptyList(),
     val isIndexingFiles: Boolean = false,
@@ -191,4 +204,7 @@ data class ZarUiState(
     val installedAppCount: Int = 0,
     val indexedFileCount: Int = 0,
     val contactCount: Int = 0
-)
+) {
+    val copiedItemLabel: String?
+        get() = copiedFile?.name ?: copiedFolder?.name
+}
