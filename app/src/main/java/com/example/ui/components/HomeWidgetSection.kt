@@ -633,10 +633,13 @@ private fun BuiltInClockWidgetView(
     ) {
         Text(
             text = timeText,
-            fontSize = clockFontSize,
-            lineHeight = (clockFontSize.value * 1.06f).sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = (-1.8).sp,
+            style = MaterialTheme.typography.displayLarge.copy(
+                fontSize = clockFontSize,
+                lineHeight = (clockFontSize.value * 1.06f).sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-1.8).sp,
+                fontFeatureSettings = "tnum"
+            ),
             color = primaryColor,
             maxLines = 1
         )
@@ -644,7 +647,7 @@ private fun BuiltInClockWidgetView(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = metaLine,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = secondaryColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

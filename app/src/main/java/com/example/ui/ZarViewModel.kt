@@ -3371,6 +3371,18 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.preferencesStore.setDynamicStatusPillEnabled(enabled) }
     }
 
+    fun setLiveTokenPillsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setLiveTokenPillsEnabled(enabled) }
+    }
+
+    fun setSwipeRowActionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setSwipeRowActionsEnabled(enabled) }
+    }
+
+    fun setAutoWallpaperContrastEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setAutoWallpaperContrastEnabled(enabled) }
+    }
+
     // ---- Power-User Tools (#2 Clipboard/Snippets, #3 Archive/ZIP/Dup, #4 Bangs, #5 Spaces, #7 Net/Ping/APK, #8 Sketch) ----
 
     fun launchBang(match: BangMatch) {

@@ -144,6 +144,7 @@ fun CommandCapsuleBar(
     cursorScrubberEnabled: Boolean = true,
     dotQuickMenuEnabled: Boolean = true,
     capsuleAuraEnabled: Boolean = true,
+    liveTokenPillsEnabled: Boolean = true,
     hasCalcResult: Boolean = false,
     hasBangMatch: Boolean = false,
     onInputChange: (String) -> Unit,
@@ -161,7 +162,7 @@ fun CommandCapsuleBar(
 ) {
     val zarColors = LocalZarColors.current
     val visualStyle = LocalZarVisualStyle.current
-    val haptics = LocalHapticFeedback.current
+    val zarHaptics = rememberZarHaptics(hapticEnabled)
     val density = LocalDensity.current
     var isFocused by remember { mutableStateOf(false) }
     var dragDx by remember { mutableFloatStateOf(0f) }
@@ -301,7 +302,80 @@ fun CommandCapsuleBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Whisper-quiet single-line Intent Mirror (ONLY when 2+ facets are composed)
+        // 1. Live Morphing Token Pills (Lego-style removable command facets when composing .tokens)
+        val composedDotTokens = remember(liveText, liveTokenPillsEnabled) {
+            if (!liveTokenPillsEnabled || !liveText.startsWith(".") || liveText.length <= 2) {
+                emptyList()
+            } else {
+                extractLiveTokenPills(liveText)
+            }
+        }
+        val showLiveTokenPills = composedDotTokens.size >= 2 ||
+            (composedDotTokens.size == 1 && (liveText.contains(' ') || liveText.endsWith('.')))
+
+        AnimatedVisibility(
+            visible = showLiveTokenPills,
+            enter = springEnter,
+            exit = fadeOut(tween(120))
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.testTag("live_token_pills_strip")
+            ) {
+                items(
+                    items = composedDotTokens,
+                    key = { "${it.startIndex}_${it.raw}" }
+                ) { pill ->
+                    val accent = when (pill.role) {
+                        TokenPillRole.DOMAIN -> zarColors.domainToken
+                        TokenPillRole.PIPE -> zarColors.pipeToken
+                        TokenPillRole.MODIFIER -> zarColors.modifierToken
+                    }
+                    Surface(
+                        onClick = {
+                            zarHaptics.reject()
+                            val updated = removeTokenRange(liveText, pill.startIndex, pill.endIndex)
+                            textFieldState.setTextAndPlaceCursorAtEnd(updated)
+                            onInputChange(updated)
+                            runCatching { focusRequester.requestFocus() }
+                        },
+                        shape = CircleShape,
+                        color = accent.copy(alpha = if (visualStyle.isDark) 0.22f else 0.13f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            color = accent.copy(alpha = 0.42f)
+                        ),
+                        modifier = Modifier
+                            .animateItem()
+                            .testTag("live_token_pill_${pill.raw}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = pill.raw,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "${pill.raw} kaldır",
+                                tint = accent.copy(alpha = 0.78f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1b. Whisper-quiet single-line Intent Mirror (ONLY when 2+ facets are composed)
         AnimatedVisibility(
             visible = prediction.intentBadges.size >= 2,
             enter = springEnter,
@@ -337,7 +411,7 @@ fun CommandCapsuleBar(
                 items(QUICK_DOT_ITEMS, key = { it.token }) { item ->
                     Surface(
                         onClick = {
-                            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            zarHaptics.tick()
                             onQuickDotCommand(item.fillText, item.executeImmediately)
                             if (!item.executeImmediately) {
                                 runCatching { focusRequester.requestFocus() }
@@ -407,7 +481,7 @@ fun CommandCapsuleBar(
                     }
                     Surface(
                         onClick = {
-                            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            zarHaptics.tick()
                             onChipClick(chip)
                             runCatching { focusRequester.requestFocus() }
                         },
@@ -476,22 +550,21 @@ fun CommandCapsuleBar(
                                 // Horizontal gesture on capsule
                                 when {
                                     dragDx > 56f -> {
-                                        val handled = if (prediction.acceptCompletionText != null) {
-                                            onAcceptGhost()
-                                        } else if (capsuleGesturesEnabled) {
-                                            onHistoryPrev()
-                                        } else false
-                                        if (handled && hapticEnabled) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val acceptedGhost = prediction.acceptCompletionText != null && onAcceptGhost()
+                                        if (acceptedGhost) {
+                                            zarHaptics.confirm()
+                                            runCatching { focusRequester.requestFocus() }
+                                        } else if (capsuleGesturesEnabled && onHistoryPrev()) {
+                                            zarHaptics.tick()
+                                            runCatching { focusRequester.requestFocus() }
                                         }
-                                        if (handled) runCatching { focusRequester.requestFocus() }
                                     }
                                     dragDx < -64f -> {
                                         val cycledNext = capsuleGesturesEnabled && onHistoryNext()
                                         if (cycledNext) {
-                                            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            zarHaptics.tick()
                                         } else if (liveText.isNotEmpty()) {
-                                            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            zarHaptics.reject()
                                             onClear()
                                         }
                                     }
@@ -500,12 +573,12 @@ fun CommandCapsuleBar(
                                 // Vertical terminal-like gesture on capsule
                                 when {
                                     dragDy > 48f -> {
-                                        if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        zarHaptics.tick()
                                         onDismissKeyboard()
                                     }
                                     dragDy < -48f && liveText.isEmpty() -> {
                                         if (onRecallLastCommand()) {
-                                            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            zarHaptics.confirm()
                                             runCatching { focusRequester.requestFocus() }
                                         }
                                     }
@@ -609,8 +682,8 @@ fun CommandCapsuleBar(
                     if (prediction.ghostSuffix.isNotEmpty() && prediction.acceptCompletionText != null) {
                         IconButton(
                             onClick = {
-                                if (onAcceptGhost() && hapticEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (onAcceptGhost()) {
+                                    zarHaptics.confirm()
                                 }
                                 runCatching { focusRequester.requestFocus() }
                             },
@@ -639,7 +712,10 @@ fun CommandCapsuleBar(
                         }
                     } else {
                         IconButton(
-                            onClick = onClear,
+                            onClick = {
+                                zarHaptics.reject()
+                                onClear()
+                            },
                             modifier = Modifier.testTag("clear_input_button")
                         ) {
                             Icon(
@@ -651,7 +727,7 @@ fun CommandCapsuleBar(
                         }
                         Surface(
                             onClick = {
-                                if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                zarHaptics.confirm()
                                 onExecute()
                             },
                             shape = CircleShape,
@@ -707,9 +783,7 @@ fun CommandCapsuleBar(
                                                 textFieldState.edit {
                                                     selection = TextRange(nextPos)
                                                 }
-                                                if (hapticEnabled) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
+                                                zarHaptics.tick()
                                             }
                                         }
                                     },
@@ -805,3 +879,47 @@ private val PIPE_HIGHLIGHT_TOKENS = setOf(
     ".duzenle", ".edit", ".ac", ".open", ".ext", ".goster", ".view", ".card",
     ".zipla", ".net", ".ping", ".apk", ".alan", ".ciz", ".sablon"
 )
+
+internal enum class TokenPillRole { DOMAIN, MODIFIER, PIPE }
+
+internal data class LiveTokenPill(
+    val raw: String,
+    val role: TokenPillRole,
+    val startIndex: Int,
+    val endIndex: Int
+)
+
+internal fun extractLiveTokenPills(raw: String): List<LiveTokenPill> {
+    val tokenized = ZarTokenizer.tokenize(raw)
+    val result = mutableListOf<LiveTokenPill>()
+    var seenDomain = false
+    for (tok in tokenized.tokens) {
+        if (tok.kind != RawTokenKind.DOT_TOKEN) continue
+        val start = tok.startIndex.coerceIn(0, raw.length)
+        val end = tok.endIndex.coerceIn(start, raw.length)
+        if (end - start < 2) continue
+        val role = when {
+            tok.normalized in PIPE_HIGHLIGHT_TOKENS -> TokenPillRole.PIPE
+            !seenDomain -> {
+                seenDomain = true
+                TokenPillRole.DOMAIN
+            }
+            else -> TokenPillRole.MODIFIER
+        }
+        result += LiveTokenPill(
+            raw = raw.substring(start, end),
+            role = role,
+            startIndex = start,
+            endIndex = end
+        )
+    }
+    return result
+}
+
+internal fun removeTokenRange(raw: String, startIndex: Int, endIndex: Int): String {
+    val safeStart = startIndex.coerceIn(0, raw.length)
+    val safeEnd = endIndex.coerceIn(safeStart, raw.length)
+    val before = raw.substring(0, safeStart)
+    val after = raw.substring(safeEnd)
+    return (before + after).replace(Regex(" {2,}"), " ").trimStart()
+}

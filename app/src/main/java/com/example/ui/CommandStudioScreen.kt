@@ -1,20 +1,31 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -78,10 +89,18 @@ import com.example.grammar.UserGrammarEngine
 import com.example.system.HomeGestureTrigger
 import com.example.system.ZarCapability
 import com.example.ui.components.PermissionCapabilityRow
+import com.example.ui.components.StudioLivePreviewCard
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.ZarThemeMode
+
+private enum class StudioWorkshopTab(val label: String) {
+    APPEARANCE("Görünüm"),
+    ERGONOMICS("Ergonomi"),
+    COMMANDS("Komutlar"),
+    SYSTEM("Sistem")
+}
 
 @Composable
 fun CommandStudioScreen(
@@ -103,6 +122,10 @@ fun CommandStudioScreen(
     var bangTrigger by remember { mutableStateOf("") }
     var bangLabel by remember { mutableStateOf("") }
     var bangUrl by remember { mutableStateOf("") }
+    var activeTab by remember { mutableStateOf(StudioWorkshopTab.APPEARANCE) }
+
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -112,30 +135,62 @@ fun CommandStudioScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             // Calm top header (navigation lives in the bottom thumb bar)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(stringResource(R.string.studio_title), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "${state.installedAppCount} uygulama · ${state.contactCount} kişi · ${state.indexedFileCount} dosya",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column {
+                    Text(stringResource(R.string.studio_title), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "${state.installedAppCount} uygulama · ${state.contactCount} kişi · ${state.indexedFileCount} dosya",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                // 4-tab Workshop Segmented Strip
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("studio_workshop_tabs")
+                ) {
+                    items(StudioWorkshopTab.entries, key = { it.name }) { tab ->
+                        ThemeChip(
+                            label = tab.label,
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab }
+                        )
+                    }
+                }
+            }
+
+            // Pinned Live Home Screen Preview while tuning Görünüm or Ergonomi
+            if (activeTab == StudioWorkshopTab.APPEARANCE || activeTab == StudioWorkshopTab.ERGONOMICS) {
+                StudioLivePreviewCard(
+                    preferences = state.preferences,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
 
+            @OptIn(ExperimentalLayoutApi::class)
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    .fillMaxWidth()
+                    .imeNestedScroll(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = if (isImeVisible) 24.dp else 8.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // 1. Live Android Permissions & System Capabilities Audit Card
+                if (activeTab == StudioWorkshopTab.SYSTEM) {
                 item(key = "launcher_setup") {
                     val audit = state.permissionAudit
                     Surface(
@@ -310,8 +365,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end SYSTEM
 
                 // 3b. Configurable Home Screen Gestures Card
+                if (activeTab == StudioWorkshopTab.ERGONOMICS) {
                 item(key = "home_gestures_card") {
                     StudioCard(title = "Ana Ekran Hareketleri (Gestures)") {
                         Text(
@@ -379,8 +436,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end ERGONOMICS gestures
 
                 // 3c. Resizable Widgets & Wallpaper Studio Card
+                if (activeTab == StudioWorkshopTab.APPEARANCE) {
                 item(key = "widgets_wallpaper_card") {
                     StudioCard(title = "Widget & Duvar Kağıdı") {
                         Text(
@@ -441,8 +500,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end APPEARANCE widgets
 
                 // 4. Consistency-Checked Grammar Rule & Macro Builder Card
+                if (activeTab == StudioWorkshopTab.COMMANDS) {
                 item(key = "create_macro") {
                     val isDotRule = UserGrammarEngine.isDotGrammarTrigger(newTrigger)
                     val validation = remember(newTrigger, newExpansion, state.customCommands) {
@@ -741,8 +802,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end COMMANDS macros
 
                 // 6. Visual & Effects Preferences Card
+                if (activeTab == StudioWorkshopTab.APPEARANCE) {
                 item(key = "visual_preferences_card") {
                     StudioCard(title = "Görünüm ve Efektler") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -802,6 +865,12 @@ fun CommandStudioScreen(
                                 onCheckedChange = viewModel::setCapsuleAuraEnabled
                             )
                             PreferenceToggleRow(
+                                label = "Otomatik Duvar Kağıdı Kontrastı",
+                                subtitle = "Açık duvar kağıtlarında saat ve durum çubuğunu koyu mürekkebe, koyularda beyaza otomatik uyarlar",
+                                checked = state.preferences.autoWallpaperContrastEnabled,
+                                onCheckedChange = viewModel::setAutoWallpaperContrastEnabled
+                            )
+                            PreferenceToggleRow(
                                 label = "Dinamik Durum Hapı (Üst Bildirim)",
                                 subtitle = "Fener, kopyalama ve alan geçişlerini ana ekranı kaydırmadan üstte hap olarak gösterir",
                                 checked = state.preferences.dynamicStatusPillEnabled,
@@ -810,8 +879,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end APPEARANCE visual
 
                 // 7. Home Screen, Search & Ergonomics Preferences Card (Clutter-free by default)
+                if (activeTab == StudioWorkshopTab.ERGONOMICS) {
                 item(key = "home_search_preferences_card") {
                     StudioCard(title = "Ana Ekran, Arama ve Kullanılabilirlik") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -820,6 +891,18 @@ fun CommandStudioScreen(
                                 subtitle = "1 numaralı sonucu klavye ve başparmağının hemen üstünde konumlandırır",
                                 checked = state.preferences.thumbFirstResults,
                                 onCheckedChange = viewModel::setThumbFirstResults
+                            )
+                            PreferenceToggleRow(
+                                label = "Canlı Token Kapsülleri (.d · .pdf · .sun)",
+                                subtitle = "Komut yazarken her eki tek dokunuşla çıkarılabilen renkli kapsüllere dönüştürür",
+                                checked = state.preferences.liveTokenPillsEnabled,
+                                onCheckedChange = viewModel::setLiveTokenPillsEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Satır Kaydırma Eylemleri (Swipe-to-Action)",
+                                subtitle = "Uygulama ve kişi satırlarını sağa/sola kaydırarak Bilgi, Ara veya WhatsApp açar",
+                                checked = state.preferences.swipeRowActionsEnabled,
+                                onCheckedChange = viewModel::setSwipeRowActionsEnabled
                             )
                             PreferenceToggleRow(
                                 label = "Komut Çubuğu İmleç Sürükleme Rayı",
@@ -929,8 +1012,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end ERGONOMICS preferences
 
                 // 8. Workspaces / Spaces Card
+                if (activeTab == StudioWorkshopTab.APPEARANCE) {
                 item(key = "workspaces_studio_card") {
                     StudioCard(title = "Çalışma Alanları (.alan)") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -952,8 +1037,10 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end APPEARANCE workspaces
 
                 // 9. Persistent Quick Snippets Card
+                if (activeTab == StudioWorkshopTab.COMMANDS) {
                 item(key = "snippets_studio_card") {
                     StudioCard(title = "Kalıcı Şablonlar (.şablon)") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1185,30 +1272,39 @@ fun CommandStudioScreen(
                         }
                     }
                 }
+                } // end COMMANDS snippets & bangs
             }
 
-            // Bottom thumb-zone action bar (one-handed Back + quick actions)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Bottom thumb-zone action bar (auto-hides while IME is open so focused inputs & save buttons stay clear)
+            AnimatedVisibility(
+                visible = !isImeVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
-                FilledTonalButton(
-                    onClick = viewModel::closeStudio,
-                    modifier = Modifier.testTag("studio_back_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_content_desc), modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Geri")
-                }
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = viewModel::triggerMountFolder) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Klasör Bağla", maxLines = 1)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = viewModel::closeStudio,
+                            modifier = Modifier.testTag("studio_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back_content_desc), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Geri")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(onClick = viewModel::triggerMountFolder) {
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Klasör Bağla", maxLines = 1)
+                        }
+                    }
                 }
             }
         }

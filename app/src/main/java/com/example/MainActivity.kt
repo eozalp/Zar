@@ -24,6 +24,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -42,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -55,6 +58,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -106,6 +110,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -295,7 +300,10 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                     importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
                 ZarUiEvent.FocusCommandCapsule -> {
-                    runCatching { focusRequester.requestFocus() }
+                    runCatching {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    }
                 }
                 is ZarUiEvent.LaunchWidgetBind -> {
                     pendingBindWidgetId = event.appWidgetId
@@ -501,31 +509,55 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 )
             }
 
-            // Full-Screen Zoomable Universal File Previewer Overlay
-            state.activePreviewFile?.let { file ->
-                BackHandler(enabled = true) {
-                    viewModel.closeFilePreview()
-                }
-                UniversalFilePreviewOverlay(
-                    file = file,
-                    content = state.previewContent,
-                    isFullScreen = state.isPreviewFullScreen,
-                    siblingFiles = state.fileMatches,
-                    onNavigateSibling = viewModel::openSiblingPreview,
-                    onToggleFullScreen = viewModel::togglePreviewFullScreen,
-                    onSelectPdfPage = viewModel::selectPdfPage,
-                    onServeWifi = viewModel::serveSingleFileWifi,
-                    onShare = viewModel::shareFile,
-                    onOpenExternal = viewModel::openFileExternal,
-                    onInspectArchive = { archive ->
+            // Full-Screen Zoomable Universal File Previewer Overlay with elastic scale+fade continuity
+            var lastPreviewFile by remember { mutableStateOf<com.example.system.SafFileItem?>(null) }
+            if (state.activePreviewFile != null) {
+                lastPreviewFile = state.activePreviewFile
+            }
+            AnimatedVisibility(
+                visible = state.activePreviewFile != null,
+                enter = if (useSpring) {
+                    scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) + fadeIn(tween(170))
+                } else fadeIn(tween(90)),
+                exit = if (useSpring) {
+                    scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(tween(140))
+                } else fadeOut(tween(90))
+            ) {
+                val file = state.activePreviewFile ?: lastPreviewFile
+                if (file != null) {
+                    BackHandler(enabled = state.activePreviewFile != null) {
                         viewModel.closeFilePreview()
-                        viewModel.openArchiveExplorer(archive)
-                    },
-                    onRequestMove = viewModel::requestMoveFile,
-                    onDelete = viewModel::requestDeleteFile,
-                    onCopyText = { viewModel.copyText(it, "İçerik panoya kopyalandı") },
-                    onClose = viewModel::closeFilePreview
-                )
+                    }
+                    UniversalFilePreviewOverlay(
+                        file = file,
+                        content = state.previewContent,
+                        isFullScreen = state.isPreviewFullScreen,
+                        siblingFiles = state.fileMatches,
+                        onNavigateSibling = viewModel::openSiblingPreview,
+                        onToggleFullScreen = viewModel::togglePreviewFullScreen,
+                        onSelectPdfPage = viewModel::selectPdfPage,
+                        onServeWifi = viewModel::serveSingleFileWifi,
+                        onShare = viewModel::shareFile,
+                        onOpenExternal = viewModel::openFileExternal,
+                        onInspectArchive = { archive ->
+                            viewModel.closeFilePreview()
+                            viewModel.openArchiveExplorer(archive)
+                        },
+                        onRequestMove = viewModel::requestMoveFile,
+                        onDelete = viewModel::requestDeleteFile,
+                        onCopyText = { viewModel.copyText(it, "İçerik panoya kopyalandı") },
+                        onClose = viewModel::closeFilePreview
+                    )
+                }
             }
 
             // Shared Customization Modals (reachable from both Home and Studio)

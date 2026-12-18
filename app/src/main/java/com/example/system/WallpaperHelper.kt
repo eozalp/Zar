@@ -59,9 +59,36 @@ enum class WallpaperPreset(
     AURORA_SLATE(
         title = "Kuzey Arduvaz",
         colorsArgb = listOf(0xFF0F172AL, 0xFF1E293BL, 0xFF0F766EL)
+    ),
+    DAYLIGHT_MIST(
+        title = "Gün Işığı Sisi",
+        colorsArgb = listOf(0xFFEAF2FBL, 0xFFD9E6F7L, 0xFFCDE5E2L)
+    ),
+    PAPER_WARMTH(
+        title = "Sıcak Kâğıt",
+        colorsArgb = listOf(0xFFFBF6EEL, 0xFFF2E6D8L, 0xFFE6D4C0L)
     );
 
     fun composeColors(): List<Color> = colorsArgb.map { Color(it) }
+
+    /**
+     * Computes perceived luminance [0f..1f] after applying the dark scrim overlay.
+     * Used by Zar's auto-contrast engine so clocks, status icons, and hints stay razor-sharp.
+     */
+    fun effectiveLuminance(scrimAlpha: Float = 0f): Float {
+        if (colorsArgb.isEmpty()) return 0f
+        var sum = 0f
+        for (argb in colorsArgb) {
+            val r = ((argb shr 16) and 0xFF) / 255f
+            val g = ((argb shr 8) and 0xFF) / 255f
+            val b = (argb and 0xFF) / 255f
+            sum += 0.299f * r + 0.587f * g + 0.114f * b
+        }
+        val baseLum = sum / colorsArgb.size
+        return (baseLum * (1f - scrimAlpha.coerceIn(0f, 1f))).coerceIn(0f, 1f)
+    }
+
+    fun isDarkBackdrop(scrimAlpha: Float = 0f): Boolean = effectiveLuminance(scrimAlpha) < 0.54f
 }
 
 @Immutable

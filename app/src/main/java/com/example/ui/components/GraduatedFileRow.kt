@@ -241,7 +241,7 @@ fun GraduatedFileRow(
             )
             Text(
                 text = "${file.formattedSize} · $dateStr",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )

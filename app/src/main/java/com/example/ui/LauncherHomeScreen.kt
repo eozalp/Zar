@@ -90,15 +90,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -150,24 +153,32 @@ import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
+internal data class CachedWallpaper(
+    val bitmap: ImageBitmap,
+    val baseLuminance: Float
+)
+
 /**
  * Memory-safe LRU cache for custom home wallpapers:
  * Decodes via inJustDecodeBounds + inSampleSize capped at 1920px in RGB_565
- * (saving ~75-90% RAM vs raw BitmapFactory.decodeFile on 12-48MP photos).
+ * (saving ~75-90% RAM vs raw BitmapFactory.decodeFile on 12-48MP photos)
+ * and samples a 16x16 grid off-main-thread for automatic light/dark text contrast.
  */
 internal object CustomWallpaperCache {
     private const val MAX_DIM_PX = 1920
-    private val cache = object : LruCache<String, ImageBitmap>(3) {}
+    private val cache = object : LruCache<String, CachedWallpaper>(3) {}
 
     fun clear() {
         cache.evictAll()
     }
 
-    fun decodeCached(path: String): ImageBitmap? {
+    fun decodeCached(path: String): CachedWallpaper? {
         val file = File(path)
         if (!file.exists()) return null
         val key = "${file.absolutePath}|${file.lastModified()}"
@@ -185,11 +196,34 @@ internal object CustomWallpaperCache {
             inSampleSize = sample.coerceAtLeast(1)
             inPreferredConfig = Bitmap.Config.RGB_565
         }
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
-        if (bitmap != null) {
-            cache.put(key, bitmap)
+        val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val lum = samplePerceivedLuminance(raw)
+        val entry = CachedWallpaper(raw.asImageBitmap(), lum)
+        cache.put(key, entry)
+        return entry
+    }
+
+    private fun samplePerceivedLuminance(bmp: Bitmap): Float {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return 0.25f
+        val cols = 12
+        val rows = 12
+        var sum = 0f
+        var count = 0
+        for (ry in 0 until rows) {
+            val y = ((ry + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
+            for (rx in 0 until cols) {
+                val x = ((rx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
+                val px = bmp.getPixel(x, y)
+                val r = android.graphics.Color.red(px) / 255f
+                val g = android.graphics.Color.green(px) / 255f
+                val b = android.graphics.Color.blue(px) / 255f
+                sum += 0.299f * r + 0.587f * g + 0.114f * b
+                count++
+            }
         }
-        return bitmap
+        return if (count > 0) (sum / count).coerceIn(0f, 1f) else 0.25f
     }
 }
 
@@ -215,11 +249,36 @@ fun LauncherHomeScreen(
         !state.wifiSession.isRunning
     val rootFocusManager = LocalFocusManager.current
     val rootKeyboardController = LocalSoftwareKeyboardController.current
+    val rootDensity = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val navBarInsets = WindowInsets.navigationBars
+
     val dismissKeyboard: () -> Unit = {
         runCatching {
-            rootFocusManager.clearFocus(force = false)
+            // Hide IME first so Android plays the uninterrupted slide-down animation cleanly
             rootKeyboardController?.hide()
+            rootFocusManager.clearFocus(force = false)
         }
+    }
+    val openKeyboard: () -> Unit = {
+        runCatching {
+            focusRequester.requestFocus()
+            rootKeyboardController?.show()
+        }
+    }
+
+    // Relax focus ring smoothly whenever the software IME finishes closing (Back / IME arrow / swipe),
+    // while never interfering with physical/hardware keyboards (where software IME was never open).
+    LaunchedEffect(imeInsets, rootDensity, rootFocusManager) {
+        var wasSoftwareImeOpen = false
+        snapshotFlow { imeInsets.getBottom(rootDensity) > 0 }
+            .distinctUntilChanged()
+            .collect { isOpen ->
+                if (wasSoftwareImeOpen && !isOpen) {
+                    runCatching { rootFocusManager.clearFocus(force = false) }
+                }
+                wasSoftwareImeOpen = isOpen
+            }
     }
 
     val wp = state.preferences.wallpaperConfig
@@ -235,12 +294,49 @@ fun LauncherHomeScreen(
         )
     }
 
-    val customWallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, wp.mode, wp.customImagePath) {
+    val cachedWallpaper by produceState<CachedWallpaper?>(initialValue = null, wp.mode, wp.customImagePath) {
         value = if (wp.mode == WallpaperMode.CUSTOM_PHOTO && !wp.customImagePath.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
                 runCatching { CustomWallpaperCache.decodeCached(wp.customImagePath) }.getOrNull()
             }
         } else null
+    }
+    val customWallpaperBitmap = cachedWallpaper?.bitmap
+    val homeVisualStyle = LocalZarVisualStyle.current
+    val isDarkWallpaperBackdrop = remember(
+        wp.mode,
+        wp.preset,
+        wp.scrimAlpha,
+        cachedWallpaper?.baseLuminance,
+        state.preferences.autoWallpaperContrastEnabled,
+        homeVisualStyle.isDark
+    ) {
+        if (!state.preferences.autoWallpaperContrastEnabled) {
+            wp.mode != WallpaperMode.CLEAN_CANVAS
+        } else {
+            when (wp.mode) {
+                WallpaperMode.CLEAN_CANVAS -> homeVisualStyle.isDark
+                WallpaperMode.PRESET_GRADIENT -> wp.preset.isDarkBackdrop(wp.scrimAlpha)
+                WallpaperMode.CUSTOM_PHOTO -> {
+                    val baseLum = cachedWallpaper?.baseLuminance ?: 0.25f
+                    (baseLum * (1f - wp.scrimAlpha)) < 0.54f
+                }
+                WallpaperMode.LIVE_SYSTEM_WALLPAPER -> true
+            }
+        }
+    }
+
+    // Keep system status/nav bar icons sharp against bright daylight wallpapers
+    val homeView = androidx.compose.ui.platform.LocalView.current
+    if (!homeView.isInEditMode) {
+        androidx.compose.runtime.SideEffect {
+            val window = (homeView.context as? Activity)?.window
+            if (window != null) {
+                val controller = androidx.core.view.WindowCompat.getInsetsController(window, homeView)
+                controller.isAppearanceLightStatusBars = !isDarkWallpaperBackdrop
+                controller.isAppearanceLightNavigationBars = !isDarkWallpaperBackdrop
+            }
+        }
     }
 
     // Battery-aware blur gating: automatically skip GPU blur pass when Android Battery Saver is active
@@ -347,69 +443,146 @@ fun LauncherHomeScreen(
             }
         }
 
-        // #4 Pixel-exact IME + NavBar union insets (zero gap, frame-synced keyboard glide)
+        // Frame-synced ambient focus scrim tied directly to IME height in Draw phase (zero recompositions/frame)
+        val imeScrimColor = if (isDarkWallpaperBackdrop) Color.Black else MaterialTheme.colorScheme.scrim
+        val maxImeScrimAlpha = if (isDarkWallpaperBackdrop) 0.14f else 0.06f
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val imeBottom = imeInsets.getBottom(this).toFloat()
+                    if (imeBottom > 0.5f) {
+                        val navBottom = navBarInsets.getBottom(this).toFloat()
+                        val effectiveIme = (imeBottom - navBottom).coerceAtLeast(0f)
+                        val progress = (effectiveIme / 250.dp.toPx()).coerceIn(0f, 1f)
+                        if (progress > 0.005f) {
+                            drawRect(imeScrimColor.copy(alpha = maxImeScrimAlpha * progress))
+                        }
+                    }
+                }
+        )
+
+        // BoxWithConstraints lives OUTSIDE ime WindowInsets so 120Hz IME frames never trigger subcomposition!
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isExpanded = maxWidth >= 820.dp
+                val isExpanded = maxWidth >= 820.dp
+                val imeAndNavModifier = Modifier.windowInsetsPadding(imeInsets.union(navBarInsets))
 
-            if (isExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(32.dp)
-                ) {
-                    if (state.preferences.homeWidgets.isNotEmpty()) {
+                if (isExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(imeAndNavModifier)
+                            .padding(horizontal = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(32.dp)
+                    ) {
+                        if (state.preferences.homeWidgets.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.42f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 20.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                val rootActivity = LocalContext.current as? Activity
+                                HomeWidgetSection(
+                                    widgets = state.preferences.homeWidgets,
+                                    widgetController = viewModel.widgetController,
+                                    batteryPercent = batteryPercent,
+                                    onDarkWallpaper = isDarkWallpaperBackdrop,
+                                    isEditMode = state.isWidgetEditMode,
+                                    editingWidgetId = state.editingWidgetId,
+                                    hardwareToggleStates = state.hardwareToggleStates,
+                                    onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, rootActivity) },
+                                    onLockScreen = { viewModel.lockScreenNow(rootActivity) },
+                                    onLongPressWidget = viewModel::enterWidgetEdit,
+                                    onSaveAndExitEdit = viewModel::exitWidgetEditMode,
+                                    onAddWidgetClick = viewModel::openWidgetPicker,
+                                    onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
+                                    onResizeWidgetBounds = viewModel::updateWidgetBounds,
+                                    onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
+                                    onUpdateClockConfig = viewModel::updateClockWidgetConfig,
+                                    onRemoveWidget = viewModel::removeHomeWidget
+                                )
+                            }
+                        }
                         Column(
                             modifier = Modifier
-                                .weight(0.42f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 20.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .weight(if (state.preferences.homeWidgets.isNotEmpty()) 0.58f else 1f)
+                                .fillMaxHeight(),
+                            verticalArrangement = Arrangement.Bottom
                         ) {
-                            val rootActivity = LocalContext.current as? Activity
-                            HomeWidgetSection(
-                                widgets = state.preferences.homeWidgets,
-                                widgetController = viewModel.widgetController,
-                                batteryPercent = batteryPercent,
-                                onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
-                                isEditMode = state.isWidgetEditMode,
-                                editingWidgetId = state.editingWidgetId,
-                                hardwareToggleStates = state.hardwareToggleStates,
-                                onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, rootActivity) },
-                                onLockScreen = { viewModel.lockScreenNow(rootActivity) },
-                                onLongPressWidget = viewModel::enterWidgetEdit,
-                                onSaveAndExitEdit = viewModel::exitWidgetEditMode,
-                                onAddWidgetClick = viewModel::openWidgetPicker,
-                                onClockStatusClick = { viewModel.executeRawCommand(".k.durum") },
-                                onResizeWidgetBounds = viewModel::updateWidgetBounds,
-                                onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
-                                onUpdateClockConfig = viewModel::updateClockWidgetConfig,
-                                onRemoveWidget = viewModel::removeHomeWidget
+                            ActiveContentArea(
+                                state = state,
+                                isZeroState = isZeroState,
+                                isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
+                                showWidgetsInline = false,
+                                imeInsets = imeInsets,
+                                navBarInsets = navBarInsets,
+                                onOpenKeyboard = openKeyboard,
+                                onDismissKeyboard = dismissKeyboard,
+                                viewModel = viewModel,
+                                focusRequester = focusRequester,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CommandCapsuleBar(
+                                inputText = state.inputText,
+                                prediction = state.prediction,
+                                focusRequester = focusRequester,
+                                hapticEnabled = state.preferences.hapticFeedback,
+                                capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
+                                cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
+                                dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
+                                capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
+                                liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
+                                hasCalcResult = state.calcResult != null,
+                                hasBangMatch = state.bangMatch != null,
+                                onInputChange = viewModel::onInputChanged,
+                                onChipClick = viewModel::applyTokenChip,
+                                onQuickDotCommand = { text, exec ->
+                                    if (exec) viewModel.executeRawCommand(text)
+                                    else viewModel.onInputChanged(text)
+                                },
+                                onAcceptGhost = viewModel::acceptGhostCompletion,
+                                onHistoryPrev = viewModel::cycleCommandHistoryPrev,
+                                onHistoryNext = viewModel::cycleCommandHistoryNext,
+                                onRecallLastCommand = viewModel::recallLastCommand,
+                                onDismissKeyboard = dismissKeyboard,
+                                onExecute = viewModel::executePrimary,
+                                onClear = viewModel::clearInput,
+                                onOpenStudio = viewModel::openStudio
                             )
                         }
                     }
+                } else {
                     Column(
                         modifier = Modifier
-                            .weight(if (state.preferences.homeWidgets.isNotEmpty()) 0.58f else 1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.Bottom
+                            .fillMaxSize()
+                            .then(imeAndNavModifier)
+                            .widthIn(max = 600.dp)
+                            .align(Alignment.Center)
                     ) {
+                        // Pure open top canvas — optional widgets (including configurable Clock) live here when added
                         ActiveContentArea(
                             state = state,
                             isZeroState = isZeroState,
-                            showWidgetsInline = false,
+                            isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
+                            showWidgetsInline = true,
+                            imeInsets = imeInsets,
+                            navBarInsets = navBarInsets,
+                            onOpenKeyboard = openKeyboard,
+                            onDismissKeyboard = dismissKeyboard,
                             viewModel = viewModel,
                             focusRequester = focusRequester,
                             modifier = Modifier.weight(1f)
                         )
+
                         CommandCapsuleBar(
                             inputText = state.inputText,
                             prediction = state.prediction,
@@ -419,6 +592,7 @@ fun LauncherHomeScreen(
                             cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
                             dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
                             capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
+                            liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
                             hasCalcResult = state.calcResult != null,
                             hasBangMatch = state.bangMatch != null,
                             onInputChange = viewModel::onInputChanged,
@@ -438,51 +612,6 @@ fun LauncherHomeScreen(
                         )
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 600.dp)
-                        .align(Alignment.Center)
-                ) {
-                    // Pure open top canvas — optional widgets (including configurable Clock) live here when added
-                    ActiveContentArea(
-                        state = state,
-                        isZeroState = isZeroState,
-                        showWidgetsInline = true,
-                        viewModel = viewModel,
-                        focusRequester = focusRequester,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    CommandCapsuleBar(
-                        inputText = state.inputText,
-                        prediction = state.prediction,
-                        focusRequester = focusRequester,
-                        hapticEnabled = state.preferences.hapticFeedback,
-                        capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
-                        cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
-                        dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
-                        capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
-                        hasCalcResult = state.calcResult != null,
-                        hasBangMatch = state.bangMatch != null,
-                        onInputChange = viewModel::onInputChanged,
-                        onChipClick = viewModel::applyTokenChip,
-                        onQuickDotCommand = { text, exec ->
-                            if (exec) viewModel.executeRawCommand(text)
-                            else viewModel.onInputChanged(text)
-                        },
-                        onAcceptGhost = viewModel::acceptGhostCompletion,
-                        onHistoryPrev = viewModel::cycleCommandHistoryPrev,
-                        onHistoryNext = viewModel::cycleCommandHistoryNext,
-                        onRecallLastCommand = viewModel::recallLastCommand,
-                        onDismissKeyboard = dismissKeyboard,
-                        onExecute = viewModel::executePrimary,
-                        onClear = viewModel::clearInput,
-                        onOpenStudio = viewModel::openStudio
-                    )
-                }
-            }
             }
 
             // #8 Floating Dynamic Status Pill (zero layout shift on Home/Widgets)
@@ -573,7 +702,7 @@ fun LauncherHomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -706,19 +835,21 @@ fun LauncherHomeScreen(
 private fun ActiveContentArea(
     state: ZarUiState,
     isZeroState: Boolean,
+    isDarkWallpaperBackdrop: Boolean,
     showWidgetsInline: Boolean,
+    imeInsets: WindowInsets,
+    navBarInsets: WindowInsets,
+    onOpenKeyboard: () -> Unit,
+    onDismissKeyboard: () -> Unit,
     viewModel: ZarViewModel,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
     val activity = LocalContext.current as? Activity
     val haptic = LocalHapticFeedback.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     val visualStyle = LocalZarVisualStyle.current
     val swipeThresholdPx = remember(density) { with(density) { 58.dp.toPx() } }
-    val hasWallpaperBackdrop = state.preferences.wallpaperConfig.mode != WallpaperMode.CLEAN_CANVAS
 
     if (isZeroState) {
         // ZERO-BURDEN SERENE CANVAS + CONFIGURABLE HOME GESTURES + RESIZABLE WIDGETS:
@@ -743,8 +874,12 @@ private fun ActiveContentArea(
                 ) {
                     detectTapGestures(
                         onTap = {
-                            if (state.isWidgetEditMode) viewModel.exitWidgetEditMode()
-                            else runCatching { focusRequester.requestFocus() }
+                            val isImeOpenNow = imeInsets.getBottom(density) > 0
+                            when {
+                                state.isWidgetEditMode -> viewModel.exitWidgetEditMode()
+                                isImeOpenNow -> onDismissKeyboard()
+                                else -> onOpenKeyboard()
+                            }
                         },
                         onDoubleTap = {
                             if (!state.isWidgetEditMode) triggerGesture(HomeGestureTrigger.DOUBLE_TAP)
@@ -802,8 +937,15 @@ private fun ActiveContentArea(
                                 val absX = abs(avgDx)
                                 val absY = abs(avgDy)
                                 if (absY > swipeThresholdPx && absY > absX * 1.25f) {
-                                    if (avgDy > 0f) triggerGesture(HomeGestureTrigger.SWIPE_DOWN)
-                                    else triggerGesture(HomeGestureTrigger.SWIPE_UP)
+                                    if (avgDy > 0f) {
+                                        if (imeInsets.getBottom(density) > 0) {
+                                            onDismissKeyboard()
+                                        } else {
+                                            triggerGesture(HomeGestureTrigger.SWIPE_DOWN)
+                                        }
+                                    } else {
+                                        triggerGesture(HomeGestureTrigger.SWIPE_UP)
+                                    }
                                 } else if (absX > swipeThresholdPx && absX > absY * 1.25f) {
                                     if (avgDx > 0f) triggerGesture(HomeGestureTrigger.SWIPE_RIGHT)
                                     else triggerGesture(HomeGestureTrigger.SWIPE_LEFT)
@@ -821,6 +963,19 @@ private fun ActiveContentArea(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            val imeBottom = imeInsets.getBottom(this).toFloat()
+                            if (imeBottom > 0.5f) {
+                                val navBottom = navBarInsets.getBottom(this).toFloat()
+                                val effectiveIme = (imeBottom - navBottom).coerceAtLeast(0f)
+                                val progress = (effectiveIme / 260.dp.toPx()).coerceIn(0f, 1f)
+                                val scale = 1f - 0.04f * progress
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = 1f - 0.16f * progress
+                                translationY = -8.dp.toPx() * progress
+                            }
+                        }
                         .verticalScroll(rememberScrollState())
                         .padding(top = 18.dp, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -830,7 +985,7 @@ private fun ActiveContentArea(
                         widgets = widgets,
                         widgetController = viewModel.widgetController,
                         batteryPercent = state.telemetry?.batteryPercent,
-                        onDarkWallpaper = hasWallpaperBackdrop,
+                        onDarkWallpaper = isDarkWallpaperBackdrop,
                         isEditMode = state.isWidgetEditMode,
                         editingWidgetId = state.editingWidgetId,
                         hardwareToggleStates = state.hardwareToggleStates,
@@ -871,7 +1026,7 @@ private fun ActiveContentArea(
                 QuickCommandPrefixStrip(
                     onSelectPrefix = { prefix ->
                         viewModel.onInputChanged(prefix)
-                        runCatching { focusRequester.requestFocus() }
+                        onOpenKeyboard()
                     }
                 )
             }
@@ -914,12 +1069,17 @@ private fun ActiveContentArea(
     val intent = state.commandPlan?.primary
     val listState = rememberLazyListState()
 
-    // Optional Hide Keyboard on Scroll (ON by default — toggleable in Studio)
+    // Smooth Hide Keyboard on Scroll (harmonized with Android 11+ interactive imeNestedScroll)
     LaunchedEffect(listState.isScrollInProgress, state.preferences.dismissKeyboardOnScroll) {
         if (listState.isScrollInProgress && state.preferences.dismissKeyboardOnScroll) {
-            runCatching {
-                focusManager.clearFocus(force = false)
-                keyboardController?.hide()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Let imeNestedScroll track finger smoothly first; dismiss only if scroll continues while IME stays open
+                delay(150L)
+                if (listState.isScrollInProgress && imeInsets.getBottom(density) > 0) {
+                    onDismissKeyboard()
+                }
+            } else {
+                onDismissKeyboard()
             }
         }
     }
@@ -963,7 +1123,10 @@ private fun ActiveContentArea(
         state = listState,
         modifier = modifier
             .fillMaxWidth()
-            .imeNestedScroll()
+            .then(
+                if (state.preferences.dismissKeyboardOnScroll) Modifier.imeNestedScroll()
+                else Modifier
+            )
             .padding(horizontal = 16.dp),
         reverseLayout = thumbFirst,
         contentPadding = PaddingValues(top = 12.dp, bottom = 6.dp),
@@ -1059,6 +1222,7 @@ private fun ActiveContentArea(
                                 isSelected = idx == state.selectedIndex,
                                 hardwareToggleStates = state.hardwareToggleStates,
                                 hapticEnabled = state.preferences.hapticFeedback,
+                                swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
                                 highlightQuery = state.inputText,
                                 highlightEnabled = state.preferences.highlightMatchText,
                                 onSelect = { viewModel.launchUniversalMatch(match) },
@@ -1151,7 +1315,10 @@ private fun ActiveContentArea(
                                 domain = activeDomain,
                                 messagePreview = msgBody,
                                 isSelected = idx == state.selectedIndex,
+                                hapticEnabled = state.preferences.hapticFeedback,
+                                swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
                                 onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
+                                onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
                                 onLongPressPreview = { viewModel.previewContact(contact) }
                             )
                         }
@@ -1470,7 +1637,7 @@ private fun FileHoldActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

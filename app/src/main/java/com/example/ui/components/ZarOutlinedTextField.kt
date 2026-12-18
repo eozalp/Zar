@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,12 +31,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
  * Crash-proof Material 3 Outlined Text Field backed by Compose Foundation 1.7's modern
  * `BasicTextField(state: TextFieldState)` API.
- * Completely bypasses `CoreTextField` / `LegacyCursorAnchorInfoController` (AOSP #343638941 NPE).
+ * Completely bypasses `CoreTextField` / `LegacyCursorAnchorInfoController` (AOSP #343638941 NPE)
+ * and automatically scrolls itself above the IME via BringIntoViewRequester when focused.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ZarOutlinedTextField(
     value: String,
@@ -52,6 +58,17 @@ fun ZarOutlinedTextField(
     val latestValue by rememberUpdatedState(value)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     var isFocused by remember { mutableStateOf(false) }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+
+    LaunchedEffect(isFocused) {
+        if (isFocused) {
+            // Re-request after IME animation settles so fields inside LazyColumns stay fully above keyboard
+            delay(100L)
+            bringIntoViewRequester.bringIntoView()
+            delay(220L)
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
 
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.collect { typed ->
@@ -79,7 +96,7 @@ fun ZarOutlinedTextField(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(borderWidth, borderColor),
-        modifier = modifier
+        modifier = modifier.bringIntoViewRequester(bringIntoViewRequester)
     ) {
         Column(
             modifier = Modifier

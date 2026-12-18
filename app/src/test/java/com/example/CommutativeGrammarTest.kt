@@ -999,4 +999,29 @@ class CommutativeGrammarTest {
         val searchSpans = highlighted.spanStyles.filter { it.item.background == matchBg && it.item.color == matchFg }
         assertEquals(2, searchSpans.size)
     }
+
+    @Test
+    fun `live token pills extract roles accurately and remove selected token cleanly`() {
+        val raw = ".d.pdf.sun rapor"
+        val pills = com.example.ui.components.extractLiveTokenPills(raw)
+        assertEquals(3, pills.size)
+        assertEquals(".d", pills[0].raw)
+        assertEquals(com.example.ui.components.TokenPillRole.DOMAIN, pills[0].role)
+        assertEquals(".pdf", pills[1].raw)
+        assertEquals(com.example.ui.components.TokenPillRole.MODIFIER, pills[1].role)
+        assertEquals(".sun", pills[2].raw)
+        assertEquals(com.example.ui.components.TokenPillRole.PIPE, pills[2].role)
+
+        val afterRemove = com.example.ui.components.removeTokenRange(raw, pills[1].startIndex, pills[1].endIndex)
+        assertEquals(".d.sun rapor", afterRemove)
+    }
+
+    @Test
+    fun `wallpaper preset luminance auto-contrast distinguishes dark and daylight presets`() {
+        assertTrue(com.example.system.WallpaperPreset.NIGHT_OCEAN.isDarkBackdrop(0f))
+        assertFalse(com.example.system.WallpaperPreset.DAYLIGHT_MIST.isDarkBackdrop(0f))
+        assertFalse(com.example.system.WallpaperPreset.PAPER_WARMTH.isDarkBackdrop(0f))
+        // Heavy dark scrim flips bright daylight wallpaper into dark backdrop automatically
+        assertTrue(com.example.system.WallpaperPreset.DAYLIGHT_MIST.isDarkBackdrop(0.65f))
+    }
 }

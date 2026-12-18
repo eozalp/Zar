@@ -47,6 +47,9 @@ data class ZarPreferences(
     val capsuleAuraEnabled: Boolean = true,
     val frostedGlassBlurEnabled: Boolean = true,
     val dynamicStatusPillEnabled: Boolean = true,
+    val liveTokenPillsEnabled: Boolean = true,
+    val swipeRowActionsEnabled: Boolean = true,
+    val autoWallpaperContrastEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
@@ -91,6 +94,9 @@ class ZarPreferencesStore(private val context: Context) {
         val CAPSULE_AURA_ENABLED = booleanPreferencesKey("capsule_aura_enabled")
         val FROSTED_GLASS_BLUR_ENABLED = booleanPreferencesKey("frosted_glass_blur_enabled")
         val DYNAMIC_STATUS_PILL_ENABLED = booleanPreferencesKey("dynamic_status_pill_enabled")
+        val LIVE_TOKEN_PILLS_ENABLED = booleanPreferencesKey("live_token_pills_enabled")
+        val SWIPE_ROW_ACTIONS_ENABLED = booleanPreferencesKey("swipe_row_actions_enabled")
+        val AUTO_WALLPAPER_CONTRAST_ENABLED = booleanPreferencesKey("auto_wallpaper_contrast_enabled")
         val HAPTIC = booleanPreferencesKey("haptic_feedback")
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
@@ -159,6 +165,9 @@ class ZarPreferencesStore(private val context: Context) {
             capsuleAuraEnabled = prefs[Keys.CAPSULE_AURA_ENABLED] ?: true,
             frostedGlassBlurEnabled = prefs[Keys.FROSTED_GLASS_BLUR_ENABLED] ?: true,
             dynamicStatusPillEnabled = prefs[Keys.DYNAMIC_STATUS_PILL_ENABLED] ?: true,
+            liveTokenPillsEnabled = prefs[Keys.LIVE_TOKEN_PILLS_ENABLED] ?: true,
+            swipeRowActionsEnabled = prefs[Keys.SWIPE_ROW_ACTIONS_ENABLED] ?: true,
+            autoWallpaperContrastEnabled = prefs[Keys.AUTO_WALLPAPER_CONTRAST_ENABLED] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
@@ -267,6 +276,18 @@ class ZarPreferencesStore(private val context: Context) {
 
     suspend fun setDynamicStatusPillEnabled(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.DYNAMIC_STATUS_PILL_ENABLED] = enabled }
+    }
+
+    suspend fun setLiveTokenPillsEnabled(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.LIVE_TOKEN_PILLS_ENABLED] = enabled }
+    }
+
+    suspend fun setSwipeRowActionsEnabled(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.SWIPE_ROW_ACTIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoWallpaperContrastEnabled(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.AUTO_WALLPAPER_CONTRAST_ENABLED] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {

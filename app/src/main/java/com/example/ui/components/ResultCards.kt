@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Movie
@@ -115,6 +116,7 @@ fun UniversalMatchRow(
     isSelected: Boolean,
     hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
     hapticEnabled: Boolean = true,
+    swipeActionsEnabled: Boolean = true,
     highlightQuery: String = "",
     highlightEnabled: Boolean = true,
     onSelect: () -> Unit,
@@ -126,19 +128,89 @@ fun UniversalMatchRow(
 ) {
     val bgColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
     val highlightColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
+    val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+    val onSecondaryContainer = MaterialTheme.colorScheme.onSecondaryContainer
+    val tertiaryContainer = MaterialTheme.colorScheme.tertiaryContainer
+    val onTertiaryContainer = MaterialTheme.colorScheme.onTertiaryContainer
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(bgColor)
-            .combinedClickable(
-                onClick = onSelect,
-                onLongClick = onLongPressPreview
+    val startSwipe: SwipeRowAction? = when (match) {
+        is UniversalMatch.AppMatch -> onLongPressPreview?.let { preview ->
+            SwipeRowAction(
+                label = "Bilgi",
+                icon = Icons.Default.Info,
+                containerColor = secondaryContainer,
+                contentColor = onSecondaryContainer,
+                onTrigger = preview
             )
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-            .testTag("match_row_${match.id}")
+        }
+        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+            SwipeRowAction(
+                label = "Ara",
+                icon = Icons.Default.Call,
+                containerColor = primaryContainer,
+                contentColor = onPrimaryContainer,
+                onTrigger = { onQuickContactAction(match.contact, CommandDomain.CALL) }
+            )
+        } else null
+        is UniversalMatch.SnippetMatch -> SwipeRowAction(
+            label = "Kopyala",
+            icon = Icons.Default.ContentCopy,
+            containerColor = primaryContainer,
+            contentColor = onPrimaryContainer,
+            onTrigger = onSelect
+        )
+        is UniversalMatch.MacroMatch -> SwipeRowAction(
+            label = "Çalıştır",
+            icon = Icons.Default.Bolt,
+            containerColor = primaryContainer,
+            contentColor = onPrimaryContainer,
+            onTrigger = onSelect
+        )
+        else -> null
+    }
+    val endSwipe: SwipeRowAction? = when (match) {
+        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+            SwipeRowAction(
+                label = "WhatsApp",
+                icon = Icons.AutoMirrored.Filled.Chat,
+                containerColor = tertiaryContainer,
+                contentColor = onTertiaryContainer,
+                onTrigger = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) }
+            )
+        } else null
+        is UniversalMatch.AppMatch -> match.app.shortcuts.firstOrNull()?.let { sc ->
+            SwipeRowAction(
+                label = sc.shortLabel.take(14),
+                icon = Icons.Default.Bolt,
+                containerColor = tertiaryContainer,
+                contentColor = onTertiaryContainer,
+                onTrigger = { onAppShortcutClick(sc) }
+            )
+        }
+        else -> null
+    }
+
+    SwipeActionRow(
+        enabled = swipeActionsEnabled,
+        hapticEnabled = hapticEnabled,
+        startAction = startSwipe,
+        endAction = endSwipe,
+        modifier = modifier
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(bgColor)
+                .combinedClickable(
+                    onClick = onSelect,
+                    onLongClick = onLongPressPreview
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+                .testTag("match_row_${match.id}")
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (match) {
                 is UniversalMatch.AppMatch -> {
@@ -377,6 +449,7 @@ fun UniversalMatchRow(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -386,7 +459,10 @@ fun ContactCommandRow(
     domain: CommandDomain,
     messagePreview: String,
     isSelected: Boolean,
+    hapticEnabled: Boolean = true,
+    swipeActionsEnabled: Boolean = true,
     onTapContact: (ContactEntry, String?) -> Unit,
+    onQuickContactAction: ((ContactEntry, CommandDomain) -> Unit)? = null,
     onLongPressPreview: (() -> Unit)? = null
 ) {
     val actionIcon = when (domain) {
@@ -397,19 +473,44 @@ fun ContactCommandRow(
         else -> Icons.AutoMirrored.Filled.Send
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .combinedClickable(
-                onClick = { onTapContact(contact, null) },
-                onLongClick = onLongPressPreview
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag("contact_action_row_${contact.id}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    val startSwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
+        SwipeRowAction(
+            label = "Ara",
+            icon = Icons.Default.Call,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            onTrigger = { onQuickContactAction(contact, CommandDomain.CALL) }
+        )
+    } else null
+    val endSwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
+        SwipeRowAction(
+            label = "WhatsApp",
+            icon = Icons.AutoMirrored.Filled.Chat,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            onTrigger = { onQuickContactAction(contact, CommandDomain.WHATSAPP) }
+        )
+    } else null
+
+    SwipeActionRow(
+        enabled = swipeActionsEnabled,
+        hapticEnabled = hapticEnabled,
+        startAction = startSwipe,
+        endAction = endSwipe
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+                .combinedClickable(
+                    onClick = { onTapContact(contact, null) },
+                    onLongClick = onLongPressPreview
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("contact_action_row_${contact.id}"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             InitialAvatar(contact.displayName.take(1).uppercase(), MaterialTheme.colorScheme.primaryContainer)
             Spacer(Modifier.width(12.dp))
@@ -455,6 +556,7 @@ fun ContactCommandRow(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -702,14 +804,17 @@ fun CalculatorLiveCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = calc.formattedValue,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
                     text = calc.expression,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
