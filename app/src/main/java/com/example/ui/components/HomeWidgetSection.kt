@@ -72,6 +72,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.system.ClockAlignment
 import com.example.system.ClockWidgetConfig
 import com.example.system.HardwareToggleId
@@ -582,11 +583,16 @@ private fun BuiltInClockWidgetView(
         }
     }
 
-    LaunchedEffect(config.showSeconds) {
+    // Lifecycle-gated seconds ticker: zero background wakeups when screen is off or launcher is paused
+    LaunchedEffect(config.showSeconds, lifecycleOwner) {
         if (config.showSeconds) {
-            while (true) {
-                nowMillis = System.currentTimeMillis()
-                delay(1000L)
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    nowMillis = now
+                    val waitMs = (1000L - (now % 1000L)).coerceIn(50L, 1000L)
+                    delay(waitMs)
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.graphics.Color
 import com.example.grammar.CommandDomain
 import com.example.grammar.CommutativeGrammar
 import com.example.grammar.FileFilterFacet
@@ -8,6 +9,7 @@ import com.example.grammar.PipeActionFacet
 import com.example.grammar.PowerActionFacet
 import com.example.grammar.SortFacet
 import com.example.grammar.VolumeChannelFacet
+import com.example.preview.PreviewSyntaxHighlighter
 import com.example.server.SelfSignedTlsHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -962,5 +964,39 @@ class CommutativeGrammarTest {
         val sablonCmd = CommutativeGrammar.parsePlan(".şablon").primary
         assertEquals(CommandDomain.CLIPBOARD, sablonCmd.domain)
         assertTrue(PipeActionFacet.SNIPPETS in sablonCmd.pipeActions)
+    }
+
+    @Test
+    fun `preview syntax highlighter styles keywords strings comments numbers and search matches`() {
+        assertTrue(PreviewSyntaxHighlighter.isCodeExtension("kt"))
+        assertTrue(PreviewSyntaxHighlighter.isCodeExtension("JSON"))
+        assertFalse(PreviewSyntaxHighlighter.isCodeExtension("txt"))
+
+        val kwColor = Color.Blue
+        val strColor = Color.Green
+        val cmtColor = Color.Gray
+        val numColor = Color.Cyan
+        val matchBg = Color.Yellow
+        val matchFg = Color.Black
+
+        val line = "val count = 42 // \"hello\" count"
+        val highlighted = PreviewSyntaxHighlighter.highlightLine(
+            line = line,
+            extension = "kt",
+            searchQuery = "count",
+            keywordColor = kwColor,
+            stringColor = strColor,
+            commentColor = cmtColor,
+            numberColor = numColor,
+            matchBgColor = matchBg,
+            matchFgColor = matchFg
+        )
+
+        assertEquals(line, highlighted.text)
+        assertTrue(highlighted.spanStyles.any { it.item.color == kwColor && it.start == 0 && it.end == 3 })
+        assertTrue(highlighted.spanStyles.any { it.item.color == numColor && it.start == 12 && it.end == 14 })
+        assertTrue(highlighted.spanStyles.any { it.item.color == cmtColor && it.start == 15 && it.end == line.length })
+        val searchSpans = highlighted.spanStyles.filter { it.item.background == matchBg && it.item.color == matchFg }
+        assertEquals(2, searchSpans.size)
     }
 }

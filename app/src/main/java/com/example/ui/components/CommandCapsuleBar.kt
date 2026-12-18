@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.PowerManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -59,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -82,9 +84,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -219,7 +225,33 @@ fun CommandCapsuleBar(
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "capsule_aura_secondary"
     )
-    val showLiveAura = capsuleAuraEnabled && isFocused && liveText.isNotEmpty()
+    val capsuleContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var isPowerSaveMode by remember(capsuleContext) {
+        mutableStateOf(
+            capsuleContext.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+        )
+    }
+    DisposableEffect(lifecycleOwner, capsuleContext) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    isPowerSaveMode = capsuleContext
+                        .getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                }
+                Lifecycle.Event.ON_PAUSE -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val showLiveAura = capsuleAuraEnabled && isFocused && liveText.isNotEmpty() && isResumed && !isPowerSaveMode
     val animatedFocusBrush: Brush = if (showLiveAura) {
         val infiniteTransition = rememberInfiniteTransition(label = "capsule_aura_spin")
         val phase by infiniteTransition.animateFloat(

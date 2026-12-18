@@ -3,7 +3,9 @@ package com.example
 import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -61,9 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.preview.UniversalFilePreviewOverlay
 import com.example.system.CapabilityGrantState
+import com.example.system.FileThumbnailCache
 import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
 import com.example.ui.CommandStudioScreen
+import com.example.ui.CustomWallpaperCache
 import com.example.ui.LauncherHomeScreen
 import com.example.ui.ZarScreen
 import com.example.ui.ZarUiEvent
@@ -84,6 +88,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             ZarAppRoot()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            FileThumbnailCache.clearCache()
+            CustomWallpaperCache.clear()
         }
     }
 }
@@ -129,6 +141,29 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.widgetController.stopListening()
+        }
+    }
+
+    // Evict transient preview & thumbnail caches when Android signals memory pressure
+    DisposableEffect(context, viewModel) {
+        val appCtx = context.applicationContext
+        val memCallback = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                    viewModel.onTrimMemory()
+                    CustomWallpaperCache.clear()
+                }
+            }
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            @Deprecated("Deprecated in Android API 34")
+            override fun onLowMemory() {
+                viewModel.onTrimMemory()
+                CustomWallpaperCache.clear()
+            }
+        }
+        appCtx.registerComponentCallbacks(memCallback)
+        onDispose {
+            appCtx.unregisterComponentCallbacks(memCallback)
         }
     }
 
@@ -475,11 +510,17 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                     file = file,
                     content = state.previewContent,
                     isFullScreen = state.isPreviewFullScreen,
+                    siblingFiles = state.fileMatches,
+                    onNavigateSibling = viewModel::openSiblingPreview,
                     onToggleFullScreen = viewModel::togglePreviewFullScreen,
                     onSelectPdfPage = viewModel::selectPdfPage,
                     onServeWifi = viewModel::serveSingleFileWifi,
                     onShare = viewModel::shareFile,
                     onOpenExternal = viewModel::openFileExternal,
+                    onInspectArchive = { archive ->
+                        viewModel.closeFilePreview()
+                        viewModel.openArchiveExplorer(archive)
+                    },
                     onRequestMove = viewModel::requestMoveFile,
                     onDelete = viewModel::requestDeleteFile,
                     onCopyText = { viewModel.copyText(it, "İçerik panoya kopyalandı") },

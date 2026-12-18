@@ -56,6 +56,7 @@ import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
 import com.example.system.FilePowerTools
+import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
 import com.example.system.GestureBinding
 import com.example.system.HardwareSystemBridge
@@ -156,6 +157,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private var pingJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var archiveJob: Job? = null
+    private var previewLoadJob: Job? = null
+    private var pdfPrefetchJob: Job? = null
     private var lastInputLength: Int = 0
     private var lastDismissedClipboardText: String? = null
     private var lastAutoLaunchedKey: String? = null
@@ -2713,25 +2716,50 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             openArchiveExplorer(file)
             return
         }
+        loadFilePreviewInternal(file = file, keepFullScreen = false)
+    }
+
+    fun openSiblingPreview(file: SafFileItem) {
+        // Keep fullscreen immersion & allow inspecting archive headers smoothly when stepping through siblings
+        loadFilePreviewInternal(file = file, keepFullScreen = _uiState.value.isPreviewFullScreen)
+    }
+
+    private fun loadFilePreviewInternal(file: SafFileItem, keepFullScreen: Boolean) {
+        previewLoadJob?.cancel()
+        pdfPrefetchJob?.cancel()
         _uiState.update {
             it.copy(
                 activePreviewFile = file,
                 previewContent = FilePreviewContent.Loading,
-                isPreviewFullScreen = false,
+                isPreviewFullScreen = keepFullScreen,
                 fileActionMenuTarget = null
             )
         }
-        viewModelScope.launch {
+        previewLoadJob = viewModelScope.launch {
             val content = previewLoader.load(file, pdfPage = 0)
+            if (_uiState.value.activePreviewFile?.documentUri != file.documentUri) return@launch
             _uiState.update { it.copy(previewContent = content) }
+            if (content is FilePreviewContent.PdfContent && content.pageCount > 1) {
+                pdfPrefetchJob = viewModelScope.launch {
+                    previewLoader.prefetchPdfPage(file, 1)
+                }
+            }
         }
     }
 
     fun selectPdfPage(pageIndex: Int) {
         val file = _uiState.value.activePreviewFile ?: return
-        viewModelScope.launch {
+        previewLoadJob?.cancel()
+        pdfPrefetchJob?.cancel()
+        previewLoadJob = viewModelScope.launch {
             val content = previewLoader.load(file, pdfPage = pageIndex)
+            if (_uiState.value.activePreviewFile?.documentUri != file.documentUri) return@launch
             _uiState.update { it.copy(previewContent = content) }
+            if (content is FilePreviewContent.PdfContent && pageIndex + 1 < content.pageCount) {
+                pdfPrefetchJob = viewModelScope.launch {
+                    previewLoader.prefetchPdfPage(file, pageIndex + 1)
+                }
+            }
         }
     }
 
@@ -2740,6 +2768,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeFilePreview() {
+        previewLoadJob?.cancel()
+        pdfPrefetchJob?.cancel()
+        previewLoader.clearTransientCaches()
         _uiState.update {
             it.copy(
                 activePreviewFile = null,
@@ -2747,6 +2778,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 isPreviewFullScreen = false
             )
         }
+    }
+
+    fun onTrimMemory() {
+        previewLoader.clearTransientCaches()
+        FileThumbnailCache.clearCache()
     }
 
     fun openFileExternal(file: SafFileItem) {
@@ -4196,6 +4232,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         pingJob?.cancel()
         duplicateScanJob?.cancel()
         archiveJob?.cancel()
+        previewLoadJob?.cancel()
+        pdfPrefetchJob?.cancel()
+        previewLoader.clearTransientCaches()
         widgetController.stopListening()
         wifiServer.destroy()
     }

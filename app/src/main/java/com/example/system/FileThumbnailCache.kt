@@ -12,21 +12,29 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
  * Lightweight, battery-friendly in-memory thumbnail cache for `.d` file rows:
  * - Decodes tiny 96x96 thumbnails for photos, videos, and APK icons off the main thread.
- * - Strictly capped LRU cache (~6 MB max) so memory stays tiny and scrolling stays 60fps.
+ * - Strictly capped LRU cache (~6 MB max) + Semaphore(3) decode cap so scrolling stays 60fps
+ *   without spiking CPU/battery during fast flings.
  */
 object FileThumbnailCache {
 
     private const val THUMB_PX = 96
 
     private val cache = object : LruCache<String, ImageBitmap>(120) {}
+    private val decodeSemaphore = Semaphore(permits = 3)
 
     fun getCached(key: String): ImageBitmap? = cache.get(key)
+
+    fun clearCache() {
+        cache.evictAll()
+    }
 
     fun supportsThumbnail(file: SafFileItem): Boolean {
         return file.category == FileCategory.IMAGE ||
@@ -39,15 +47,19 @@ object FileThumbnailCache {
         val key = "${file.documentUri}|${file.lastModified}"
         cache.get(key)?.let { return it }
 
-        val decoded = withContext(Dispatchers.IO) {
-            runCatching {
-                when {
-                    file.category == FileCategory.IMAGE -> decodeImageThumb(context, file)
-                    file.category == FileCategory.VIDEO -> decodeVideoThumb(context, file)
-                    file.extension.equals("apk", ignoreCase = true) -> decodeApkIcon(context, file)
-                    else -> null
-                }
-            }.getOrNull()
+        val decoded = decodeSemaphore.withPermit {
+            // Re-check cache after waiting for permit in case another row decoded it
+            cache.get(key)?.let { return it }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    when {
+                        file.category == FileCategory.IMAGE -> decodeImageThumb(context, file)
+                        file.category == FileCategory.VIDEO -> decodeVideoThumb(context, file)
+                        file.extension.equals("apk", ignoreCase = true) -> decodeApkIcon(context, file)
+                        else -> null
+                    }
+                }.getOrNull()
+            }
         }
 
         val imageBitmap = decoded?.asImageBitmap()

@@ -1,8 +1,11 @@
 package com.example.ui
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.PowerManager
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -151,6 +154,45 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
+/**
+ * Memory-safe LRU cache for custom home wallpapers:
+ * Decodes via inJustDecodeBounds + inSampleSize capped at 1920px in RGB_565
+ * (saving ~75-90% RAM vs raw BitmapFactory.decodeFile on 12-48MP photos).
+ */
+internal object CustomWallpaperCache {
+    private const val MAX_DIM_PX = 1920
+    private val cache = object : LruCache<String, ImageBitmap>(3) {}
+
+    fun clear() {
+        cache.evictAll()
+    }
+
+    fun decodeCached(path: String): ImageBitmap? {
+        val file = File(path)
+        if (!file.exists()) return null
+        val key = "${file.absolutePath}|${file.lastModified()}"
+        cache.get(key)?.let { return it }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= MAX_DIM_PX ||
+            bounds.outHeight / (sample * 2) >= MAX_DIM_PX
+        ) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample.coerceAtLeast(1)
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+        if (bitmap != null) {
+            cache.put(key, bitmap)
+        }
+        return bitmap
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LauncherHomeScreen(
@@ -196,16 +238,20 @@ fun LauncherHomeScreen(
     val customWallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, wp.mode, wp.customImagePath) {
         value = if (wp.mode == WallpaperMode.CUSTOM_PHOTO && !wp.customImagePath.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val file = File(wp.customImagePath)
-                    if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
-                }.getOrNull()
+                runCatching { CustomWallpaperCache.decodeCached(wp.customImagePath) }.getOrNull()
             }
         } else null
     }
 
+    // Battery-aware blur gating: automatically skip GPU blur pass when Android Battery Saver is active
+    val homeContext = LocalContext.current
+    val isPowerSaveMode = remember(homeContext, state.telemetry?.batteryPercent) {
+        homeContext.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+    }
+
     // #7 Android 12+ dynamic frosted backdrop blur: razor-sharp on empty Home, softly blurred when searching/reading cards
     val shouldBlurBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !isPowerSaveMode &&
         state.preferences.frostedGlassBlurEnabled &&
         state.preferences.translucentSurfaces &&
         !isZeroState &&
