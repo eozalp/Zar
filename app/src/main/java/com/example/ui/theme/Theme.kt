@@ -31,7 +31,8 @@ data class ZarVisualStyle(
     val frostedGlassBlurEnabled: Boolean = true,
     val springAnimationsEnabled: Boolean = true,
     val isWallpaperBackdrop: Boolean = false,
-    val isDark: Boolean = false
+    val isDark: Boolean = false,
+    val wallpaperAccentTint: Color? = null
 ) {
     /**
      * Computes clean wallpaper-adaptive surface alpha:
@@ -49,22 +50,34 @@ data class ZarVisualStyle(
 
     /**
      * Subtle 1dp luminous top-edge specular rim for frosted glass cards and capsules.
+     * Gently blends the dominant wallpaper chromatic accent when available.
      */
     fun glassSpecularBorder(): BorderStroke? {
         if (!translucentSurfaces || !frostedGlassBlurEnabled) return null
         val topAlpha = when {
-            isWallpaperBackdrop && isDark -> 0.34f
-            isWallpaperBackdrop -> 0.52f
-            isDark -> 0.18f
-            else -> 0.28f
+            isWallpaperBackdrop && isDark -> 0.36f
+            isWallpaperBackdrop -> 0.54f
+            isDark -> 0.20f
+            else -> 0.30f
         }
-        val bottomAlpha = if (isDark) 0.04f else 0.06f
-        val rimTint = if (isDark || isWallpaperBackdrop) Color.White else Color.Black
+        val bottomAlpha = if (isDark) 0.05f else 0.07f
+        val accent = wallpaperAccentTint
+        val topColor = if (accent != null && isWallpaperBackdrop) {
+            Color(
+                red = (Color.White.red * 0.65f + accent.red * 0.35f).coerceIn(0f, 1f),
+                green = (Color.White.green * 0.65f + accent.green * 0.35f).coerceIn(0f, 1f),
+                blue = (Color.White.blue * 0.65f + accent.blue * 0.35f).coerceIn(0f, 1f),
+                alpha = topAlpha
+            )
+        } else {
+            Color.White.copy(alpha = topAlpha)
+        }
+        val rimTint = accent ?: if (isDark || isWallpaperBackdrop) Color.White else Color.Black
         return BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = topAlpha),
+                    topColor,
                     rimTint.copy(alpha = bottomAlpha),
                     Color.Transparent
                 )
@@ -202,6 +215,7 @@ fun ZarTheme(
     frostedGlassBlurEnabled: Boolean = true,
     springAnimationsEnabled: Boolean = true,
     isWallpaperBackdrop: Boolean = false,
+    wallpaperAccentTint: Color? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -239,7 +253,8 @@ fun ZarTheme(
         frostedGlassBlurEnabled = frostedGlassBlurEnabled,
         springAnimationsEnabled = springAnimationsEnabled,
         isWallpaperBackdrop = isWallpaperBackdrop,
-        isDark = isDark
+        isDark = isDark,
+        wallpaperAccentTint = wallpaperAccentTint
     )
 
     val view = LocalView.current

@@ -162,6 +162,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private var lastInputLength: Int = 0
     private var lastDismissedClipboardText: String? = null
     private var lastAutoLaunchedKey: String? = null
+    private var pendingDirectCallPhone: String? = null
     private var historyCursor: Int = -1
 
     init {
@@ -853,7 +854,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeStudio() {
+        val shouldFocus = _uiState.value.preferences.autoFocusKeyboard
         _uiState.update { it.copy(currentScreen = ZarScreen.HOME) }
+        if (shouldFocus) {
+            _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+        }
     }
 
     fun openCreaturePreview(item: OsCreatureItem) {
@@ -932,6 +937,80 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             closeStudio()
         } else {
             handleHomeBack()
+        }
+    }
+
+    /**
+     * Called from MainActivity.onNewIntent when the user taps the Android Home button
+     * while Zar is already running in singleTask mode. Cleanly unwinds Studio/overlays
+     * back to Home and triggers keyboard focus if enabled.
+     */
+    fun onHomeButtonPressed() {
+        val state = _uiState.value
+        val hadOverlay = state.currentScreen != ZarScreen.HOME ||
+            state.showAppDrawer ||
+            state.showQuickSketch ||
+            state.activePreviewFile != null ||
+            state.activeArchiveFile != null ||
+            state.activeCreaturePreview != null ||
+            state.showHomeLongPressMenu ||
+            state.showWidgetPickerSheet ||
+            state.showWallpaperSheet ||
+            state.showStorageMountSheet ||
+            state.isWidgetEditMode ||
+            state.inputText.isNotEmpty() ||
+            state.feedbackCard != null
+
+        if (hadOverlay) {
+            previewLoadJob?.cancel()
+            pdfPrefetchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    currentScreen = ZarScreen.HOME,
+                    showAppDrawer = false,
+                    showQuickSketch = false,
+                    activePreviewFile = null,
+                    previewSiblings = emptyList(),
+                    activeArchiveFile = null,
+                    activeCreaturePreview = null,
+                    showHomeLongPressMenu = false,
+                    showWidgetPickerSheet = false,
+                    showWallpaperSheet = false,
+                    showStorageMountSheet = false,
+                    editingGestureTrigger = null,
+                    isWidgetEditMode = false,
+                    editingWidgetId = null,
+                    feedbackCard = null
+                )
+            }
+            if (state.inputText.isNotEmpty()) {
+                clearInput()
+            }
+        }
+        if (_uiState.value.preferences.autoFocusKeyboard) {
+            _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+        }
+    }
+
+    fun callPhoneDirectly(phoneNumber: String) {
+        val clean = phoneNumber.trim()
+        if (clean.isBlank()) return
+        if (contactsBridge.hasCallPhonePermission()) {
+            contactsBridge.callDirectly(clean)
+        } else {
+            pendingDirectCallPhone = clean
+            _events.tryEmit(ZarUiEvent.RequestCallPhonePermission)
+        }
+    }
+
+    fun onCallPhonePermissionResult(granted: Boolean) {
+        val phone = pendingDirectCallPhone ?: return
+        pendingDirectCallPhone = null
+        if (granted) {
+            contactsBridge.callDirectly(phone)
+        } else {
+            contactsBridge.dial(phone)
+            showStatus("Doğrudan arama izni verilmedi — arama ekranı açıldı")
         }
     }
 
@@ -1947,7 +2026,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             CommandDomain.SMS -> contactsBridge.sendSms(phone, body)
             CommandDomain.WHATSAPP -> contactsBridge.openWhatsApp(phone, body)
             CommandDomain.TELEGRAM -> contactsBridge.openTelegram(phone, body)
-            CommandDomain.CALL -> contactsBridge.dial(phone)
+            CommandDomain.CALL -> callPhoneDirectly(phone)
             else -> Unit
         }
         clearInput()
@@ -2368,7 +2447,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun executeSmartCommand(command: SmartActionCommand) {
         when (command) {
             is SmartActionCommand.Dial -> {
-                contactsBridge.dial(command.phone)
+                callPhoneDirectly(command.phone)
                 clearInput()
             }
             is SmartActionCommand.SendSms -> {
@@ -2475,7 +2554,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     repository.recordUsage("contact:${match.contact.id}")
                     val phone = match.contact.primaryPhone
                     if (phone != null) {
-                        contactsBridge.dial(phone)
+                        callPhoneDirectly(phone)
                     } else {
                         contactsBridge.viewContactCard(match.contact)
                     }
@@ -2598,10 +2677,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun launchApp(app: InstalledApp) {
+    fun launchApp(app: InstalledApp, activityOptions: android.os.Bundle? = null) {
         viewModelScope.launch {
             repository.recordUsage("app:${app.packageName}")
-            appBridge.launchApp(app)
+            appBridge.launchApp(app, activityOptions)
             clearInput()
         }
     }
@@ -2678,12 +2757,16 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 intent?.domain == CommandDomain.CONTACTS -> {
-                    contactsBridge.viewContactCard(contact)
+                    if (phone != null) {
+                        callPhoneDirectly(phone)
+                    } else {
+                        contactsBridge.viewContactCard(contact)
+                    }
                     clearInput()
                 }
                 else -> {
                     if (phone != null) {
-                        contactsBridge.dial(phone)
+                        callPhoneDirectly(phone)
                     } else {
                         contactsBridge.viewContactCard(contact)
                     }
@@ -2699,7 +2782,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             val phone = contact.primaryPhone
             var launched = false
             when (kind) {
-                CommandDomain.CALL -> phone?.let { contactsBridge.dial(it); launched = true }
+                CommandDomain.CALL -> phone?.let { callPhoneDirectly(it); launched = true }
                 CommandDomain.SMS -> phone?.let { contactsBridge.sendSms(it, ""); launched = true }
                 CommandDomain.WHATSAPP -> phone?.let { contactsBridge.openWhatsApp(it, ""); launched = true }
                 CommandDomain.EMAIL -> contact.primaryEmail?.let { contactsBridge.sendEmail(it, ""); launched = true }
@@ -2716,20 +2799,67 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             openArchiveExplorer(file)
             return
         }
-        loadFilePreviewInternal(file = file, keepFullScreen = false)
+        val siblings = resolvePreviewSiblings(file)
+        loadFilePreviewInternal(file = file, keepFullScreen = false, siblingsOverride = siblings)
     }
 
     fun openSiblingPreview(file: SafFileItem) {
-        // Keep fullscreen immersion & allow inspecting archive headers smoothly when stepping through siblings
-        loadFilePreviewInternal(file = file, keepFullScreen = _uiState.value.isPreviewFullScreen)
+        // Keep fullscreen immersion & preserve current sibling playlist while stepping through files
+        val currentSiblings = _uiState.value.previewSiblings
+        val siblings = if (currentSiblings.any { it.documentUri == file.documentUri }) {
+            currentSiblings
+        } else {
+            resolvePreviewSiblings(file)
+        }
+        loadFilePreviewInternal(
+            file = file,
+            keepFullScreen = _uiState.value.isPreviewFullScreen,
+            siblingsOverride = siblings
+        )
     }
 
-    private fun loadFilePreviewInternal(file: SafFileItem, keepFullScreen: Boolean) {
+    private fun resolvePreviewSiblings(file: SafFileItem): List<SafFileItem> {
+        val currentMatches = _uiState.value.fileMatches
+        if (currentMatches.size > 1 && currentMatches.any { it.documentUri == file.documentUri }) {
+            return currentMatches
+        }
+        val folderFiles = activeFolderFiles
+        if (folderFiles.size > 1 && folderFiles.any { it.documentUri == file.documentUri }) {
+            return folderFiles
+        }
+        val parentDir = file.localPath?.substringBeforeLast('/', "")
+        val sameFolder = if (!parentDir.isNullOrBlank()) {
+            indexedFiles.filter {
+                it.folderLabel == file.folderLabel &&
+                    it.localPath?.substringBeforeLast('/', "") == parentDir
+            }
+        } else {
+            emptyList()
+        }
+        if (sameFolder.size > 1 && sameFolder.any { it.documentUri == file.documentUri }) {
+            return sameFolder.sortedByDescending { it.lastModified }
+        }
+        val sameMount = indexedFiles.filter { it.folderLabel == file.folderLabel }
+        if (sameMount.size > 1 && sameMount.any { it.documentUri == file.documentUri }) {
+            return sameMount.sortedByDescending { it.lastModified }.take(120)
+        }
+        if (indexedFiles.size > 1 && indexedFiles.any { it.documentUri == file.documentUri }) {
+            return indexedFiles.sortedByDescending { it.lastModified }.take(120)
+        }
+        return listOf(file)
+    }
+
+    private fun loadFilePreviewInternal(
+        file: SafFileItem,
+        keepFullScreen: Boolean,
+        siblingsOverride: List<SafFileItem>? = null
+    ) {
         previewLoadJob?.cancel()
         pdfPrefetchJob?.cancel()
         _uiState.update {
             it.copy(
                 activePreviewFile = file,
+                previewSiblings = siblingsOverride ?: it.previewSiblings,
                 previewContent = FilePreviewContent.Loading,
                 isPreviewFullScreen = keepFullScreen,
                 fileActionMenuTarget = null
@@ -2774,6 +2904,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activePreviewFile = null,
+                previewSiblings = emptyList(),
                 previewContent = FilePreviewContent.Loading,
                 isPreviewFullScreen = false
             )
@@ -3495,11 +3626,25 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openQuickSketch() {
-        _uiState.update { it.copy(showQuickSketch = true, showHomeLongPressMenu = false) }
+        _uiState.update {
+            it.copy(
+                showQuickSketch = true,
+                isQuickSketchMinimized = false,
+                showHomeLongPressMenu = false
+            )
+        }
+    }
+
+    fun minimizeQuickSketch() {
+        _uiState.update { it.copy(isQuickSketchMinimized = true) }
+    }
+
+    fun restoreQuickSketch() {
+        _uiState.update { it.copy(showQuickSketch = true, isQuickSketchMinimized = false) }
     }
 
     fun dismissQuickSketch() {
-        _uiState.update { it.copy(showQuickSketch = false) }
+        _uiState.update { it.copy(showQuickSketch = false, isQuickSketchMinimized = false) }
     }
 
     fun reportStatusFromOverlay(message: String, isError: Boolean) {

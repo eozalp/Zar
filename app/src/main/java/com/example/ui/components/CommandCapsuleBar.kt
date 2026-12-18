@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.os.PowerManager
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -8,16 +9,22 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -46,13 +53,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardTab
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +98,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -134,6 +146,8 @@ private val QUICK_DOT_ITEMS = listOf(
     QuickDotItem(".çiz", "Çizim", Icons.Default.Brush, ".çiz", true)
 )
 
+enum class CapsulePrimaryAction { RUN, CALL, PREVIEW, WEB }
+
 @Composable
 fun CommandCapsuleBar(
     inputText: String,
@@ -146,7 +160,11 @@ fun CommandCapsuleBar(
     capsuleAuraEnabled: Boolean = true,
     liveTokenPillsEnabled: Boolean = true,
     hasCalcResult: Boolean = false,
+    calcValueText: String? = null,
     hasBangMatch: Boolean = false,
+    primaryActionHint: CapsulePrimaryAction = CapsulePrimaryAction.RUN,
+    onCopyCalcValue: (() -> Unit)? = null,
+    onCopyHexColor: ((String) -> Unit)? = null,
     onInputChange: (String) -> Unit,
     onChipClick: (TokenChip) -> Unit,
     onQuickDotCommand: (String, Boolean) -> Unit = { text, _ -> onInputChange(text) },
@@ -164,11 +182,25 @@ fun CommandCapsuleBar(
     val visualStyle = LocalZarVisualStyle.current
     val zarHaptics = rememberZarHaptics(hapticEnabled)
     val density = LocalDensity.current
+    val smartIme = rememberZarSmartKeyboardController()
+    val activateInput: () -> Unit = {
+        smartIme.openOn(focusRequester)
+    }
     var isFocused by remember { mutableStateOf(false) }
     var dragDx by remember { mutableFloatStateOf(0f) }
     var dragDy by remember { mutableFloatStateOf(0f) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubCarryPx by remember { mutableFloatStateOf(0f) }
+    var executePulseNonce by remember { mutableStateOf(0) }
+    var executePulseActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(executePulseNonce) {
+        if (executePulseNonce > 0) {
+            executePulseActive = true
+            kotlinx.coroutines.delay(140L)
+            executePulseActive = false
+        }
+    }
 
     // Modern Compose 1.7 TextFieldState — completely avoids CoreTextField /
     // LegacyCursorAnchorInfoController (fixes AOSP #343638941 NPE on Android 14/15).
@@ -338,7 +370,7 @@ fun CommandCapsuleBar(
                             val updated = removeTokenRange(liveText, pill.startIndex, pill.endIndex)
                             textFieldState.setTextAndPlaceCursorAtEnd(updated)
                             onInputChange(updated)
-                            runCatching { focusRequester.requestFocus() }
+                            activateInput()
                         },
                         shape = CircleShape,
                         color = accent.copy(alpha = if (visualStyle.isDark) 0.22f else 0.13f),
@@ -414,7 +446,7 @@ fun CommandCapsuleBar(
                             zarHaptics.tick()
                             onQuickDotCommand(item.fillText, item.executeImmediately)
                             if (!item.executeImmediately) {
-                                runCatching { focusRequester.requestFocus() }
+                                activateInput()
                             }
                         },
                         shape = CircleShape,
@@ -483,7 +515,7 @@ fun CommandCapsuleBar(
                         onClick = {
                             zarHaptics.tick()
                             onChipClick(chip)
-                            runCatching { focusRequester.requestFocus() }
+                            activateInput()
                         },
                         shape = CircleShape,
                         color = containerColor.copy(alpha = visualStyle.pillAlpha()),
@@ -504,11 +536,43 @@ fun CommandCapsuleBar(
             }
         }
 
-        // 3. Serene Floating Wallpaper-Adaptive Capsule with Frosted Glass Rim & Live Aura
-        val capsuleShape = RoundedCornerShape(30.dp)
-        val capsuleSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+        // 3. Semantic Shape-Morphing Wallpaper-Adaptive Capsule with Frosted Glass Rim & Live Aura
+        val targetCornerDp = when {
+            isCommandMode -> 18.dp
+            liveText.isNotEmpty() -> 22.dp
+            else -> 30.dp
+        }
+        val animatedCornerDp by animateDpAsState(
+            targetValue = targetCornerDp,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "capsule_corner_morph"
+        )
+        val capsulePulseScale by animateFloatAsState(
+            targetValue = if (executePulseActive) 1.015f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "capsule_execute_pulse"
+        )
+        val capsuleShape = RoundedCornerShape(animatedCornerDp)
+        val circadianTint = rememberCircadianGlassTint(visualStyle.isDark)
+        val baseCapsuleColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
             alpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.84f)
         )
+        val capsuleSurfaceColor = if (circadianTint.alpha > 0f) {
+            Color(
+                red = (baseCapsuleColor.red * (1f - circadianTint.alpha) + circadianTint.red * circadianTint.alpha).coerceIn(0f, 1f),
+                green = (baseCapsuleColor.green * (1f - circadianTint.alpha) + circadianTint.green * circadianTint.alpha).coerceIn(0f, 1f),
+                blue = (baseCapsuleColor.blue * (1f - circadianTint.alpha) + circadianTint.blue * circadianTint.alpha).coerceIn(0f, 1f),
+                alpha = baseCapsuleColor.alpha
+            )
+        } else {
+            baseCapsuleColor
+        }
         val idleSpecularBorder = visualStyle.glassSpecularBorder()
         val borderModifier = when {
             isFocused && liveText.isNotEmpty() -> Modifier.border(
@@ -525,14 +589,28 @@ fun CommandCapsuleBar(
             else -> Modifier
         }
 
+        // Inline Hex Color Swatch detector (e.g. #FF5733 or #0af)
+        val detectedHexColor = remember(liveText) { parseInlineHexColor(liveText) }
+
+        val isTranslucentGlass = visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop
         Surface(
             shape = capsuleShape,
             color = capsuleSurfaceColor,
-            tonalElevation = if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) 0.dp else 1.dp,
-            shadowElevation = targetShadow,
+            tonalElevation = if (isTranslucentGlass) 0.dp else 1.dp,
+            // Zero shadowElevation on translucent glass avoids Android outline-shadow bleed-through band
+            shadowElevation = if (isTranslucentGlass) 0.dp else targetShadow,
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = capsulePulseScale
+                    scaleY = capsulePulseScale
+                }
                 .then(borderModifier)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = activateInput
+                )
                 .pointerInput(prediction.acceptCompletionText, liveText, capsuleGesturesEnabled) {
                     detectDragGestures(
                         onDragStart = {
@@ -553,10 +631,10 @@ fun CommandCapsuleBar(
                                         val acceptedGhost = prediction.acceptCompletionText != null && onAcceptGhost()
                                         if (acceptedGhost) {
                                             zarHaptics.confirm()
-                                            runCatching { focusRequester.requestFocus() }
+                                            activateInput()
                                         } else if (capsuleGesturesEnabled && onHistoryPrev()) {
                                             zarHaptics.tick()
-                                            runCatching { focusRequester.requestFocus() }
+                                            activateInput()
                                         }
                                     }
                                     dragDx < -64f -> {
@@ -579,7 +657,7 @@ fun CommandCapsuleBar(
                                     dragDy < -48f && liveText.isEmpty() -> {
                                         if (onRecallLastCommand()) {
                                             zarHaptics.confirm()
-                                            runCatching { focusRequester.requestFocus() }
+                                            activateInput()
                                         }
                                     }
                                 }
@@ -601,21 +679,29 @@ fun CommandCapsuleBar(
                         .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = if (cursorScrubberEnabled && liveText.length >= 2) 0.dp else 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isCommandMode) {
-                        Text(
-                            text = ".",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            color = auraPrimary
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = if (hasCalcResult || hasBangMatch) auraPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(21.dp)
-                        )
+                    AnimatedContent(
+                        targetState = isCommandMode,
+                        transitionSpec = {
+                            fadeIn(tween(130)) togetherWith fadeOut(tween(90))
+                        },
+                        label = "capsule_prefix_mode"
+                    ) { cmdMode ->
+                        if (cmdMode) {
+                            Text(
+                                text = ".",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                color = auraPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = if (hasCalcResult || hasBangMatch) auraPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
 
                     Spacer(Modifier.width(12.dp))
@@ -627,10 +713,15 @@ fun CommandCapsuleBar(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
+                    val isMultiLineCandidate = liveText.length > 34 || liveText.contains('\n')
                     BasicTextField(
                         state = textFieldState,
                         scrollState = textScrollState,
-                        lineLimits = TextFieldLineLimits.SingleLine,
+                        lineLimits = if (isMultiLineCandidate) {
+                            TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 3)
+                        } else {
+                            TextFieldLineLimits.SingleLine
+                        },
                         textStyle = sharedTextStyle.copy(color = Color.Transparent),
                         cursorBrush = SolidColor(auraPrimary),
                         keyboardOptions = KeyboardOptions(
@@ -639,7 +730,10 @@ fun CommandCapsuleBar(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Go
                         ),
-                        onKeyboardAction = { onExecute() },
+                        onKeyboardAction = {
+                            executePulseNonce += 1
+                            onExecute()
+                        },
                         decorator = { innerTextField ->
                             Box(
                                 modifier = Modifier
@@ -661,11 +755,13 @@ fun CommandCapsuleBar(
                                     Text(
                                         text = styledCommandText,
                                         style = sharedTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Visible,
+                                        maxLines = if (isMultiLineCandidate) 3 else 1,
+                                        softWrap = isMultiLineCandidate,
+                                        overflow = if (isMultiLineCandidate) TextOverflow.Clip else TextOverflow.Visible,
                                         modifier = Modifier.graphicsLayer {
-                                            translationX = -textScrollState.value.toFloat()
+                                            if (!isMultiLineCandidate) {
+                                                translationX = -textScrollState.value.toFloat()
+                                            }
                                         }
                                     )
                                 }
@@ -679,13 +775,33 @@ fun CommandCapsuleBar(
                             .testTag("command_input_field")
                     )
 
+                    // Inline Hex Color Swatch Pill (#RRGGBB)
+                    if (detectedHexColor != null) {
+                        val (hexLabel, hexColor) = detectedHexColor
+                        Surface(
+                            onClick = {
+                                zarHaptics.confirm()
+                                onCopyHexColor?.invoke(hexLabel)
+                            },
+                            shape = CircleShape,
+                            color = hexColor,
+                            border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .defaultMinSize(minWidth = 32.dp, minHeight = 32.dp)
+                                .testTag("capsule_hex_swatch")
+                        ) {
+                            Box(modifier = Modifier.size(28.dp))
+                        }
+                    }
+
                     if (prediction.ghostSuffix.isNotEmpty() && prediction.acceptCompletionText != null) {
                         IconButton(
                             onClick = {
                                 if (onAcceptGhost()) {
                                     zarHaptics.confirm()
                                 }
-                                runCatching { focusRequester.requestFocus() }
+                                activateInput()
                             },
                             modifier = Modifier.testTag("complete_ghost_button")
                         ) {
@@ -725,38 +841,114 @@ fun CommandCapsuleBar(
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        Surface(
-                            onClick = {
-                                zarHaptics.confirm()
-                                onExecute()
-                            },
-                            shape = CircleShape,
-                            color = auraPrimary,
-                            modifier = Modifier
-                                .padding(end = 2.dp)
-                                .testTag("run_command_button")
-                        ) {
-                            Box(
-                                modifier = Modifier.size(48.dp),
-                                contentAlignment = Alignment.Center
+                        val runInteraction = remember { MutableInteractionSource() }
+                        if (!calcValueText.isNullOrBlank() && onCopyCalcValue != null) {
+                            // Morphing inline `= result` copy pill with rolling odometer digits
+                            Surface(
+                                onClick = {
+                                    zarHaptics.confirm()
+                                    executePulseNonce += 1
+                                    onCopyCalcValue()
+                                },
+                                interactionSource = runInteraction,
+                                shape = CircleShape,
+                                color = zarColors.success,
+                                modifier = Modifier
+                                    .padding(end = 2.dp)
+                                    .tactilePressScale(runInteraction, pressedScale = 0.94f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("run_command_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = stringResource(R.string.run_content_desc),
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                                ) {
+                                    RollingOdometerText(
+                                        text = "= $calcValueText",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Sonucu kopyala",
+                                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            // Morphing Primary Action Button (Call / Preview / Web / Run)
+                            val actionIcon = when {
+                                hasBangMatch -> Icons.Default.Public
+                                primaryActionHint == CapsulePrimaryAction.CALL -> Icons.Default.Call
+                                primaryActionHint == CapsulePrimaryAction.PREVIEW -> Icons.Default.Visibility
+                                primaryActionHint == CapsulePrimaryAction.WEB -> Icons.Default.Public
+                                else -> Icons.AutoMirrored.Filled.ArrowForward
+                            }
+                            Surface(
+                                onClick = {
+                                    zarHaptics.confirm()
+                                    executePulseNonce += 1
+                                    onExecute()
+                                },
+                                interactionSource = runInteraction,
+                                shape = CircleShape,
+                                color = if (primaryActionHint == CapsulePrimaryAction.CALL) zarColors.success else auraPrimary,
+                                modifier = Modifier
+                                    .padding(end = 2.dp)
+                                    .tactilePressScale(runInteraction, pressedScale = 0.92f)
+                                    .testTag("run_command_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AnimatedContent(
+                                        targetState = actionIcon,
+                                        transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
+                                        label = "capsule_cta_icon"
+                                    ) { icon ->
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = stringResource(R.string.run_content_desc),
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // #2 Precision Cursor Scrubber rail along the bottom edge of the capsule
-                if (cursorScrubberEnabled && liveText.length >= 2) {
+                // #2 Precision Cursor Scrubber rail along the bottom edge of the capsule (smooth expand/collapse)
+                AnimatedVisibility(
+                    visible = cursorScrubberEnabled && liveText.length >= 2,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) + fadeIn(tween(130)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(tween(100))
+                ) {
                     val stepPx = remember(density) { with(density) { 12.dp.toPx() } }
                     val cursorFraction = if (liveText.isNotEmpty()) {
                         (textFieldState.selection.end.toFloat() / liveText.length.toFloat()).coerceIn(0f, 1f)
                     } else 1f
+                    val railWidthFraction by animateFloatAsState(
+                        targetValue = if (isScrubbing) 0.92f else 0.24f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "scrubber_rail_width"
+                    )
 
                     Box(
                         modifier = Modifier
@@ -768,7 +960,7 @@ fun CommandCapsuleBar(
                                     onDragStart = {
                                         isScrubbing = true
                                         scrubCarryPx = 0f
-                                        runCatching { focusRequester.requestFocus() }
+                                        activateInput()
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
@@ -802,12 +994,12 @@ fun CommandCapsuleBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(if (isScrubbing) 0.92f else 0.24f)
+                                .fillMaxWidth(railWidthFraction)
                                 .height(if (isScrubbing) 3.dp else 2.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isScrubbing) auraPrimary.copy(alpha = 0.22f)
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    if (isScrubbing) auraPrimary.copy(alpha = 0.24f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)
                                 )
                         ) {
                             if (isScrubbing) {
@@ -922,4 +1114,17 @@ internal fun removeTokenRange(raw: String, startIndex: Int, endIndex: Int): Stri
     val before = raw.substring(0, safeStart)
     val after = raw.substring(safeEnd)
     return (before + after).replace(Regex(" {2,}"), " ").trimStart()
+}
+
+private val HEX_COLOR_REGEX = Regex("""#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b""")
+
+private fun parseInlineHexColor(raw: String): Pair<String, Color>? {
+    val match = HEX_COLOR_REGEX.find(raw) ?: return null
+    val hexDigits = match.groupValues[1]
+    val expanded = if (hexDigits.length == 3) {
+        hexDigits.map { "$it$it" }.joinToString("")
+    } else hexDigits
+    val rgb = expanded.toLongOrNull(16) ?: return null
+    val color = Color(0xFF000000L or rgb)
+    return "#${expanded.uppercase()}" to color
 }

@@ -1,15 +1,25 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,7 +50,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,9 +61,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -63,11 +79,14 @@ import com.example.grammar.ZarTokenizer
 import com.example.system.InstalledApp
 import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 
 /**
  * Minimalist A-Z Quick App Drawer overlay:
- * - Zero home-screen clutter: opens only via gesture (e.g. Swipe Up/Left) or menu.
- * - Right-edge alphabetical thumb scrubber for instant 1-handed jumping.
+ * - Zero home-screen clutter: opens only via gesture or menu with clean parked focus (no unwanted IME pop).
+ * - Morphic Wave-Dock A-Z scrubber: letters ripple & bulge smoothly leftward around the user's thumb via GPU graphicsLayer.
  * - Instant fuzzy filter bar at thumb level (bottom) + Back dismissal.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -85,10 +104,20 @@ fun AppDrawerOverlay(
 
     val visualStyle = LocalZarVisualStyle.current
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val parkFocusRequester = remember { FocusRequester() }
+    val smartIme = rememberZarSmartKeyboardController()
+
     var query by remember { mutableStateOf("") }
     var activeScrubLetter by remember { mutableStateOf<String?>(null) }
+    var activeScrubFloatIdx by remember { mutableFloatStateOf(-10f) }
+
+    // Keep keyboard tucked away until user explicitly taps the bottom filter field
+    LaunchedEffect(Unit) {
+        smartIme.hide(parkOn = parkFocusRequester)
+    }
 
     val filteredApps = remember(apps, query, fuzzyEnabled) {
         val sorted = apps.sortedBy { it.normalizedLabel }
@@ -122,6 +151,7 @@ fun AppDrawerOverlay(
             .testTag("az_app_drawer_overlay"),
         color = backdropColor
     ) {
+        FocusParkingNode(parkFocusRequester)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -159,22 +189,27 @@ fun AppDrawerOverlay(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                @OptIn(ExperimentalLayoutApi::class)
+                val dismissImeScroll = rememberDismissImeOnScrollConnection()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .imeNestedScroll()
-                        .padding(start = 14.dp, end = if (letters.size > 4 && query.isBlank()) 44.dp else 14.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                        .nestedScroll(dismissImeScroll)
+                        .fadingVerticalEdges(topFadeHeight = 18.dp, bottomFadeHeight = 14.dp)
+                        .padding(start = 14.dp, end = if (letters.size > 4 && query.isBlank()) 46.dp else 14.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(filteredApps, key = { it.packageName }) { app ->
+                        val rowInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tactilePressScale(interactionSource = rowInteraction, pressedScale = 0.985f)
                                 .clip(RoundedCornerShape(16.dp))
                                 .combinedClickable(
+                                    interactionSource = rowInteraction,
+                                    indication = ripple(),
                                     onClick = {
                                         onDismiss()
                                         onLaunchApp(app)
@@ -223,65 +258,104 @@ fun AppDrawerOverlay(
                     }
                 }
 
-                // Right-edge alphabetical fast thumb scrubber
+                // Morphic Wave-Dock A-Z scrubber (GPU-only graphicsLayer ripple)
                 if (letters.size > 4 && query.isBlank()) {
-                    var railHeightPx by remember { mutableStateOf(1) }
+                    var railHeightPx by remember { mutableIntStateOf(1) }
+                    val maxBulgePx = with(density) { 20.dp.toPx() }
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight(0.86f)
-                            .width(36.dp)
+                            .width(40.dp)
                             .padding(end = 4.dp)
                             .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
                             .pointerInput(letters, sectionHeaders) {
+                                fun updateScrub(yPos: Float) {
+                                    val frac = (yPos / railHeightPx.toFloat()).coerceIn(0f, 0.999f)
+                                    val floatIdx = frac * letters.lastIndex.coerceAtLeast(1)
+                                    activeScrubFloatIdx = floatIdx
+                                    val idx = (frac * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                                    val letter = letters[idx]
+                                    if (letter != activeScrubLetter) {
+                                        activeScrubLetter = letter
+                                        if (hapticEnabled) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        sectionHeaders[letter]?.let { targetIdx ->
+                                            scope.launch { listState.scrollToItem(targetIdx) }
+                                        }
+                                    }
+                                }
                                 detectVerticalDragGestures(
-                                    onDragEnd = { activeScrubLetter = null },
-                                    onDragCancel = { activeScrubLetter = null },
+                                    onDragStart = { start -> updateScrub(start.y) },
+                                    onDragEnd = {
+                                        activeScrubLetter = null
+                                        activeScrubFloatIdx = -10f
+                                    },
+                                    onDragCancel = {
+                                        activeScrubLetter = null
+                                        activeScrubFloatIdx = -10f
+                                    },
                                     onVerticalDrag = { change, _ ->
                                         change.consume()
-                                        val frac = (change.position.y / railHeightPx.toFloat()).coerceIn(0f, 0.999f)
-                                        val idx = (frac * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                                        val letter = letters[idx]
-                                        if (letter != activeScrubLetter) {
-                                            activeScrubLetter = letter
-                                            if (hapticEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            sectionHeaders[letter]?.let { targetIdx ->
-                                                scope.launch { listState.scrollToItem(targetIdx) }
-                                            }
-                                        }
+                                        updateScrub(change.position.y)
                                     }
                                 )
                             },
                         verticalArrangement = Arrangement.SpaceEvenly,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        letters.forEach { letter ->
+                        letters.forEachIndexed { idx, letter ->
                             val isSelected = activeScrubLetter == letter
+                            val targetWave = if (activeScrubLetter != null) {
+                                val dist = abs(idx - activeScrubFloatIdx)
+                                if (dist < 2.6f) ((1f + cos(PI.toFloat() * dist / 2.6f)) * 0.5f).coerceIn(0f, 1f) else 0f
+                            } else 0f
+                            val wave by animateFloatAsState(
+                                targetValue = targetWave,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "az_wave_$idx"
+                            )
                             Text(
                                 text = letter,
-                                fontSize = if (isSelected) 13.sp else 10.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected || wave > 0.55f) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f + wave * 0.28f)
+                                },
+                                modifier = Modifier.graphicsLayer {
+                                    translationX = -wave * maxBulgePx
+                                    val scale = 1f + wave * 0.52f
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
                             )
                         }
                     }
                 }
 
-                // Floating big letter indicator while scrubbing
-                activeScrubLetter?.let { letter ->
+                // Floating glass letter bubble while scrubbing
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = activeScrubLetter != null,
+                    enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.78f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
+                    exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.82f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(64.dp)
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(68.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = letter,
+                                text = activeScrubLetter.orEmpty(),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer

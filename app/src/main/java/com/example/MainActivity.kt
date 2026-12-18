@@ -59,6 +59,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -83,16 +84,26 @@ import com.example.ui.components.LocalStorageQuickMountSheet
 import com.example.ui.components.QuickSketchOverlay
 import com.example.ui.components.WallpaperStudioSheet
 import com.example.ui.components.WidgetPickerSheet
+import com.example.ui.components.rememberZarSmartKeyboardController
 import com.example.ui.theme.ZarTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
+    private val homeIntentNonce = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ZarAppRoot()
+            ZarAppRoot(homeIntentNonce = homeIntentNonce.intValue)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        homeIntentNonce.intValue += 1
     }
 
     override fun onTrimMemory(level: Int) {
@@ -105,17 +116,77 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
+private fun ZarAppRoot(
+    homeIntentNonce: Int = 0,
+    viewModel: ZarViewModel = viewModel()
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val smartIme = rememberZarSmartKeyboardController()
+    val windowInfo = LocalWindowInfo.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var pendingBindWidgetId by remember { mutableIntStateOf(-1) }
     var pendingConfigureWidgetId by remember { mutableIntStateOf(-1) }
+    var pendingHomeFocusToken by remember { mutableIntStateOf(0) }
+
+    // Android Home button re-entry while singleTask MainActivity is already alive
+    LaunchedEffect(homeIntentNonce) {
+        if (homeIntentNonce > 0) {
+            viewModel.onHomeButtonPressed()
+        }
+    }
+
+    // Deterministically hide IME & clear focus whenever leaving Home (Studio / Drawer / Sketch / Preview)
+    // so stale focus can NEVER summon the keyboard unexpectedly on Settings or overlays.
+    LaunchedEffect(
+        state.currentScreen,
+        state.showAppDrawer,
+        state.showQuickSketch && !state.isQuickSketchMinimized,
+        state.activePreviewFile != null,
+        state.activeArchiveFile != null
+    ) {
+        if (state.currentScreen != ZarScreen.HOME ||
+            state.showAppDrawer ||
+            (state.showQuickSketch && !state.isQuickSketchMinimized) ||
+            state.activePreviewFile != null ||
+            state.activeArchiveFile != null
+        ) {
+            pendingHomeFocusToken = 0
+            smartIme.hide()
+        }
+    }
+
+    // Window-focus-aware Home keyboard launcher: waits until the Android Window genuinely has focus
+    // and Home is unobstructed, then uses frame-synced ZarSmartKeyboardController.openOn()
+    // so InputMethodManager never drops shows due to TextInputSession startup races.
+    LaunchedEffect(
+        pendingHomeFocusToken,
+        windowInfo.isWindowFocused,
+        state.currentScreen,
+        state.showAppDrawer,
+        state.showQuickSketch && !state.isQuickSketchMinimized,
+        state.activePreviewFile == null,
+        state.activeArchiveFile == null,
+        state.isWidgetEditMode
+    ) {
+        if (pendingHomeFocusToken > 0 &&
+            windowInfo.isWindowFocused &&
+            state.currentScreen == ZarScreen.HOME &&
+            !state.showAppDrawer &&
+            !(state.showQuickSketch && !state.isQuickSketchMinimized) &&
+            state.activePreviewFile == null &&
+            state.activeArchiveFile == null &&
+            !state.isWidgetEditMode
+        ) {
+            delay(40L)
+            smartIme.openOn(focusRequester)
+            pendingHomeFocusToken = 0
+        }
+    }
 
     // Toggle Android Live System Wallpaper transparency flag reactively when user chooses it
     LaunchedEffect(state.preferences.wallpaperConfig.mode, activity) {
@@ -175,6 +246,11 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted -> viewModel.onContactsPermissionResult(granted, activity) }
+    )
+
+    val callPhonePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted -> viewModel.onCallPhonePermissionResult(granted) }
     )
 
     val roleHomeLauncher = rememberLauncherForActivityResult(
@@ -246,6 +322,9 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 ZarUiEvent.RequestContactsPermission -> {
                     contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                 }
+                ZarUiEvent.RequestCallPhonePermission -> {
+                    callPhonePermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+                }
                 ZarUiEvent.RequestRoleHome -> {
                     val roleIntent = viewModel.createRoleHomeIntent()
                     if (roleIntent != null) {
@@ -300,10 +379,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                     importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
                 ZarUiEvent.FocusCommandCapsule -> {
-                    runCatching {
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
-                    }
+                    pendingHomeFocusToken += 1
                 }
                 is ZarUiEvent.LaunchWidgetBind -> {
                     pendingBindWidgetId = event.appWidgetId
@@ -364,7 +440,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                             true
                         }
                         keyEvent.isCtrlPressed && keyEvent.key == Key.K -> {
-                            runCatching { focusRequester.requestFocus() }
+                            smartIme.openOn(focusRequester)
                             true
                         }
                         keyEvent.isAltPressed -> {
@@ -470,7 +546,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 )
             }
 
-            // Full-Screen Quick Sketch Pad Overlay (.çiz / Home Gesture / Home Menu)
+            // Full-Screen Quick Sketch Pad Overlay with Ink-to-Pill minimize (.çiz / Home Gesture / Home Menu)
             AnimatedVisibility(
                 visible = state.showQuickSketch,
                 enter = if (useSpring) {
@@ -488,6 +564,9 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                 } else fadeOut(tween(100))
             ) {
                 QuickSketchOverlay(
+                    isMinimized = state.isQuickSketchMinimized,
+                    onMinimize = viewModel::minimizeQuickSketch,
+                    onRestore = viewModel::restoreQuickSketch,
                     onStatusMessage = viewModel::reportStatusFromOverlay,
                     onDismiss = viewModel::dismissQuickSketch
                 )
@@ -541,7 +620,7 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                         file = file,
                         content = state.previewContent,
                         isFullScreen = state.isPreviewFullScreen,
-                        siblingFiles = state.fileMatches,
+                        siblingFiles = state.previewSiblings,
                         onNavigateSibling = viewModel::openSiblingPreview,
                         onToggleFullScreen = viewModel::togglePreviewFullScreen,
                         onSelectPdfPage = viewModel::selectPdfPage,

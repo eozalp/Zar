@@ -121,21 +121,29 @@ class AppBridge(private val context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    fun launchApp(app: InstalledApp): Boolean {
+    fun launchApp(app: InstalledApp, activityOptions: android.os.Bundle? = null): Boolean {
         return runCatching {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
                 component = ComponentName(app.packageName, app.activityName)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
-            context.startActivity(intent)
+            if (activityOptions != null) {
+                context.startActivity(intent, activityOptions)
+            } else {
+                context.startActivity(intent)
+            }
             true
         }.getOrElse {
             runCatching {
                 val fallback = context.packageManager.getLaunchIntentForPackage(app.packageName)
                 if (fallback != null) {
                     fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(fallback)
+                    if (activityOptions != null) {
+                        context.startActivity(fallback, activityOptions)
+                    } else {
+                        context.startActivity(fallback)
+                    }
                     true
                 } else false
             }.getOrDefault(false)

@@ -163,6 +163,7 @@ sealed class InlineFeedbackCard {
 
 sealed class ZarUiEvent {
     data object RequestContactsPermission : ZarUiEvent()
+    data object RequestCallPhonePermission : ZarUiEvent()
     data object RequestRoleHome : ZarUiEvent()
     data object OpenAppPermissionSettings : ZarUiEvent()
     data object OpenDndPolicySettings : ZarUiEvent()
@@ -211,10 +212,12 @@ data class ZarUiState(
     val feedbackCard: InlineFeedbackCard? = null,
     val wifiSession: LocalShareSession = LocalShareSession(),
     val activePreviewFile: SafFileItem? = null,
+    val previewSiblings: List<SafFileItem> = emptyList(),
     val activeArchiveFile: SafFileItem? = null,
     val archiveEntries: List<ArchiveEntryItem> = emptyList(),
     val isLoadingArchive: Boolean = false,
     val showQuickSketch: Boolean = false,
+    val isQuickSketchMinimized: Boolean = false,
     val activeCreaturePreview: OsCreatureItem? = null,
     val previewContent: FilePreviewContent = FilePreviewContent.Loading,
     val isPreviewFullScreen: Boolean = false,

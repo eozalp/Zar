@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -270,12 +270,12 @@ fun GestureActionPickerSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            @OptIn(ExperimentalLayoutApi::class)
+            val gestureDismissScroll = rememberDismissImeOnScrollConnection()
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
-                    .imeNestedScroll(),
+                    .nestedScroll(gestureDismissScroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 12.dp)
             ) {
@@ -422,12 +422,12 @@ fun WidgetPickerSheet(
                     modifier = Modifier.padding(vertical = 16.dp)
                 )
             } else {
-                @OptIn(ExperimentalLayoutApi::class)
+                val widgetDismissScroll = rememberDismissImeOnScrollConnection()
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
-                        .imeNestedScroll(),
+                        .nestedScroll(widgetDismissScroll),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {

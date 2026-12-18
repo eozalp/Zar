@@ -1,5 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -7,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,7 +136,12 @@ fun UniversalMatchRow(
     onLongPressPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+        animationSpec = tween(140),
+        label = "match_row_bg"
+    )
+    val rowInteraction = remember { MutableInteractionSource() }
     val highlightColor = MaterialTheme.colorScheme.primary
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
@@ -202,9 +217,12 @@ fun UniversalMatchRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .tactilePressScale(rowInteraction, pressedScale = 0.98f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(bgColor)
                 .combinedClickable(
+                    interactionSource = rowInteraction,
+                    indication = androidx.compose.material3.ripple(),
                     onClick = onSelect,
                     onLongClick = onLongPressPreview
                 )
@@ -212,6 +230,17 @@ fun UniversalMatchRow(
                 .testTag("match_row_${match.id}")
         ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Magnetic #1 Focus Rail
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .width(3.5.dp)
+                        .height(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
             when (match) {
                 is UniversalMatch.AppMatch -> {
                     if (match.app.icon != null) {
@@ -426,24 +455,94 @@ fun UniversalMatchRow(
             }
         }
 
-        if (match is UniversalMatch.AppMatch && match.app.shortcuts.isNotEmpty() && isSelected) {
-            Spacer(Modifier.height(6.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 48.dp)
-            ) {
-                items(match.app.shortcuts) { sc ->
-                    Surface(
-                        onClick = { onAppShortcutClick(sc) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+        AnimatedVisibility(
+            visible = match is UniversalMatch.AppMatch && match.app.shortcuts.isNotEmpty() && isSelected,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(130)),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(90))
+        ) {
+            if (match is UniversalMatch.AppMatch) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 48.dp)
                     ) {
-                        Text(
-                            text = sc.shortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        items(match.app.shortcuts) { sc ->
+                            Surface(
+                                onClick = { onAppShortcutClick(sc) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                            ) {
+                                Text(
+                                    text = sc.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Accordion quick actions for selected Contact match (direct tap calls immediately, pills offer WhatsApp/SMS/Card)
+        AnimatedVisibility(
+            visible = match is UniversalMatch.ContactMatch && match.contact.primaryPhone != null && isSelected,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(130)),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(90))
+        ) {
+            if (match is UniversalMatch.ContactMatch) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 48.dp)
+                    ) {
+                        item(key = "contact_wa_${match.contact.id}") {
+                            Surface(
+                                onClick = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = "WhatsApp",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        item(key = "contact_sms_${match.contact.id}") {
+                            Surface(
+                                onClick = { onQuickContactAction(match.contact, CommandDomain.SMS) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                            ) {
+                                Text(
+                                    text = "SMS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        if (onLongPressPreview != null) {
+                            item(key = "contact_card_${match.contact.id}") {
+                                Surface(
+                                    onClick = onLongPressPreview,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                ) {
+                                    Text(
+                                        text = "Kart",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -802,13 +901,12 @@ fun CalculatorLiveCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                RollingOdometerText(
                     text = calc.formattedValue,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 26.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum"
+                        fontWeight = FontWeight.Medium
                     ),
                     color = MaterialTheme.colorScheme.primary
                 )

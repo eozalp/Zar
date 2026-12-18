@@ -5,20 +5,30 @@ import android.media.PlaybackParams
 import android.os.Build
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -131,6 +142,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
+import com.example.ui.components.MorphicShimmerHairline
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
@@ -177,12 +189,53 @@ fun UniversalFilePreviewOverlay(
 
     val haptics = LocalHapticFeedback.current
     val visualStyle = LocalZarVisualStyle.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = remember(density) { with(density) { 74.dp.toPx() } }
+    val dismissThresholdPx = remember(density) { with(density) { 118.dp.toPx() } }
 
     val siblingIndex = remember(siblingFiles, file.documentUri) {
         siblingFiles.indexOfFirst { it.documentUri == file.documentUri }
     }
     val prevSibling = siblingFiles.getOrNull(siblingIndex - 1)
     val nextSibling = siblingFiles.getOrNull(siblingIndex + 1)
+
+    // Direction (+1 next, -1 prev) drives directional horizontal slide animation between siblings
+    var navDirection by remember { mutableIntStateOf(1) }
+    var horizontalDragPx by remember(file.documentUri) { mutableFloatStateOf(0f) }
+    var swipeDetentFired by remember(file.documentUri) { mutableStateOf(false) }
+    var pullDismissY by remember(file.documentUri) { mutableFloatStateOf(0f) }
+
+    fun navigatePrev() {
+        val target = prevSibling ?: return
+        navDirection = -1
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onNavigateSibling(target)
+    }
+
+    fun navigateNext() {
+        val target = nextSibling ?: return
+        navDirection = 1
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onNavigateSibling(target)
+    }
+
+    val animatedHorizontalDrag by animateFloatAsState(
+        targetValue = horizontalDragPx,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "preview_sibling_drag_x"
+    )
+    val animatedPullDismissY by animateFloatAsState(
+        targetValue = pullDismissY,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        label = "preview_pull_dismiss_y"
+    )
+    val dismissProgress = (animatedPullDismissY / (dismissThresholdPx * 1.4f)).coerceIn(0f, 1f)
+    val morphCornerRadius by animateDpAsState(
+        targetValue = (dismissProgress * 28f).dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "preview_dismiss_corner"
+    )
+    val morphScale = (1f - dismissProgress * 0.14f).coerceIn(0.84f, 1f)
 
     val isMediaCanvas = file.category == FileCategory.IMAGE ||
         file.category == FileCategory.VIDEO ||
@@ -199,274 +252,471 @@ fun UniversalFilePreviewOverlay(
         MaterialTheme.colorScheme.onSurface
     }
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("file_preview_overlay"),
-        color = containerBg
+            .background(Color.Black.copy(alpha = (1f - dismissProgress * 0.72f).coerceIn(0.12f, 1f)))
+            .testTag("file_preview_overlay")
     ) {
-        Column(
+        Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                .graphicsLayer {
+                    scaleX = morphScale
+                    scaleY = morphScale
+                    translationY = animatedPullDismissY * 0.72f
+                }
+                .clip(RoundedCornerShape(morphCornerRadius)),
+            color = containerBg
         ) {
-            // Calm top metadata header (purely informational — all interactive controls live in bottom thumb zone!)
-            AnimatedVisibility(
-                visible = !isFullScreen,
-                enter = fadeIn() + slideInVertically { -it / 2 },
-                exit = fadeOut() + slideOutVertically { -it / 2 }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = file.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = headerFg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val dateText = remember(file.lastModified) {
-                            previewHeaderDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
-                        }
-                        Text(
-                            text = "${file.formattedSize} · ${file.folderLabel} · $dateText",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (siblingIndex >= 0 && siblingFiles.size > 1) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Text(
-                                text = "${siblingIndex + 1}/${siblingFiles.size}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Main preview body
-            Box(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             ) {
-                when (content) {
-                    is FilePreviewContent.Loading -> {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                    }
-
-                    is FilePreviewContent.ErrorContent -> {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = content.message,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            FilledTonalButton(onClick = { onOpenExternal(file) }) {
-                                Text("Dış Uygulamada Aç")
-                            }
-                        }
-                    }
-
-                    is FilePreviewContent.ImageContent -> {
-                        ZoomableImagePreview(
-                            content = content,
-                            hasPrevSibling = prevSibling != null,
-                            hasNextSibling = nextSibling != null,
-                            onPrevSibling = { prevSibling?.let(onNavigateSibling) },
-                            onNextSibling = { nextSibling?.let(onNavigateSibling) },
-                            onSingleTap = onToggleFullScreen,
-                            onSwipeDownDismiss = onClose
-                        )
-                    }
-
-                    is FilePreviewContent.PdfContent -> {
-                        ZoomablePdfPreview(
-                            content = content,
-                            onSelectPage = onSelectPdfPage,
-                            onSingleTap = onToggleFullScreen
-                        )
-                    }
-
-                    is FilePreviewContent.VideoContent -> {
-                        VideoPreviewPlayer(
-                            content = content,
-                            onSingleTap = onToggleFullScreen
-                        )
-                    }
-
-                    is FilePreviewContent.AudioContent -> {
-                        AudioPreviewPlayer(content = content)
-                    }
-
-                    is FilePreviewContent.TextCodeContent -> {
-                        ZoomableTextCodePreview(
-                            content = content,
-                            onCopy = { onCopyText(content.text) }
-                        )
-                    }
-
-                    is FilePreviewContent.ArchiveContent -> {
-                        ZipArchivePreview(
-                            content = content,
-                            onInspectArchive = onInspectArchive?.let { cb -> { cb(file) } }
-                        )
-                    }
-
-                    is FilePreviewContent.BinaryContent -> {
-                        BinaryMetaPreview(
-                            content = content,
-                            onCopyHash = { onCopyText(content.sha256Full) }
-                        )
-                    }
-                }
-
-                // Thumb-zone floating exit pill during Fullscreen mode (no reaching to top corners!)
-                if (isFullScreen) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
-                        border = visualStyle.glassSpecularBorder(),
-                        tonalElevation = 3.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            IconButton(
-                                onClick = onToggleFullScreen,
-                                modifier = Modifier.testTag("preview_fullscreen_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FullscreenExit,
-                                    contentDescription = stringResource(R.string.fullscreen_content_desc),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(
-                                onClick = onClose,
-                                modifier = Modifier.testTag("preview_close_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.close_content_desc),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom ergonomic thumb-zone action bar (Back + Sibling Prev/Next + Fullscreen + File Actions)
-            AnimatedVisibility(
-                visible = !isFullScreen,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
+                // Calm top metadata header with Pull-to-Dismiss handle gesture
+                AnimatedVisibility(
+                    visible = !isFullScreen,
+                    enter = fadeIn() + slideInVertically { -it / 2 },
+                    exit = fadeOut() + slideOutVertically { -it / 2 }
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .pointerInput(file.documentUri) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { pullDismissY = 0f },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        if (dragAmount > 0f || pullDismissY > 0f) {
+                                            pullDismissY = (pullDismissY + dragAmount).coerceAtLeast(0f)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (pullDismissY > dismissThresholdPx) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onClose()
+                                        }
+                                        pullDismissY = 0f
+                                    },
+                                    onDragCancel = { pullDismissY = 0f }
+                                )
+                            }
                     ) {
-                        PreviewActionChip(
-                            icon = Icons.AutoMirrored.Filled.ArrowBack,
-                            label = "Geri",
-                            tag = "preview_close_button",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            onClick = onClose
-                        )
-                        if (prevSibling != null) {
-                            PreviewActionChip(
-                                icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                label = "Önceki",
-                                tag = "preview_prev_sibling_btn",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onNavigateSibling(prevSibling)
-                                }
+                        // Subtle pull-to-dismiss pill indicator
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                             )
                         }
-                        if (nextSibling != null) {
-                            PreviewActionChip(
-                                icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                label = "Sonraki",
-                                tag = "preview_next_sibling_btn",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onNavigateSibling(nextSibling)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = file.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = headerFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val dateText = remember(file.lastModified) {
+                                    previewHeaderDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
                                 }
+                                Text(
+                                    text = "${file.formattedSize} · ${file.folderLabel} · $dateText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (siblingIndex >= 0 && siblingFiles.size > 1) {
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = "${siblingIndex + 1}/${siblingFiles.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Universal sibling-swipeable preview body
+                // (Image & PDF handle zoom/page gestures internally and delegate sibling boundaries here;
+                // Video, Audio, Text/Code, Archive, Binary, Error get direct universal horizontal swipe.)
+                val bodyHandlesHorizontalSwipe = content !is FilePreviewContent.ImageContent &&
+                    content !is FilePreviewContent.PdfContent &&
+                    (prevSibling != null || nextSibling != null)
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (bodyHandlesHorizontalSwipe) {
+                                Modifier.pointerInput(file.documentUri, prevSibling?.documentUri, nextSibling?.documentUri) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            horizontalDragPx = 0f
+                                            swipeDetentFired = false
+                                        },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            val candidate = horizontalDragPx + dragAmount
+                                            // Elastic edge damping if there's no sibling in that direction
+                                            val damped = when {
+                                                candidate > 0f && prevSibling == null -> candidate * 0.22f
+                                                candidate < 0f && nextSibling == null -> candidate * 0.22f
+                                                else -> candidate
+                                            }
+                                            horizontalDragPx = damped.coerceIn(-220f, 220f)
+                                            val crossed = (horizontalDragPx > swipeThresholdPx && prevSibling != null) ||
+                                                (horizontalDragPx < -swipeThresholdPx && nextSibling != null)
+                                            if (crossed && !swipeDetentFired) {
+                                                swipeDetentFired = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (!crossed) {
+                                                swipeDetentFired = false
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            when {
+                                                horizontalDragPx < -swipeThresholdPx && nextSibling != null -> navigateNext()
+                                                horizontalDragPx > swipeThresholdPx && prevSibling != null -> navigatePrev()
+                                            }
+                                            horizontalDragPx = 0f
+                                            swipeDetentFired = false
+                                        },
+                                        onDragCancel = {
+                                            horizontalDragPx = 0f
+                                            swipeDetentFired = false
+                                        }
+                                    )
+                                }
+                            } else Modifier
+                        )
+                ) {
+                    AnimatedContent(
+                        targetState = file.documentUri,
+                        transitionSpec = {
+                            val dir = if (navDirection >= 0) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) { dir * it / 3 } + fadeIn(tween(150))) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                ) { -dir * it / 4 } + fadeOut(tween(110)))
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = animatedHorizontalDrag * 0.36f
+                            },
+                        label = "preview_sibling_content"
+                    ) { _ ->
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            when (content) {
+                                is FilePreviewContent.Loading -> {
+                                    MorphicShimmerHairline(
+                                        modifier = Modifier.align(Alignment.TopCenter),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                                        modifier = Modifier.align(Alignment.Center)
+                                    ) {
+                                        Text(
+                                            text = "Yükleniyor…",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+
+                                is FilePreviewContent.ErrorContent -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = content.message,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                        Spacer(Modifier.height(12.dp))
+                                        FilledTonalButton(onClick = { onOpenExternal(file) }) {
+                                            Text("Dış Uygulamada Aç")
+                                        }
+                                    }
+                                }
+
+                                is FilePreviewContent.ImageContent -> {
+                                    ZoomableImagePreview(
+                                        content = content,
+                                        hasPrevSibling = prevSibling != null,
+                                        hasNextSibling = nextSibling != null,
+                                        onPrevSibling = ::navigatePrev,
+                                        onNextSibling = ::navigateNext,
+                                        onHorizontalDragChanged = { horizontalDragPx = it },
+                                        onPullDismissChanged = { pullDismissY = it },
+                                        onSingleTap = onToggleFullScreen,
+                                        onSwipeDownDismiss = onClose
+                                    )
+                                }
+
+                                is FilePreviewContent.PdfContent -> {
+                                    ZoomablePdfPreview(
+                                        content = content,
+                                        hasPrevSibling = prevSibling != null,
+                                        hasNextSibling = nextSibling != null,
+                                        onPrevSibling = ::navigatePrev,
+                                        onNextSibling = ::navigateNext,
+                                        onSelectPage = onSelectPdfPage,
+                                        onSingleTap = onToggleFullScreen
+                                    )
+                                }
+
+                                is FilePreviewContent.VideoContent -> {
+                                    VideoPreviewPlayer(
+                                        content = content,
+                                        onSingleTap = onToggleFullScreen
+                                    )
+                                }
+
+                                is FilePreviewContent.AudioContent -> {
+                                    AudioPreviewPlayer(content = content)
+                                }
+
+                                is FilePreviewContent.TextCodeContent -> {
+                                    ZoomableTextCodePreview(
+                                        content = content,
+                                        onCopy = { onCopyText(content.text) }
+                                    )
+                                }
+
+                                is FilePreviewContent.ArchiveContent -> {
+                                    ZipArchivePreview(
+                                        content = content,
+                                        onInspectArchive = onInspectArchive?.let { cb -> { cb(file) } }
+                                    )
+                                }
+
+                                is FilePreviewContent.BinaryContent -> {
+                                    BinaryMetaPreview(
+                                        content = content,
+                                        onCopyHash = { onCopyText(content.sha256Full) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Live floating sibling peek pill while horizontally dragging between files
+                    val peekingTarget = when {
+                        horizontalDragPx > 24f && prevSibling != null -> prevSibling to false
+                        horizontalDragPx < -24f && nextSibling != null -> nextSibling to true
+                        else -> null
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = peekingTarget != null,
+                        enter = fadeIn(tween(100)),
+                        exit = fadeOut(tween(120)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp, start = 18.dp, end = 18.dp)
+                    ) {
+                        peekingTarget?.let { (targetFile, isNext) ->
+                            val isArmed = abs(horizontalDragPx) >= swipeThresholdPx
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isArmed) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+                                },
+                                border = visualStyle.glassSpecularBorder(),
+                                tonalElevation = 4.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!isNext) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (isArmed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = targetFile.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isArmed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isNext) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (isArmed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Thumb-zone floating exit pill during Fullscreen mode (no reaching to top corners!)
+                    if (isFullScreen) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                            border = visualStyle.glassSpecularBorder(),
+                            tonalElevation = 3.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onToggleFullScreen,
+                                    modifier = Modifier.testTag("preview_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FullscreenExit,
+                                        contentDescription = stringResource(R.string.fullscreen_content_desc),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onClose,
+                                    modifier = Modifier.testTag("preview_close_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(R.string.close_content_desc),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom ergonomic thumb-zone action bar (Back + Sibling Prev/Next + Fullscreen + File Actions)
+                AnimatedVisibility(
+                    visible = !isFullScreen,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 }
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PreviewActionChip(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                label = "Geri",
+                                tag = "preview_close_button",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = onClose
+                            )
+                            if (prevSibling != null) {
+                                PreviewActionChip(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    label = "Önceki",
+                                    tag = "preview_prev_sibling_btn",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    onClick = ::navigatePrev
+                                )
+                            }
+                            if (nextSibling != null) {
+                                PreviewActionChip(
+                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    label = "Sonraki",
+                                    tag = "preview_next_sibling_btn",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    onClick = ::navigateNext
+                                )
+                            }
+                            PreviewActionChip(
+                                icon = Icons.Default.Fullscreen,
+                                label = "Tam Ekran",
+                                tag = "preview_fullscreen_button",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                onClick = onToggleFullScreen
+                            )
+                            PreviewActionChip(
+                                icon = Icons.Default.WifiTethering,
+                                label = "Wi-Fi",
+                                tag = "preview_wifi_btn",
+                                onClick = { onServeWifi(file) }
+                            )
+                            PreviewActionChip(
+                                icon = Icons.Default.Share,
+                                label = "Paylaş",
+                                tag = "preview_share_btn",
+                                onClick = { onShare(file) }
+                            )
+                            PreviewActionChip(
+                                icon = Icons.Default.DriveFileMove,
+                                label = "Taşı",
+                                tag = "preview_move_btn",
+                                onClick = { onRequestMove(file) }
+                            )
+                            PreviewActionChip(
+                                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                label = "Aç",
+                                tag = "preview_open_btn",
+                                onClick = { onOpenExternal(file) }
+                            )
+                            PreviewActionChip(
+                                icon = Icons.Default.DeleteOutline,
+                                label = "Sil",
+                                tag = "preview_delete_btn",
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = { onDelete(file) }
                             )
                         }
-                        PreviewActionChip(
-                            icon = Icons.Default.Fullscreen,
-                            label = "Tam Ekran",
-                            tag = "preview_fullscreen_button",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            onClick = onToggleFullScreen
-                        )
-                        PreviewActionChip(
-                            icon = Icons.Default.WifiTethering,
-                            label = "Wi-Fi",
-                            tag = "preview_wifi_btn",
-                            onClick = { onServeWifi(file) }
-                        )
-                        PreviewActionChip(
-                            icon = Icons.Default.Share,
-                            label = "Paylaş",
-                            tag = "preview_share_btn",
-                            onClick = { onShare(file) }
-                        )
-                        PreviewActionChip(
-                            icon = Icons.Default.DriveFileMove,
-                            label = "Taşı",
-                            tag = "preview_move_btn",
-                            onClick = { onRequestMove(file) }
-                        )
-                        PreviewActionChip(
-                            icon = Icons.AutoMirrored.Filled.OpenInNew,
-                            label = "Aç",
-                            tag = "preview_open_btn",
-                            onClick = { onOpenExternal(file) }
-                        )
-                        PreviewActionChip(
-                            icon = Icons.Default.DeleteOutline,
-                            label = "Sil",
-                            tag = "preview_delete_btn",
-                            tint = MaterialTheme.colorScheme.error,
-                            onClick = { onDelete(file) }
-                        )
                     }
                 }
             }
@@ -509,13 +759,15 @@ private fun ZoomableImagePreview(
     hasNextSibling: Boolean,
     onPrevSibling: () -> Unit,
     onNextSibling: () -> Unit,
+    onHorizontalDragChanged: (Float) -> Unit,
+    onPullDismissChanged: (Float) -> Unit,
     onSingleTap: () -> Unit,
     onSwipeDownDismiss: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val dismissThresholdPx = remember(density) { with(density) { 120.dp.toPx() } }
-    val siblingSwipePx = remember(density) { with(density) { 78.dp.toPx() } }
+    val dismissThresholdPx = remember(density) { with(density) { 118.dp.toPx() } }
+    val siblingSwipePx = remember(density) { with(density) { 74.dp.toPx() } }
 
     var targetScale by remember(content.file.documentUri) { mutableFloatStateOf(1f) }
     var offset by remember(content.file.documentUri) { mutableStateOf(Offset.Zero) }
@@ -533,11 +785,6 @@ private fun ZoomableImagePreview(
         targetValue = rotationDegrees,
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "img_rotation"
-    )
-    val animatedDismissY by animateFloatAsState(
-        targetValue = dismissDragY,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "img_dismiss_y"
     )
 
     Box(
@@ -570,8 +817,17 @@ private fun ZoomableImagePreview(
                     onDrag = { _, dragAmount ->
                         if (targetScale <= 1.02f) {
                             swipeAccumX += dragAmount.x
-                            if (dragAmount.y > 0f || dismissDragY > 0f) {
+                            val isHorizontal = abs(swipeAccumX) > abs(dismissDragY) * 1.15f
+                            if (isHorizontal) {
+                                val damped = when {
+                                    swipeAccumX > 0f && !hasPrevSibling -> swipeAccumX * 0.22f
+                                    swipeAccumX < 0f && !hasNextSibling -> swipeAccumX * 0.22f
+                                    else -> swipeAccumX
+                                }
+                                onHorizontalDragChanged(damped.coerceIn(-220f, 220f))
+                            } else if (dragAmount.y > 0f || dismissDragY > 0f) {
                                 dismissDragY = (dismissDragY + dragAmount.y).coerceAtLeast(0f)
+                                onPullDismissChanged(dismissDragY)
                             }
                         }
                     },
@@ -582,21 +838,23 @@ private fun ZoomableImagePreview(
                                     onSwipeDownDismiss()
                                 }
                                 swipeAccumX < -siblingSwipePx && hasNextSibling -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onNextSibling()
                                 }
                                 swipeAccumX > siblingSwipePx && hasPrevSibling -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onPrevSibling()
                                 }
                             }
                         }
                         dismissDragY = 0f
                         swipeAccumX = 0f
+                        onHorizontalDragChanged(0f)
+                        onPullDismissChanged(0f)
                     },
                     onDragCancel = {
                         dismissDragY = 0f
                         swipeAccumX = 0f
+                        onHorizontalDragChanged(0f)
+                        onPullDismissChanged(0f)
                     }
                 )
             }
@@ -623,7 +881,6 @@ private fun ZoomableImagePreview(
                 .crossfade(false)
                 .build()
         }
-        val dismissScale = (1f - (animatedDismissY / 900f)).coerceIn(0.82f, 1f)
         AsyncImage(
             model = imageRequest,
             contentDescription = content.file.name,
@@ -631,11 +888,11 @@ private fun ZoomableImagePreview(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
-                    scaleX = animatedScale * dismissScale,
-                    scaleY = animatedScale * dismissScale,
+                    scaleX = animatedScale,
+                    scaleY = animatedScale,
                     rotationZ = animatedRotation,
                     translationX = offset.x,
-                    translationY = offset.y + animatedDismissY
+                    translationY = offset.y
                 )
         )
 
@@ -735,6 +992,10 @@ private fun ZoomableImagePreview(
 @Composable
 private fun ZoomablePdfPreview(
     content: FilePreviewContent.PdfContent,
+    hasPrevSibling: Boolean,
+    hasNextSibling: Boolean,
+    onPrevSibling: () -> Unit,
+    onNextSibling: () -> Unit,
     onSelectPage: (Int) -> Unit,
     onSingleTap: () -> Unit
 ) {
@@ -742,10 +1003,10 @@ private fun ZoomablePdfPreview(
     val density = LocalDensity.current
     val pageSwipePx = remember(density) { with(density) { 74.dp.toPx() } }
 
-    var targetScale by remember(content.currentPage) { mutableFloatStateOf(1f) }
-    var offset by remember(content.currentPage) { mutableStateOf(Offset.Zero) }
+    var targetScale by remember(content.file.documentUri, content.currentPage) { mutableFloatStateOf(1f) }
+    var offset by remember(content.file.documentUri, content.currentPage) { mutableStateOf(Offset.Zero) }
     var nightInvert by remember { mutableStateOf(false) }
-    var swipeAccumX by remember(content.currentPage) { mutableFloatStateOf(0f) }
+    var swipeAccumX by remember(content.file.documentUri, content.currentPage) { mutableFloatStateOf(0f) }
 
     val animatedScale by animateFloatAsState(
         targetValue = targetScale,
@@ -757,7 +1018,7 @@ private fun ZoomablePdfPreview(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(content.currentPage) {
+                .pointerInput(content.file.documentUri, content.currentPage) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (zoom != 1f || targetScale > 1.02f) {
                             val newScale = (targetScale * zoom).coerceIn(1f, 4.5f)
@@ -766,7 +1027,7 @@ private fun ZoomablePdfPreview(
                         }
                     }
                 }
-                .pointerInput(content.currentPage, content.pageCount) {
+                .pointerInput(content.file.documentUri, content.currentPage, content.pageCount, hasPrevSibling, hasNextSibling) {
                     detectDragGestures(
                         onDragStart = { swipeAccumX = 0f },
                         onDrag = { _, dragAmount ->
@@ -779,9 +1040,15 @@ private fun ZoomablePdfPreview(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectPage(content.currentPage + 1)
                                     }
+                                    swipeAccumX < -pageSwipePx && content.currentPage >= content.pageCount - 1 && hasNextSibling -> {
+                                        onNextSibling()
+                                    }
                                     swipeAccumX > pageSwipePx && content.currentPage > 0 -> {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectPage(content.currentPage - 1)
+                                    }
+                                    swipeAccumX > pageSwipePx && content.currentPage == 0 && hasPrevSibling -> {
+                                        onPrevSibling()
                                     }
                                 }
                             }
@@ -965,30 +1232,32 @@ private fun VideoPreviewPlayer(
             },
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(
-            factory = { ctx ->
-                VideoView(ctx).apply {
-                    setVideoURI(content.file.documentUri)
-                    setOnPreparedListener { mp ->
-                        mediaPlayerRef = mp
-                        mp.isLooping = isLooping
-                        durationMs = mp.duration.coerceAtLeast(1)
-                        start()
-                        isPlaying = true
+        key(content.file.documentUri) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        setVideoURI(content.file.documentUri)
+                        setOnPreparedListener { mp ->
+                            mediaPlayerRef = mp
+                            mp.isLooping = isLooping
+                            durationMs = mp.duration.coerceAtLeast(1)
+                            start()
+                            isPlaying = true
+                        }
+                        setOnCompletionListener {
+                            if (!isLooping) isPlaying = false
+                        }
+                        videoViewRef = this
                     }
-                    setOnCompletionListener {
-                        if (!isLooping) isPlaying = false
-                    }
-                    videoViewRef = this
-                }
-            },
-            onRelease = { view ->
-                runCatching { view.stopPlayback() }
-                if (videoViewRef === view) videoViewRef = null
-                mediaPlayerRef = null
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                onRelease = { view ->
+                    runCatching { view.stopPlayback() }
+                    if (videoViewRef === view) videoViewRef = null
+                    mediaPlayerRef = null
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (content.resolution.isNotBlank() || content.durationMs > 0L) {
             Surface(
@@ -1011,16 +1280,35 @@ private fun VideoPreviewPlayer(
             }
         }
 
-        // Ergonomic Thumb-Zone Video Controls Overlay (Scrubber + ±10s + Play/Pause + Mute + Speed + Loop)
+        // Ergonomic Thumb-Zone Video Controls Overlay — clean stacked layout that never crowds narrow screens
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color.Black.copy(alpha = 0.72f),
+            color = Color.Black.copy(alpha = 0.76f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatDuration(positionMs.toLong()),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
+                    Text(
+                        text = formatDuration(durationMs.toLong()),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = Color.White.copy(alpha = 0.68f)
+                    )
+                }
                 Slider(
                     value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
                     onValueChange = { v ->
@@ -1030,56 +1318,52 @@ private fun VideoPreviewPlayer(
                     valueRange = 0f..durationMs.toFloat(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
+                        .height(30.dp)
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    Text(
-                        text = "${formatDuration(positionMs.toLong())} / ${formatDuration(durationMs.toLong())}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { seekBy(-10_000) }) {
-                            Icon(Icons.Default.Replay10, contentDescription = "10 sn geri", tint = Color.White, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = { seekBy(-10_000) }) {
+                        Icon(Icons.Default.Replay10, contentDescription = "10 sn geri", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = {
+                        val vv = videoViewRef ?: return@IconButton
+                        if (isPlaying) {
+                            runCatching { vv.pause() }
+                            isPlaying = false
+                        } else {
+                            runCatching { vv.start() }
+                            isPlaying = true
                         }
-                        IconButton(onClick = {
-                            val vv = videoViewRef ?: return@IconButton
-                            if (isPlaying) {
-                                runCatching { vv.pause() }
-                                isPlaying = false
-                            } else {
-                                runCatching { vv.start() }
-                                isPlaying = true
-                            }
-                        }) {
-                            Icon(
-                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Duraklat" else "Oynat",
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        IconButton(onClick = { seekBy(10_000) }) {
-                            Icon(Icons.Default.Forward10, contentDescription = "10 sn ileri", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(onClick = {
-                            isMuted = !isMuted
-                            val vol = if (isMuted) 0f else 1f
-                            runCatching { mediaPlayerRef?.setVolume(vol, vol) }
-                        }) {
-                            Icon(
-                                if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "Sesi aç" else "Sessize al",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(onClick = {
+                    }) {
+                        Icon(
+                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Duraklat" else "Oynat",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    IconButton(onClick = { seekBy(10_000) }) {
+                        Icon(Icons.Default.Forward10, contentDescription = "10 sn ileri", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = {
+                        isMuted = !isMuted
+                        val vol = if (isMuted) 0f else 1f
+                        runCatching { mediaPlayerRef?.setVolume(vol, vol) }
+                    }) {
+                        Icon(
+                            if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Sesi aç" else "Sessize al",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = {
                             val nextSpeed = when (playbackSpeed) {
                                 1f -> 1.5f
                                 1.5f -> 2f
@@ -1087,7 +1371,15 @@ private fun VideoPreviewPlayer(
                                 else -> 1f
                             }
                             applySpeed(nextSpeed)
-                        }) {
+                        },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
                             Text(
                                 text = "${if (playbackSpeed == playbackSpeed.toInt().toFloat()) playbackSpeed.toInt() else playbackSpeed}×",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1096,17 +1388,17 @@ private fun VideoPreviewPlayer(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        IconButton(onClick = {
-                            isLooping = !isLooping
-                            runCatching { mediaPlayerRef?.isLooping = isLooping }
-                        }) {
-                            Icon(
-                                Icons.Default.Repeat,
-                                contentDescription = "Döngü",
-                                tint = if (isLooping) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                    }
+                    IconButton(onClick = {
+                        isLooping = !isLooping
+                        runCatching { mediaPlayerRef?.isLooping = isLooping }
+                    }) {
+                        Icon(
+                            Icons.Default.Repeat,
+                            contentDescription = "Döngü",
+                            tint = if (isLooping) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -1187,15 +1479,16 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Spacer(Modifier.weight(1f))
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             tonalElevation = 4.dp,
-            modifier = Modifier.size(136.dp)
+            modifier = Modifier.size(144.dp)
         ) {
             val art = content.albumArt
             if (art != null) {
@@ -1211,12 +1504,12 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
                         imageVector = Icons.Default.AudioFile,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(54.dp)
                     )
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(22.dp))
         Text(
             text = content.title,
             style = MaterialTheme.typography.titleLarge,
@@ -1224,14 +1517,17 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(4.dp))
-        Text(
-            text = listOf(content.artist, content.album).filter { it.isNotBlank() }.joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.weight(1.2f))
+        val subtitle = listOf(content.artist, content.album).filter { it.isNotBlank() }.joinToString(" · ")
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(28.dp))
         Slider(
             value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
             onValueChange = { newPos ->
@@ -1248,12 +1544,15 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
             Text(formatDuration(positionMs.toLong()), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily)
             Text(formatDuration(durationMs.toLong()), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFontFamily)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            IconButton(
+            Surface(
                 onClick = {
                     val nextSpeed = when (playbackSpeed) {
                         1f -> 1.25f
@@ -1271,10 +1570,18 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
                         }
                     }
                 },
-                modifier = Modifier.testTag("audio_speed_btn")
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                    .testTag("audio_speed_btn")
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Speed, contentDescription = "Oynatma hızı", modifier = Modifier.size(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Icon(Icons.Default.Speed, contentDescription = "Oynatma hızı", modifier = Modifier.size(15.dp))
                     Text(
                         text = "${if (playbackSpeed == playbackSpeed.toInt().toFloat()) playbackSpeed.toInt() else playbackSpeed}×",
                         style = MaterialTheme.typography.labelSmall,
@@ -1461,19 +1768,20 @@ private fun ZoomableTextCodePreview(
                             }
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .then(if (wordWrap) Modifier.fillMaxWidth() else Modifier)
                                     .background(
                                         if (isCurrentSearchLine) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
                                         else Color.Transparent,
                                         RoundedCornerShape(6.dp)
                                     )
+                                    .padding(vertical = 1.dp)
                             ) {
                                 Text(
-                                    text = String.format(Locale.US, "%3d ", index + 1),
+                                    text = String.format(Locale.US, "%4d", index + 1),
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = fontSizeSp.sp,
-                                    color = MaterialTheme.colorScheme.outline,
-                                    modifier = Modifier.padding(end = 8.dp)
+                                    fontSize = (fontSizeSp - 1f).coerceAtLeast(9.5f).sp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.78f),
+                                    modifier = Modifier.padding(end = 10.dp)
                                 )
                                 Text(
                                     text = highlighted,
@@ -1739,12 +2047,14 @@ private fun BinaryMetaPreview(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1753,7 +2063,7 @@ private fun BinaryMetaPreview(
                 Text("Boyut: ${content.file.formattedSize}", style = MaterialTheme.typography.bodyMedium)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -1761,12 +2071,14 @@ private fun BinaryMetaPreview(
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     FilledTonalButton(onClick = onCopyHash) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Hash Kopyala")
+                        Text("Kopyala")
                     }
                 }
             }
@@ -1775,30 +2087,36 @@ private fun BinaryMetaPreview(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("Başlık Önizleme (Hex | ASCII)", style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(4.dp))
                     content.hexRows.forEach { (hex, ascii) ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = hex,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                softWrap = false
                             )
                             Text(
                                 text = ascii,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                softWrap = false
                             )
                         }
                     }

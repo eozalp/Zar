@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -87,6 +88,14 @@ fun SwipeActionRow(
     }
     val progress = (abs(currentOffset) / thresholdPx).coerceIn(0f, 1.15f)
     val isArmed = abs(currentOffset) >= thresholdPx
+    val armedIconPop by animateFloatAsState(
+        targetValue = if (isArmed) 1.18f else 0.94f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "swipe_armed_pop"
+    )
 
     Box(
         modifier = modifier
@@ -107,7 +116,7 @@ fun SwipeActionRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.graphicsLayer {
-                        val s = 0.82f + (progress.coerceAtMost(1f) * 0.22f)
+                        val s = (0.86f + progress.coerceAtMost(1f) * 0.14f) * armedIconPop
                         scaleX = s
                         scaleY = s
                         alpha = (progress * 1.25f).coerceIn(0f, 1f)

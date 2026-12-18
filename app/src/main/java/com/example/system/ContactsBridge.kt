@@ -151,6 +151,29 @@ class ContactsBridge(private val context: Context) {
         }
     }
 
+    fun hasCallPhonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Places a direct phone call immediately without opening the dialer pad when CALL_PHONE
+     * is granted; otherwise safely falls back to ACTION_DIAL.
+     */
+    fun callDirectly(phoneNumber: String): Boolean {
+        val clean = phoneNumber.trim()
+        if (clean.isBlank()) return false
+        if (hasCallPhonePermission()) {
+            val placed = runCatching {
+                val intent = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(clean)}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (placed) return true
+        }
+        return dial(clean)
+    }
+
     fun dial(phoneNumber: String): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phoneNumber)}")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

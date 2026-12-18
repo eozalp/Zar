@@ -2,23 +2,34 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +67,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +88,15 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -88,9 +109,13 @@ import com.example.grammar.BangEngine
 import com.example.grammar.UserGrammarEngine
 import com.example.system.HomeGestureTrigger
 import com.example.system.ZarCapability
+import com.example.ui.components.FocusParkingNode
 import com.example.ui.components.PermissionCapabilityRow
 import com.example.ui.components.StudioLivePreviewCard
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.components.isSoftKeyboardOpen
+import com.example.ui.components.rememberDismissImeOnScrollConnection
+import com.example.ui.components.rememberZarSmartKeyboardController
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.ZarThemeMode
@@ -123,69 +148,119 @@ fun CommandStudioScreen(
     var bangLabel by remember { mutableStateOf("") }
     var bangUrl by remember { mutableStateOf("") }
     var activeTab by remember { mutableStateOf(StudioWorkshopTab.APPEARANCE) }
+    var isPreviewCollapsed by remember { mutableStateOf(false) }
 
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val density = LocalDensity.current
+    val parkFocusRequester = remember { FocusRequester() }
+    val smartIme = rememberZarSmartKeyboardController()
+    val imeInsets = WindowInsets.ime
+    val navBarInsets = WindowInsets.navigationBars
+    val isImeVisible = imeInsets.isSoftKeyboardOpen(navBarInsets, density)
+    val listState = rememberLazyListState()
+    val dismissImeScroll = rememberDismissImeOnScrollConnection()
+
+    // Guarantee Studio NEVER inherits stale focus or auto-focuses an OutlinedTextField on entry or tab switch
+    LaunchedEffect(Unit) {
+        smartIme.hide(parkOn = parkFocusRequester)
+    }
+    LaunchedEffect(activeTab) {
+        smartIme.hide(parkOn = parkFocusRequester)
+        listState.scrollToItem(0)
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        FocusParkingNode(parkFocusRequester)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                .windowInsetsPadding(imeInsets.union(navBarInsets))
         ) {
-            // Calm top header (navigation lives in the bottom thumb bar)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Opaque top chrome (header + full-width 4-segment tabs + collapsible live preview)
+            // Clips cleanly with hairline bottom divider so scrolled cards NEVER bleed behind rounded corners.
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
-                    Text(stringResource(R.string.studio_title), style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "${state.installedAppCount} uygulama · ${state.contactCount} kişi · ${state.indexedFileCount} dosya",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                // 4-tab Workshop Segmented Strip
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.testTag("studio_workshop_tabs")
-                ) {
-                    items(StudioWorkshopTab.entries, key = { it.name }) { tab ->
-                        ThemeChip(
-                            label = tab.label,
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                text = stringResource(R.string.studio_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${state.installedAppCount} uygulama · ${state.contactCount} kişi · ${state.indexedFileCount} dosya",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // Full-width 4-Segment Workshop Bar (all 4 tabs visible, zero truncation)
+                        StudioSegmentedTabBar(
+                            activeTab = activeTab,
+                            onSelectTab = { activeTab = it },
+                            modifier = Modifier.testTag("studio_workshop_tabs")
                         )
                     }
+
+                    // Collapsible Live Home Screen Preview while tuning Görünüm or Ergonomi
+                    val showPreview = (activeTab == StudioWorkshopTab.APPEARANCE || activeTab == StudioWorkshopTab.ERGONOMICS)
+                    AnimatedVisibility(
+                        visible = showPreview,
+                        enter = if (state.preferences.springAnimationsEnabled) {
+                            expandVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) + fadeIn(tween(150))
+                        } else fadeIn(tween(80)),
+                        exit = if (state.preferences.springAnimationsEnabled) {
+                            shrinkVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            ) + fadeOut(tween(110))
+                        } else fadeOut(tween(80))
+                    ) {
+                        StudioLivePreviewCard(
+                            preferences = state.preferences,
+                            collapsed = isPreviewCollapsed || isImeVisible,
+                            onToggleCollapsed = { isPreviewCollapsed = !isPreviewCollapsed },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        thickness = 0.5.dp
+                    )
                 }
             }
 
-            // Pinned Live Home Screen Preview while tuning Görünüm or Ergonomi
-            if (activeTab == StudioWorkshopTab.APPEARANCE || activeTab == StudioWorkshopTab.ERGONOMICS) {
-                StudioLivePreviewCard(
-                    preferences = state.preferences,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-
-            @OptIn(ExperimentalLayoutApi::class)
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .imeNestedScroll(),
+                    .clipToBounds()
+                    .nestedScroll(dismissImeScroll),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
-                    bottom = if (isImeVisible) 24.dp else 8.dp
+                    top = 12.dp,
+                    bottom = if (isImeVisible) 24.dp else 14.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -1353,6 +1428,96 @@ private fun StudioCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()
+        }
+    }
+}
+
+@Composable
+private fun StudioSegmentedTabBar(
+    activeTab: StudioWorkshopTab,
+    onSelectTab: (StudioWorkshopTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = StudioWorkshopTab.entries
+    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val haptics = LocalHapticFeedback.current
+
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+        ) {
+            val slotWidth = maxWidth / tabs.size
+            val pillOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "studio_liquid_tab_offset"
+            )
+
+            // Liquid gliding pill behind the active tab
+            Box(
+                modifier = Modifier
+                    .offset(x = pillOffset)
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = activeTab == tab
+                    val fgColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        label = "studio_tab_fg_${tab.name}"
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                if (!selected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                }
+                            }
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fgColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

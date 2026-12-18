@@ -66,6 +66,12 @@ import com.example.ui.theme.LocalZarVisualStyle
 fun DynamicStatusPill(
     banner: InlineFeedbackCard.StatusBanner?,
     onDismiss: () -> Unit,
+    isTorchOn: Boolean = false,
+    onTurnOffTorch: (() -> Unit)? = null,
+    isWifiSharing: Boolean = false,
+    onOpenWifiShare: (() -> Unit)? = null,
+    compactClockText: String? = null,
+    batteryPercent: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val visualStyle = LocalZarVisualStyle.current
@@ -117,85 +123,204 @@ fun DynamicStatusPill(
         fadeOut(tween(120))
     }
 
-    AnimatedVisibility(
-        visible = banner != null,
-        enter = enterTransition,
-        exit = exitTransition,
-        modifier = modifier
+    val hasLiveMicroIsland = banner == null && (isTorchOn || isWifiSharing || !compactClockText.isNullOrBlank())
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
     ) {
-        val current = renderedBanner ?: return@AnimatedVisibility
-        val icon = resolvePillIcon(current.message, current.isError)
-        val containerColor = if (current.isError) {
-            MaterialTheme.colorScheme.errorContainer.copy(
-                alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.98f, glassAlpha = 0.92f)
-            )
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest.copy(
-                alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.86f)
-            )
-        }
-        val contentColor = if (current.isError) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        }
-        val accentColor = if (current.isError) {
-            MaterialTheme.colorScheme.error
-        } else {
-            zarColors.domainToken
+        // 1. Living Micro-Island (Torch active / Wi-Fi Share live / Compact Clock+Battery when keyboard open)
+        AnimatedVisibility(
+            visible = hasLiveMicroIsland,
+            enter = enterTransition,
+            exit = exitTransition
+        ) {
+            when {
+                isTorchOn && onTurnOffTorch != null -> {
+                    Surface(
+                        onClick = onTurnOffTorch,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(
+                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                        ),
+                        border = visualStyle.glassSpecularBorder(),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .semantics { contentDescription = "Fener açık, kapatmak için dokunun" }
+                            .testTag("living_island_torch")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FlashlightOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Fener Açık · Kapat",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+                isWifiSharing && onOpenWifiShare != null -> {
+                    Surface(
+                        onClick = onOpenWifiShare,
+                        shape = CircleShape,
+                        color = zarColors.successContainer.copy(
+                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                        ),
+                        border = visualStyle.glassSpecularBorder(),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .semantics { contentDescription = "Wi-Fi paylaşım aktif" }
+                            .testTag("living_island_wifi")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(zarColors.success)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Wifi,
+                                contentDescription = null,
+                                tint = zarColors.success,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "Wi-Fi Paylaşım Aktif",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                !compactClockText.isNullOrBlank() -> {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.90f, glassAlpha = 0.72f)
+                        ),
+                        border = visualStyle.glassSpecularBorder(),
+                        modifier = Modifier.testTag("living_island_compact_clock")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = compactClockText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (batteryPercent != null && batteryPercent > 0) {
+                                Text(
+                                    text = "·  %$batteryPercent",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        Surface(
-            onClick = onDismiss,
-            shape = CircleShape,
-            color = containerColor,
-            border = visualStyle.glassSpecularBorder(),
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .widthIn(min = 120.dp, max = 340.dp)
-                .defaultMinSize(minHeight = 48.dp)
-                .semantics { contentDescription = "Durum bildirimi: ${current.message}. Kapatmak için dokunun" }
-                .testTag("dynamic_status_pill")
+        // 2. Transient Status Banner Pill (overlays micro-island smoothly)
+        AnimatedVisibility(
+            visible = banner != null,
+            enter = enterTransition,
+            exit = exitTransition
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            val current = renderedBanner ?: return@AnimatedVisibility
+            val icon = resolvePillIcon(current.message, current.isError)
+            val containerColor = if (current.isError) {
+                MaterialTheme.colorScheme.errorContainer.copy(
+                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.98f, glassAlpha = 0.92f)
+                )
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.86f)
+                )
+            }
+            val contentColor = if (current.isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+            val accentColor = if (current.isError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                zarColors.domainToken
+            }
+
+            Surface(
+                onClick = onDismiss,
+                shape = CircleShape,
+                color = containerColor,
+                border = visualStyle.glassSpecularBorder(),
+                shadowElevation = if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) 0.dp else 6.dp,
+                modifier = Modifier
+                    .widthIn(min = 120.dp, max = 340.dp)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics { contentDescription = "Durum bildirimi: ${current.message}. Kapatmak için dokunun" }
+                    .testTag("dynamic_status_pill")
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = current.message,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = contentColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                // Whisper-thin animated auto-dismiss progress hairline
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.75f)
-                        .height(2.dp)
-                        .clip(CircleShape)
-                        .background(contentColor.copy(alpha = 0.12f))
-                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = current.message,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = contentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    // Whisper-thin animated auto-dismiss progress hairline
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                            .fillMaxWidth(0.75f)
                             .height(2.dp)
                             .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.85f))
-                    )
+                            .background(contentColor.copy(alpha = 0.12f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                                .height(2.dp)
+                                .clip(CircleShape)
+                                .background(accentColor.copy(alpha = 0.85f))
+                        )
+                    }
                 }
             }
         }

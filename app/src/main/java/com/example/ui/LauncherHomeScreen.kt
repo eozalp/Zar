@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -8,15 +9,20 @@ import android.os.PowerManager
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -39,9 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -86,6 +90,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -95,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
@@ -103,6 +109,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -123,6 +130,7 @@ import com.example.grammar.SmartContextSuggestion
 import com.example.grammar.SmartSuggestedAction
 import com.example.system.CapabilityGrantState
 import com.example.system.FilePowerTools
+import com.example.system.HardwareToggleId
 import com.example.system.HomeGestureTrigger
 import com.example.system.InstalledApp
 import com.example.system.SafFileItem
@@ -130,6 +138,7 @@ import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
 import com.example.ui.components.BangLiveCard
 import com.example.ui.components.CalculatorLiveCard
+import com.example.ui.components.CapsulePrimaryAction
 import com.example.ui.components.ClipboardVaultCardView
 import com.example.ui.components.CommandCapsuleBar
 import com.example.ui.components.ContactCommandRow
@@ -150,6 +159,10 @@ import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
 import com.example.ui.components.WorkspaceSwitcherCardView
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.components.fadingVerticalEdges
+import com.example.ui.components.isSoftKeyboardOpen
+import com.example.ui.components.rememberDismissImeOnScrollConnection
+import com.example.ui.components.rememberZarSmartKeyboardController
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.Dispatchers
@@ -157,11 +170,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
 internal data class CachedWallpaper(
     val bitmap: ImageBitmap,
-    val baseLuminance: Float
+    val baseLuminance: Float,
+    val dominantAccent: Color?
 )
 
 /**
@@ -197,20 +214,24 @@ internal object CustomWallpaperCache {
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-        val lum = samplePerceivedLuminance(raw)
-        val entry = CachedWallpaper(raw.asImageBitmap(), lum)
+        val (lum, accent) = sampleLuminanceAndAccent(raw)
+        val entry = CachedWallpaper(raw.asImageBitmap(), lum, accent)
         cache.put(key, entry)
         return entry
     }
 
-    private fun samplePerceivedLuminance(bmp: Bitmap): Float {
+    private fun sampleLuminanceAndAccent(bmp: Bitmap): Pair<Float, Color?> {
         val w = bmp.width
         val h = bmp.height
-        if (w <= 0 || h <= 0) return 0.25f
+        if (w <= 0 || h <= 0) return 0.25f to null
         val cols = 12
         val rows = 12
         var sum = 0f
         var count = 0
+        var accentR = 0f
+        var accentG = 0f
+        var accentB = 0f
+        var accentWeight = 0f
         for (ry in 0 until rows) {
             val y = ((ry + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
             for (rx in 0 until cols) {
@@ -220,10 +241,29 @@ internal object CustomWallpaperCache {
                 val g = android.graphics.Color.green(px) / 255f
                 val b = android.graphics.Color.blue(px) / 255f
                 sum += 0.299f * r + 0.587f * g + 0.114f * b
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val sat = if (maxC > 0.01f) (maxC - minC) / maxC else 0f
+                if (sat > 0.18f && maxC > 0.20f) {
+                    val weight = sat * sat
+                    accentR += r * weight
+                    accentG += g * weight
+                    accentB += b * weight
+                    accentWeight += weight
+                }
                 count++
             }
         }
-        return if (count > 0) (sum / count).coerceIn(0f, 1f) else 0.25f
+        val lum = if (count > 0) (sum / count).coerceIn(0f, 1f) else 0.25f
+        val accent = if (accentWeight > 0.05f) {
+            Color(
+                red = (accentR / accentWeight).coerceIn(0f, 1f),
+                green = (accentG / accentWeight).coerceIn(0f, 1f),
+                blue = (accentB / accentWeight).coerceIn(0f, 1f),
+                alpha = 1f
+            )
+        } else null
+        return lum to accent
     }
 }
 
@@ -248,34 +288,35 @@ fun LauncherHomeScreen(
         (state.feedbackCard == null || floatingStatusBanner != null) &&
         !state.wifiSession.isRunning
     val rootFocusManager = LocalFocusManager.current
-    val rootKeyboardController = LocalSoftwareKeyboardController.current
+    val smartIme = rememberZarSmartKeyboardController()
     val rootDensity = LocalDensity.current
     val imeInsets = WindowInsets.ime
     val navBarInsets = WindowInsets.navigationBars
+    var lastOpenKeyboardAtMs by remember { mutableLongStateOf(0L) }
+    var isHomeImeOpen by remember { mutableStateOf(false) }
 
     val dismissKeyboard: () -> Unit = {
-        runCatching {
-            // Hide IME first so Android plays the uninterrupted slide-down animation cleanly
-            rootKeyboardController?.hide()
-            rootFocusManager.clearFocus(force = false)
-        }
+        smartIme.hide()
     }
     val openKeyboard: () -> Unit = {
-        runCatching {
-            focusRequester.requestFocus()
-            rootKeyboardController?.show()
-        }
+        lastOpenKeyboardAtMs = android.os.SystemClock.uptimeMillis()
+        smartIme.openOn(focusRequester)
     }
 
-    // Relax focus ring smoothly whenever the software IME finishes closing (Back / IME arrow / swipe),
-    // while never interfering with physical/hardware keyboards (where software IME was never open).
-    LaunchedEffect(imeInsets, rootDensity, rootFocusManager) {
+    // Relax focus ring smoothly whenever a real software keyboard finishes closing (Back / IME arrow / swipe),
+    // guarded against racing with fresh openKeyboard() taps and preserving hardware keyboards.
+    LaunchedEffect(imeInsets, navBarInsets, rootDensity, rootFocusManager) {
         var wasSoftwareImeOpen = false
-        snapshotFlow { imeInsets.getBottom(rootDensity) > 0 }
+        snapshotFlow { imeInsets.isSoftKeyboardOpen(navBarInsets, rootDensity) }
             .distinctUntilChanged()
             .collect { isOpen ->
+                isHomeImeOpen = isOpen
                 if (wasSoftwareImeOpen && !isOpen) {
-                    runCatching { rootFocusManager.clearFocus(force = false) }
+                    delay(90L)
+                    val elapsedSinceOpen = android.os.SystemClock.uptimeMillis() - lastOpenKeyboardAtMs
+                    if (elapsedSinceOpen > 400L && !imeInsets.isSoftKeyboardOpen(navBarInsets, rootDensity)) {
+                        runCatching { rootFocusManager.clearFocus(force = false) }
+                    }
                 }
                 wasSoftwareImeOpen = isOpen
             }
@@ -368,9 +409,49 @@ fun LauncherHomeScreen(
     }
 
     val batteryPercent = state.telemetry?.batteryPercent
+    val adaptiveWallpaperAccent = remember(wp.mode, wp.preset, cachedWallpaper?.dominantAccent) {
+        when (wp.mode) {
+            WallpaperMode.CUSTOM_PHOTO -> cachedWallpaper?.dominantAccent
+            WallpaperMode.PRESET_GRADIENT -> wp.preset.composeColors().firstOrNull()
+            else -> null
+        }
+    }
+    val chromaticVisualStyle = remember(homeVisualStyle, adaptiveWallpaperAccent) {
+        homeVisualStyle.copy(wallpaperAccentTint = adaptiveWallpaperAccent)
+    }
 
+    // Morphic Primary CTA hint for Command Capsule based on #1 active match
+    val capsulePrimaryHint = remember(
+        state.selectedIndex,
+        state.universalMatches,
+        state.contactActionMatches,
+        state.fileMatches,
+        state.bangMatch,
+        state.commandPlan?.primary?.domain
+    ) {
+        val domain = state.commandPlan?.primary?.domain
+        val selectedUniversal = state.universalMatches.getOrNull(state.selectedIndex)
+            ?: state.universalMatches.firstOrNull()
+        when {
+            state.bangMatch != null -> CapsulePrimaryAction.WEB
+            selectedUniversal is UniversalMatch.ContactMatch -> CapsulePrimaryAction.CALL
+            state.contactActionMatches.isNotEmpty() && (domain == CommandDomain.CALL || domain == CommandDomain.CONTACTS) -> CapsulePrimaryAction.CALL
+            domain == CommandDomain.FILES && state.fileMatches.isNotEmpty() -> CapsulePrimaryAction.PREVIEW
+            else -> CapsulePrimaryAction.RUN
+        }
+    }
+
+    // Compact clock string for Living Status Island when Home keyboard opens
+    val compactClockText = remember(isHomeImeOpen) {
+        if (!isHomeImeOpen) null
+        else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+    val isTorchLiveOn = state.hardwareToggleStates[HardwareToggleId.TORCH] == true
+
+    CompositionLocalProvider(LocalZarVisualStyle provides chromaticVisualStyle) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Optional Wallpaper Layer with smooth Workspace crossfade & dynamic frosted blur
+        // Optional Wallpaper Layer with smooth Workspace crossfade, dynamic frosted blur,
+        // and 3-layer GPU optical depth zoom (1.0f -> 1.035f) tied directly to IME height
         AnimatedContent(
             targetState = state.preferences.activeSpaceId to wp,
             transitionSpec = {
@@ -382,7 +463,19 @@ fun LauncherHomeScreen(
             },
             label = "workspace_wallpaper_crossfade"
         ) { (_, activeWp) ->
-            Box(modifier = wallpaperBlurModifier) {
+            Box(
+                modifier = wallpaperBlurModifier.graphicsLayer {
+                    val imeBottom = imeInsets.getBottom(this).toFloat()
+                    if (imeBottom > 0.5f) {
+                        val navBottom = navBarInsets.getBottom(this).toFloat()
+                        val effectiveIme = (imeBottom - navBottom).coerceAtLeast(0f)
+                        val progress = (effectiveIme / 260.dp.toPx()).coerceIn(0f, 1f)
+                        val z = 1f + 0.035f * progress
+                        scaleX = z
+                        scaleY = z
+                    }
+                }
+            ) {
                 when (activeWp.mode) {
                     WallpaperMode.CLEAN_CANVAS -> {
                         Box(
@@ -542,7 +635,13 @@ fun LauncherHomeScreen(
                                 capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
                                 liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
                                 hasCalcResult = state.calcResult != null,
+                                calcValueText = state.calcResult?.formattedValue,
                                 hasBangMatch = state.bangMatch != null,
+                                primaryActionHint = capsulePrimaryHint,
+                                onCopyCalcValue = state.calcResult?.let { calc ->
+                                    { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
+                                },
+                                onCopyHexColor = { hex -> viewModel.copyText(hex, "Renk kopyalandı: $hex") },
                                 onInputChange = viewModel::onInputChanged,
                                 onChipClick = viewModel::applyTokenChip,
                                 onQuickDotCommand = { text, exec ->
@@ -594,7 +693,13 @@ fun LauncherHomeScreen(
                             capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
                             liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
                             hasCalcResult = state.calcResult != null,
+                            calcValueText = state.calcResult?.formattedValue,
                             hasBangMatch = state.bangMatch != null,
+                            primaryActionHint = capsulePrimaryHint,
+                            onCopyCalcValue = state.calcResult?.let { calc ->
+                                { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
+                            },
+                            onCopyHexColor = { hex -> viewModel.copyText(hex, "Renk kopyalandı: $hex") },
                             onInputChange = viewModel::onInputChanged,
                             onChipClick = viewModel::applyTokenChip,
                             onQuickDotCommand = { text, exec ->
@@ -614,17 +719,25 @@ fun LauncherHomeScreen(
                 }
             }
 
-            // #8 Floating Dynamic Status Pill (zero layout shift on Home/Widgets)
+            // #8 Living Dynamic Status Island (Torch 1-tap off, Wi-Fi Share live pill, Compact Clock+Battery, Status Toast)
             if (state.preferences.dynamicStatusPillEnabled) {
+                val pillActivity = LocalContext.current as? Activity
                 DynamicStatusPill(
                     banner = floatingStatusBanner,
                     onDismiss = viewModel::dismissFeedbackCard,
+                    isTorchOn = isTorchLiveOn,
+                    onTurnOffTorch = { viewModel.toggleHardwareAction(HardwareToggleId.TORCH, false, pillActivity) },
+                    isWifiSharing = state.wifiSession.isRunning,
+                    onOpenWifiShare = { viewModel.clearInput() },
+                    compactClockText = if (isZeroState && isHomeImeOpen) compactClockText else null,
+                    batteryPercent = batteryPercent,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 10.dp, start = 16.dp, end = 16.dp)
                 )
             }
         }
+    }
     }
 
     // Home Long-Press Quick Customization Sheet (Workspaces, Quick Sketch, Widgets, Wallpaper, Gestures, SD Storage, A-Z Drawer, Studio)
@@ -863,9 +976,13 @@ private fun ActiveContentArea(
             viewModel.executeHomeGesture(trigger, activity)
         }
 
+        var liveGesturePreview by remember { mutableStateOf<Pair<HomeGestureTrigger, Boolean>?>(null) }
+        val homeRootView = androidx.compose.ui.platform.LocalView.current
+
+        Box(modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = modifier
-                .fillMaxWidth()
+            modifier = Modifier
+                .fillMaxSize()
                 .pointerInput(
                     state.preferences.gestureConfig,
                     state.preferences.hapticFeedback,
@@ -874,7 +991,7 @@ private fun ActiveContentArea(
                 ) {
                     detectTapGestures(
                         onTap = {
-                            val isImeOpenNow = imeInsets.getBottom(density) > 0
+                            val isImeOpenNow = imeInsets.isSoftKeyboardOpen(navBarInsets, density)
                             when {
                                 state.isWidgetEditMode -> viewModel.exitWidgetEditMode()
                                 isImeOpenNow -> onDismissKeyboard()
@@ -900,7 +1017,8 @@ private fun ActiveContentArea(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val startPositions = mutableMapOf(down.id to down.position)
                         var maxPointerCount = 1
-                        var lastPositions = mutableMapOf(down.id to down.position)
+                        val lastPositions = mutableMapOf(down.id to down.position)
+                        var detentFired = false
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -915,7 +1033,48 @@ private fun ActiveContentArea(
                                 lastPositions[ch.id] = ch.position
                             }
                             if (activeChanges.isEmpty()) break
+
+                            // Compute live rubber-band gesture preview pill
+                            var curDx = 0f
+                            var curDy = 0f
+                            var cnt = 0
+                            startPositions.forEach { (id, sPos) ->
+                                val ePos = lastPositions[id] ?: sPos
+                                curDx += (ePos.x - sPos.x)
+                                curDy += (ePos.y - sPos.y)
+                                cnt++
+                            }
+                            if (cnt > 0) {
+                                val avgX = curDx / cnt
+                                val avgY = curDy / cnt
+                                val absX = abs(avgX)
+                                val absY = abs(avgY)
+                                val previewTrigger: HomeGestureTrigger? = when {
+                                    maxPointerCount >= 2 && absY > 24f && absY > absX ->
+                                        if (avgY > 0f) HomeGestureTrigger.TWO_FINGER_SWIPE_DOWN else HomeGestureTrigger.TWO_FINGER_SWIPE_UP
+                                    maxPointerCount == 1 && absY > 24f && absY > absX * 1.25f ->
+                                        if (avgY > 0f) {
+                                            if (imeInsets.isSoftKeyboardOpen(navBarInsets, density)) null else HomeGestureTrigger.SWIPE_DOWN
+                                        } else HomeGestureTrigger.SWIPE_UP
+                                    maxPointerCount == 1 && absX > 24f && absX > absY * 1.25f ->
+                                        if (avgX > 0f) HomeGestureTrigger.SWIPE_RIGHT else HomeGestureTrigger.SWIPE_LEFT
+                                    else -> null
+                                }
+                                val armed = maxOf(absX, absY) >= swipeThresholdPx
+                                if (previewTrigger != null && state.preferences.gestureConfig.bindingFor(previewTrigger).action != com.example.system.HomeGestureAction.NONE) {
+                                    if (armed && !detentFired && state.preferences.hapticFeedback) {
+                                        detentFired = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (!armed) {
+                                        detentFired = false
+                                    }
+                                    liveGesturePreview = previewTrigger to armed
+                                } else {
+                                    liveGesturePreview = null
+                                }
+                            }
                         }
+                        liveGesturePreview = null
 
                         if (startPositions.isNotEmpty()) {
                             var totalDx = 0f
@@ -938,7 +1097,7 @@ private fun ActiveContentArea(
                                 val absY = abs(avgDy)
                                 if (absY > swipeThresholdPx && absY > absX * 1.25f) {
                                     if (avgDy > 0f) {
-                                        if (imeInsets.getBottom(density) > 0) {
+                                        if (imeInsets.isSoftKeyboardOpen(navBarInsets, density)) {
                                             onDismissKeyboard()
                                         } else {
                                             triggerGesture(HomeGestureTrigger.SWIPE_DOWN)
@@ -1016,7 +1175,18 @@ private fun ActiveContentArea(
             if (state.preferences.showFavoriteAppsRow && state.favoriteApps.isNotEmpty()) {
                 FavoriteAppsHomeRow(
                     apps = state.favoriteApps,
-                    onLaunch = viewModel::launchApp,
+                    onLaunch = { app ->
+                        val opts = runCatching {
+                            ActivityOptions.makeClipRevealAnimation(
+                                homeRootView,
+                                homeRootView.width / 2,
+                                homeRootView.height * 3 / 4,
+                                96,
+                                96
+                            ).toBundle()
+                        }.getOrNull()
+                        viewModel.launchApp(app, opts)
+                    },
                     onPreview = viewModel::previewApp
                 )
             }
@@ -1059,6 +1229,45 @@ private fun ActiveContentArea(
                 }
             }
         }
+
+        // Elastic Rubber-Band Home Gesture Drop Preview Pill
+        AnimatedVisibility(
+            visible = liveGesturePreview != null,
+            enter = scaleIn(initialScale = 0.85f) + fadeIn(tween(110)),
+            exit = scaleOut(targetScale = 0.88f) + fadeOut(tween(110)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            liveGesturePreview?.let { (trigger, armed) ->
+                val actionLabel = state.preferences.gestureConfig.bindingFor(trigger).action.title
+                val pillScale by animateFloatAsState(
+                    targetValue = if (armed) 1.12f else 0.96f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "gesture_drop_scale"
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (armed) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.96f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.90f)
+                    },
+                    border = visualStyle.glassSpecularBorder(),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
+                    }
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (armed) FontWeight.Bold else FontWeight.Medium,
+                        color = if (armed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+        }
         return
     }
 
@@ -1069,20 +1278,12 @@ private fun ActiveContentArea(
     val intent = state.commandPlan?.primary
     val listState = rememberLazyListState()
 
-    // Smooth Hide Keyboard on Scroll (harmonized with Android 11+ interactive imeNestedScroll)
-    LaunchedEffect(listState.isScrollInProgress, state.preferences.dismissKeyboardOnScroll) {
-        if (listState.isScrollInProgress && state.preferences.dismissKeyboardOnScroll) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // Let imeNestedScroll track finger smoothly first; dismiss only if scroll continues while IME stays open
-                delay(150L)
-                if (listState.isScrollInProgress && imeInsets.getBottom(density) > 0) {
-                    onDismissKeyboard()
-                }
-            } else {
-                onDismissKeyboard()
-            }
-        }
-    }
+    // One-way dismiss-only scroll connection: smoothly hides an already-open keyboard on deliberate drag,
+    // and NEVER accidentally summons the keyboard when reaching list boundaries.
+    val dismissImeScroll = rememberDismissImeOnScrollConnection(
+        enabled = state.preferences.dismissKeyboardOnScroll,
+        onDismiss = onDismissKeyboard
+    )
 
     LaunchedEffect(
         state.inputText,
@@ -1118,15 +1319,13 @@ private fun ActiveContentArea(
         intent?.freeWords?.joinToString(" ").orEmpty()
     }
 
-    @OptIn(ExperimentalLayoutApi::class)
     LazyColumn(
         state = listState,
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (state.preferences.dismissKeyboardOnScroll) Modifier.imeNestedScroll()
-                else Modifier
-            )
+            .fadingVerticalEdges(topFadeHeight = 16.dp, bottomFadeHeight = 10.dp)
+            .clipToBounds()
+            .nestedScroll(dismissImeScroll)
             .padding(horizontal = 16.dp),
         reverseLayout = thumbFirst,
         contentPadding = PaddingValues(top = 12.dp, bottom = 6.dp),

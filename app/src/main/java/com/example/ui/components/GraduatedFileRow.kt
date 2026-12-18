@@ -653,7 +653,10 @@ fun FolderNavigationBar(
                         }
                     }
                     itemsIndexed(folderStack, key = { idx, f -> "${idx}_${f.id}" }) { idx, folder ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.animateItem()
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                 contentDescription = null,
