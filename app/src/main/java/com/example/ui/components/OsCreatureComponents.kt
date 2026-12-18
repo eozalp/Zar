@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Person
@@ -303,6 +304,19 @@ fun OsCreaturePreviewSheet(
                             }
                         }
                     }
+                }
+            }
+
+            if (item.kind == OsCreatureKind.APP_PACKAGE) {
+                FilledTonalButton(
+                    onClick = { onSecondaryCommand(".apk ${item.subtitle}") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("os_creature_export_apk_btn")
+                ) {
+                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("APK Yedekle & Paylaş (.apk)")
                 }
             }
 

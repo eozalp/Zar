@@ -33,6 +33,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BorderStyle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,10 +74,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.system.ClockAlignment
 import com.example.system.ClockWidgetConfig
+import com.example.system.HardwareToggleId
 import com.example.system.HomeWidgetController
 import com.example.system.HomeWidgetEntry
 import com.example.system.WidgetFrameStyle
 import com.example.system.ZarAppWidgetHostView
+import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -90,6 +97,7 @@ fun HomeWidgetSection(
     widgets: List<HomeWidgetEntry>,
     widgetController: HomeWidgetController,
     batteryPercent: Int?,
+    hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
     onDarkWallpaper: Boolean,
     isEditMode: Boolean,
     editingWidgetId: Int?,
@@ -97,6 +105,8 @@ fun HomeWidgetSection(
     onSaveAndExitEdit: () -> Unit,
     onAddWidgetClick: () -> Unit,
     onClockStatusClick: () -> Unit,
+    onHardwareToggle: (HardwareToggleId, Boolean) -> Unit = { _, _ -> },
+    onLockScreen: () -> Unit = {},
     onResizeWidgetBounds: (appWidgetId: Int, newHeightDp: Int, newWidthFraction: Float) -> Unit,
     onCycleFrameStyle: (appWidgetId: Int) -> Unit,
     onUpdateClockConfig: (appWidgetId: Int, ClockWidgetConfig) -> Unit,
@@ -118,12 +128,15 @@ fun HomeWidgetSection(
                 entry = entry,
                 widgetController = widgetController,
                 batteryPercent = batteryPercent,
+                hardwareToggleStates = hardwareToggleStates,
                 onDarkWallpaper = onDarkWallpaper,
                 isEditing = isThisEditing,
                 onLongPress = { onLongPressWidget(entry.appWidgetId) },
                 onSaveAndExit = onSaveAndExitEdit,
                 onAddWidgetClick = onAddWidgetClick,
                 onClockStatusClick = onClockStatusClick,
+                onHardwareToggle = onHardwareToggle,
+                onLockScreen = onLockScreen,
                 onResizeBounds = { h, w -> onResizeWidgetBounds(entry.appWidgetId, h, w) },
                 onCycleFrameStyle = { onCycleFrameStyle(entry.appWidgetId) },
                 onUpdateClockConfig = { cfg -> onUpdateClockConfig(entry.appWidgetId, cfg) },
@@ -138,12 +151,15 @@ private fun ResizableHomeWidgetCard(
     entry: HomeWidgetEntry,
     widgetController: HomeWidgetController,
     batteryPercent: Int?,
+    hardwareToggleStates: Map<HardwareToggleId, Boolean>,
     onDarkWallpaper: Boolean,
     isEditing: Boolean,
     onLongPress: () -> Unit,
     onSaveAndExit: () -> Unit,
     onAddWidgetClick: () -> Unit,
     onClockStatusClick: () -> Unit,
+    onHardwareToggle: (HardwareToggleId, Boolean) -> Unit,
+    onLockScreen: () -> Unit,
     onResizeBounds: (heightDp: Int, widthFraction: Float) -> Unit,
     onCycleFrameStyle: () -> Unit,
     onUpdateClockConfig: (ClockWidgetConfig) -> Unit,
@@ -160,8 +176,8 @@ private fun ResizableHomeWidgetCard(
         mutableFloatStateOf(entry.clampedWidthFraction)
     }
 
-    val hostView: AppWidgetHostView? = remember(entry.appWidgetId, entry.isBuiltInClock) {
-        if (entry.isBuiltInClock) null
+    val hostView: AppWidgetHostView? = remember(entry.appWidgetId, entry.isBuiltIn) {
+        if (entry.isBuiltIn) null
         else widgetController.createHostView(context, entry) { currentOnLongPress() }
     }
 
@@ -249,6 +265,14 @@ private fun ResizableHomeWidgetCard(
                                 batteryPercent = batteryPercent,
                                 onDarkWallpaper = onDarkWallpaper && entry.frameStyle != WidgetFrameStyle.CARD,
                                 onStatusClick = if (isEditing) ({}) else onClockStatusClick,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInToggles) {
+                            BuiltInQuickTogglesWidgetView(
+                                toggleStates = hardwareToggleStates,
+                                isEditing = isEditing,
+                                onHardwareToggle = onHardwareToggle,
+                                onLockScreen = onLockScreen,
                                 onLongPress = onLongPress
                             )
                         } else if (hostView != null) {
@@ -622,3 +646,77 @@ private fun BuiltInClockWidgetView(
         }
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BuiltInQuickTogglesWidgetView(
+    toggleStates: Map<HardwareToggleId, Boolean>,
+    isEditing: Boolean,
+    onHardwareToggle: (HardwareToggleId, Boolean) -> Unit,
+    onLockScreen: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val visualStyle = LocalZarVisualStyle.current
+    val items = listOf(
+        Triple(Icons.Default.FlashlightOn, "Fener", HardwareToggleId.TORCH),
+        Triple(Icons.Default.NotificationsOff, "Sessiz", HardwareToggleId.RINGER_SILENT),
+        Triple(Icons.Default.DoNotDisturbOn, "DND", HardwareToggleId.DND),
+        Triple(Icons.Default.ScreenRotation, "Döndür", HardwareToggleId.AUTO_ROTATE),
+        Triple(Icons.Default.Lock, "Kilitle", null)
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+                onLongClick = onLongPress
+            )
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEach { (icon, label, toggleId) ->
+            val isOn = toggleId != null && (toggleStates[toggleId] == true)
+            val pillColor = if (isOn) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = visualStyle.surfaceAlpha(1f, 0.90f))
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = visualStyle.pillAlpha())
+            }
+            val iconColor = if (isOn) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = pillColor,
+                modifier = Modifier
+                    .size(48.dp)
+                    .combinedClickable(
+                        onClick = {
+                            if (!isEditing) {
+                                if (toggleId != null) onHardwareToggle(toggleId, !isOn)
+                                else onLockScreen()
+                            }
+                        },
+                        onLongClick = onLongPress
+                    )
+                    .testTag("widget_quick_toggle_${toggleId?.name ?: "LOCK"}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = iconColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

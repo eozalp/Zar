@@ -14,18 +14,23 @@ import com.example.data.ZarDatabase
 import com.example.data.ZarPreferencesStore
 import com.example.data.ZarRepository
 import com.example.grammar.AppFilterFacet
+import com.example.grammar.BangEngine
+import com.example.grammar.BangMatch
 import com.example.grammar.CommandDomain
 import com.example.grammar.CommutativeGrammar
 import com.example.grammar.CommutativeIntent
 import com.example.grammar.ConnectivityFacet
 import com.example.grammar.ContactFilterFacet
+import com.example.grammar.FileFilterFacet
 import com.example.grammar.PipeActionFacet
 import com.example.grammar.PowerActionFacet
 import com.example.grammar.ProactiveSuggester
 import com.example.grammar.RuleCliAction
 import com.example.grammar.RuleValidationResult
 import com.example.grammar.SmartActionCommand
+import com.example.grammar.SmartEntityKind
 import com.example.grammar.SmartInputEngine
+import com.example.grammar.SmartSearchMatcher
 import com.example.grammar.SmartSuggestedAction
 import com.example.grammar.SortFacet
 import com.example.grammar.ThemeActionFacet
@@ -44,11 +49,13 @@ import com.example.server.QrCodeGenerator
 import com.example.system.AndroidPermissionManager
 import com.example.system.AppBridge
 import com.example.system.AppShortcutAction
+import com.example.system.ArchiveEntryItem
 import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityGrantState
 import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
+import com.example.system.FilePowerTools
 import com.example.system.FolderEntry
 import com.example.system.GestureBinding
 import com.example.system.HardwareSystemBridge
@@ -59,6 +66,7 @@ import com.example.system.HomeWidgetController
 import com.example.system.HomeWidgetEntry
 import com.example.system.InstalledApp
 import com.example.system.IntentBridge
+import com.example.system.NetworkAndApkTools
 import com.example.system.OsCreatureExplorer
 import com.example.system.OsCreatureItem
 import com.example.system.SafFileBridge
@@ -145,6 +153,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     private var reindexJob: Job? = null
     private var folderLoadJob: Job? = null
     private var creaturePreviewJob: Job? = null
+    private var pingJob: Job? = null
+    private var duplicateScanJob: Job? = null
+    private var archiveJob: Job? = null
+    private var lastInputLength: Int = 0
+    private var lastDismissedClipboardText: String? = null
+    private var lastAutoLaunchedKey: String? = null
+    private var historyCursor: Int = -1
 
     init {
         viewModelScope.launch {
@@ -180,6 +195,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             repository.usageStats.collect { stats ->
                 usageMap = stats.associateBy { it.targetKey }
                 cachedUsageBoosts = usageMap.mapValues { ZarRepository.computeAdaptiveScore(it.value) }
+                if (installedApps.isNotEmpty()) {
+                    val favs = computeFavoriteApps(installedApps)
+                    _uiState.update { it.copy(favoriteApps = favs) }
+                }
                 if (_uiState.value.inputText.isNotBlank()) {
                     recomputeSuggestions(_uiState.value.inputText)
                 }
@@ -204,15 +223,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.preferences.collect { prefs ->
-                val prevAsked = _uiState.value.preferences.contactsPermissionAskedBefore
-                val prevTheme = _uiState.value.preferences.themeMode
-                val prevLock = _uiState.value.preferences.doubleTapToLock
-                _uiState.update { it.copy(preferences = prefs) }
-                if (prevAsked != prefs.contactsPermissionAskedBefore) {
+                val prevPrefs = _uiState.value.preferences
+                _uiState.update {
+                    it.copy(
+                        preferences = prefs,
+                        clipboardSuggestion = if (!prefs.showClipboardPill) null else it.clipboardSuggestion
+                    )
+                }
+                if (prevPrefs.contactsPermissionAskedBefore != prefs.contactsPermissionAskedBefore) {
                     refreshPermissions()
                 }
-                if (prevTheme != prefs.themeMode || prevLock != prefs.doubleTapToLock) {
+                if (prevPrefs.themeMode != prefs.themeMode || prevPrefs.doubleTapToLock != prefs.doubleTapToLock) {
                     refreshHardwareToggleStates(prefs)
+                }
+                if (prevPrefs.fuzzySearchEnabled != prefs.fuzzySearchEnabled && _uiState.value.inputText.isNotBlank()) {
+                    recomputeSuggestions(_uiState.value.inputText)
+                }
+                if (!prevPrefs.showClipboardPill && prefs.showClipboardPill) {
+                    checkClipboardSuggestion()
                 }
             }
         }
@@ -246,12 +274,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 darkThemeOn = prefs.themeMode == ZarThemeMode.DARK,
                 doubleTapLockEnabled = prefs.doubleTapToLock
             )
+            val favApps = computeFavoriteApps(installedApps)
             _uiState.update {
                 it.copy(
                     hasContactsPermission = hasContacts,
                     hasAllFilesAccess = hasAllFiles,
                     hardwareToggleStates = hwStates,
                     permissionAudit = audit,
+                    allInstalledApps = installedApps,
+                    favoriteApps = favApps,
                     installedAppCount = installedApps.size,
                     contactCount = contacts.size,
                     telemetry = telemetry,
@@ -269,8 +300,20 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun computeFavoriteApps(apps: List<InstalledApp>): List<InstalledApp> {
+        if (apps.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        return apps
+            .sortedByDescending { app ->
+                val stat = usageMap["app:${app.packageName}"]
+                ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
+            }
+            .take(5)
+    }
+
     fun onHostResumed(activity: Activity) {
-        val wasLauncher = _uiState.value.permissionAudit.itemFor(ZarCapability.DEFAULT_LAUNCHER)?.isGranted == true
+        val state = _uiState.value
+        val wasLauncher = state.permissionAudit.itemFor(ZarCapability.DEFAULT_LAUNCHER)?.isGranted == true
         refreshPermissions(activity)
         refreshHardwareToggleStates()
         val isNowLauncher = permissionManager.isDefaultLauncher()
@@ -282,6 +325,76 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(telemetry = telemetry) }
             }
         }
+        val prefs = _uiState.value.preferences
+        if (prefs.clipboardHistoryEnabled) {
+            viewModelScope.launch(Dispatchers.Default) {
+                val clip = runCatching { hardwareBridge.readClipboard() }.getOrNull()?.trim()
+                if (!clip.isNullOrBlank()) {
+                    repository.preferencesStore.recordClipboardText(clip)
+                }
+            }
+        }
+        if (prefs.showClipboardPill) {
+            checkClipboardSuggestion()
+        }
+        if (prefs.autoFocusKeyboard &&
+            state.currentScreen == ZarScreen.HOME &&
+            !state.isWidgetEditMode &&
+            !state.showAppDrawer &&
+            !state.showQuickSketch &&
+            state.activeArchiveFile == null &&
+            state.activePreviewFile == null
+        ) {
+            _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
+        }
+    }
+
+    fun checkClipboardSuggestion() {
+        val prefs = _uiState.value.preferences
+        if (!prefs.showClipboardPill) {
+            _uiState.update { it.copy(clipboardSuggestion = null) }
+            return
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            val rawClip = runCatching { hardwareBridge.readClipboard() }.getOrNull()?.trim().orEmpty()
+            if (rawClip.isBlank() || rawClip.length > 220 || rawClip == lastDismissedClipboardText) {
+                if (rawClip.isBlank()) {
+                    _uiState.update { it.copy(clipboardSuggestion = null) }
+                }
+                return@launch
+            }
+            val analyzed = SmartInputEngine.analyze(
+                rawInput = rawClip,
+                contacts = contacts,
+                installedApps = installedApps,
+                hasCalcResult = false
+            )
+            val actionableKinds = setOf(
+                SmartEntityKind.PHONE_NUMBER,
+                SmartEntityKind.EMAIL_ADDRESS,
+                SmartEntityKind.URL_OR_DOMAIN,
+                SmartEntityKind.LOCAL_IP,
+                SmartEntityKind.IBAN,
+                SmartEntityKind.COORDINATES,
+                SmartEntityKind.SOCIAL_HANDLE,
+                SmartEntityKind.ANDROID_PACKAGE
+            )
+            val validSuggestion = analyzed?.takeIf { it.kind in actionableKinds && it.actions.isNotEmpty() }
+            _uiState.update { it.copy(clipboardSuggestion = validSuggestion) }
+        }
+    }
+
+    fun dismissClipboardPill() {
+        val currentClip = runCatching { hardwareBridge.readClipboard() }.getOrNull()?.trim()
+        if (!currentClip.isNullOrBlank()) {
+            lastDismissedClipboardText = currentClip
+        }
+        _uiState.update { it.copy(clipboardSuggestion = null) }
+    }
+
+    fun executeClipboardSuggestionAction(action: SmartSuggestedAction) {
+        dismissClipboardPill()
+        executeSmartAction(action)
     }
 
     fun refreshHardwareToggleStates(prefsOverride: com.example.data.ZarPreferences? = null) {
@@ -601,8 +714,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onInputChanged(newText: String) {
+        val prevLength = lastInputLength
+        lastInputLength = newText.length
+        historyCursor = -1
+        if (newText.isBlank()) {
+            lastAutoLaunchedKey = null
+        }
         _uiState.update { it.copy(inputText = newText, selectedIndex = 0) }
-        recomputeSuggestions(newText)
+        recomputeSuggestions(newText, isTypingForward = newText.length > prevLength)
     }
 
     fun clearInput() {
@@ -610,6 +729,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         folderLoadJob?.cancel()
         activeFolderSubfolders = emptyList()
         activeFolderFiles = emptyList()
+        lastInputLength = 0
+        lastAutoLaunchedKey = null
+        historyCursor = -1
         _uiState.update {
             it.copy(
                 inputText = "",
@@ -618,6 +740,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 commandPlan = null,
                 prediction = com.example.grammar.ProactivePrediction("", null, emptyList(), emptyList()),
                 calcResult = null,
+                bangMatch = null,
                 smartContext = null,
                 universalMatches = emptyList(),
                 fileMatches = emptyList(),
@@ -627,6 +750,46 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 osCreatureMatches = emptyList()
             )
         }
+    }
+
+    /** #6 Terminal-style capsule swipe right/left history cycling & swipe-up recall. */
+    fun cycleCommandHistoryPrev(): Boolean {
+        val history = _uiState.value.recentHistory.map { it.commandText }.distinct()
+        if (history.isEmpty()) return false
+        val nextIdx = (historyCursor + 1).coerceAtMost(history.lastIndex)
+        if (nextIdx == historyCursor) return false
+        historyCursor = nextIdx
+        val cmd = history[nextIdx]
+        lastInputLength = cmd.length
+        _uiState.update { it.copy(inputText = cmd, selectedIndex = 0) }
+        recomputeSuggestions(cmd, isTypingForward = false)
+        return true
+    }
+
+    fun cycleCommandHistoryNext(): Boolean {
+        if (historyCursor < 0) return false
+        val history = _uiState.value.recentHistory.map { it.commandText }.distinct()
+        val nextIdx = historyCursor - 1
+        if (nextIdx < 0) {
+            historyCursor = -1
+            clearInput()
+            return true
+        }
+        historyCursor = nextIdx
+        val cmd = history.getOrNull(nextIdx) ?: return false
+        lastInputLength = cmd.length
+        _uiState.update { it.copy(inputText = cmd, selectedIndex = 0) }
+        recomputeSuggestions(cmd, isTypingForward = false)
+        return true
+    }
+
+    fun recallLastCommand(): Boolean {
+        val last = _uiState.value.recentHistory.firstOrNull()?.commandText ?: return false
+        historyCursor = 0
+        lastInputLength = last.length
+        _uiState.update { it.copy(inputText = last, selectedIndex = 0) }
+        recomputeSuggestions(last, isTypingForward = false)
+        return true
     }
 
     private fun activeUserGrammarRules(): List<UserGrammarRule> = cachedUserGrammarRules
@@ -725,11 +888,22 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         executeRawCommand(item.executeCommand)
     }
 
+    fun openAppDrawer() {
+        _uiState.update { it.copy(showAppDrawer = true, showHomeLongPressMenu = false) }
+    }
+
+    fun dismissAppDrawer() {
+        _uiState.update { it.copy(showAppDrawer = false) }
+    }
+
     fun handleHomeBack() {
         val state = _uiState.value
         when {
+            state.showQuickSketch -> dismissQuickSketch()
+            state.activeArchiveFile != null -> dismissArchiveExplorer()
             state.activePreviewFile != null -> closeFilePreview()
             state.activeCreaturePreview != null -> dismissCreaturePreview()
+            state.showAppDrawer -> dismissAppDrawer()
             state.showHomeLongPressMenu -> dismissHomeLongPressMenu()
             state.showWidgetPickerSheet -> dismissWidgetPicker()
             state.showWallpaperSheet -> dismissWallpaperSheet()
@@ -764,7 +938,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         executeRawCommand(cmd.expansion, recordTriggerKey = "macro:${cmd.trigger}")
     }
 
-    private fun recomputeSuggestions(raw: String) {
+    private fun recomputeSuggestions(raw: String, isTypingForward: Boolean = false) {
         suggestionJob?.cancel()
         if (raw.isBlank()) {
             activeFolderSubfolders = emptyList()
@@ -774,6 +948,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     commandPlan = null,
                     prediction = com.example.grammar.ProactivePrediction("", null, emptyList(), emptyList()),
                     calcResult = null,
+                    bangMatch = null,
                     smartContext = null,
                     universalMatches = emptyList(),
                     fileMatches = emptyList(),
@@ -798,7 +973,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             val plan = CommutativeGrammar.parsePlan(raw, userRules)
             val intent = plan.primary
 
-            val smartContext = if (!intent.isCommandMode) {
+            val prefsSnapshot = _uiState.value.preferences
+            val bangEligible = intent.calcResult == null &&
+                intent.pipeActions.isEmpty() &&
+                (intent.domain == CommandDomain.UNIVERSAL || intent.domain == CommandDomain.WEB)
+            val bangMatch = if (bangEligible) {
+                BangEngine.resolve(raw, prefsSnapshot.customBangs, prefsSnapshot.bangsEnabled)
+            } else null
+
+            val smartContext = if (!intent.isCommandMode && bangMatch == null) {
                 SmartInputEngine.analyze(
                     rawInput = raw,
                     contacts = contacts,
@@ -867,6 +1050,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     commandPlan = plan,
                     prediction = prediction,
                     calcResult = intent.calcResult,
+                    bangMatch = bangMatch,
                     smartContext = smartContext,
                     universalMatches = universal,
                     fileMatches = files,
@@ -874,6 +1058,27 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     contactActionMatches = contactCandidates,
                     osCreatureMatches = osCreatures
                 )
+            }
+
+            // Optional Instant Auto-Launch when typing forward yields a single unique app match (>= 3 chars)
+            val prefs = _uiState.value.preferences
+            val trimmed = raw.trim()
+            if (prefs.autoLaunchSingleApp &&
+                isTypingForward &&
+                !intent.isCommandMode &&
+                trimmed.length >= 3 &&
+                bangMatch == null &&
+                smartContext == null &&
+                intent.calcResult == null &&
+                universal.size == 1 &&
+                universal.first() is UniversalMatch.AppMatch
+            ) {
+                val uniqueApp = (universal.first() as UniversalMatch.AppMatch).app
+                val launchKey = "${uniqueApp.packageName}:$trimmed"
+                if (lastAutoLaunchedKey != launchKey && _uiState.value.inputText == raw) {
+                    lastAutoLaunchedKey = launchKey
+                    launchApp(uniqueApp)
+                }
             }
         }
     }
@@ -895,21 +1100,29 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             return results.sortedByDescending { it.score }.take(12)
         }
 
-        // Scenario 1: Starts-with AND Contains across Apps, Contacts, Custom Macros, and App Shortcuts
+        val fuzzyEnabled = _uiState.value.preferences.fuzzySearchEnabled
+
+        // Scenario 1: Exact, Prefix, Word-Prefix, Contains + Optional Fuzzy/Initials across Apps, Contacts, Macros, Shortcuts & Hardware Toggles
         // Weighted dynamically by New (install/recent) + Frequent usage stats!
         for (macro in customCommandsCache) {
             val normTrigger = ZarTokenizer.normalize(macro.trigger)
             val normDesc = ZarTokenizer.normalize(macro.description)
-            val starts = normTrigger.startsWith(normQ)
-            val contains = !starts && (normTrigger.contains(normQ) || normDesc.contains(normQ))
-            if (starts || contains) {
+            val triggerKind = SmartSearchMatcher.match(macro.trigger, normTrigger, normQ, fuzzyEnabled)
+            val descContains = triggerKind == SmartSearchMatcher.MatchKind.NONE && normDesc.contains(normQ)
+            if (triggerKind != SmartSearchMatcher.MatchKind.NONE || descContains) {
                 val stat = usageMap["macro:${macro.trigger}"]
                 val adaptive = ZarRepository.computeAdaptiveScore(stat, macro.createdAt, now)
-                val base = if (normTrigger == normQ) 220.0 else if (starts) 125.0 else 45.0
+                val base = if (triggerKind != SmartSearchMatcher.MatchKind.NONE) triggerKind.baseScore + 8.0 else 42.0
+                val isStarts = triggerKind in setOf(
+                    SmartSearchMatcher.MatchKind.EXACT,
+                    SmartSearchMatcher.MatchKind.STARTS_WITH,
+                    SmartSearchMatcher.MatchKind.WORD_STARTS,
+                    SmartSearchMatcher.MatchKind.INITIALS
+                )
                 results += UniversalMatch.MacroMatch(
                     command = macro,
                     score = base + adaptive,
-                    isStartsWith = starts,
+                    isStartsWith = isStarts,
                     isFrequent = (stat?.useCount ?: 0) >= 2,
                     isNew = (now - macro.createdAt) < 3L * 86_400_000L
                 )
@@ -917,23 +1130,21 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         for (app in installedApps) {
-            val starts = app.normalizedLabel.startsWith(normQ)
-            val wordStarts = !starts && app.normalizedLabel.split(' ').any { it.startsWith(normQ) }
-            val contains = !starts && !wordStarts && app.normalizedLabel.contains(normQ)
-            if (starts || wordStarts || contains) {
+            val kind = SmartSearchMatcher.match(app.label, app.normalizedLabel, normQ, fuzzyEnabled)
+            if (kind != SmartSearchMatcher.MatchKind.NONE) {
                 val stat = usageMap["app:${app.packageName}"]
                 val adaptive = ZarRepository.computeAdaptiveScore(stat, app.firstInstallTime, now)
-                val base = when {
-                    app.normalizedLabel == normQ -> 210.0
-                    starts -> 120.0
-                    wordStarts -> 85.0
-                    else -> 40.0
-                }
                 val isNew = app.firstInstallTime > 0L && (now - app.firstInstallTime) < 7L * 86_400_000L
+                val isStarts = kind in setOf(
+                    SmartSearchMatcher.MatchKind.EXACT,
+                    SmartSearchMatcher.MatchKind.STARTS_WITH,
+                    SmartSearchMatcher.MatchKind.WORD_STARTS,
+                    SmartSearchMatcher.MatchKind.INITIALS
+                )
                 results += UniversalMatch.AppMatch(
                     app = app,
-                    score = base + adaptive,
-                    isStartsWith = starts || wordStarts,
+                    score = kind.baseScore + adaptive,
+                    isStartsWith = isStarts,
                     isFrequent = (stat?.useCount ?: 0) >= 3,
                     isNew = isNew
                 )
@@ -955,26 +1166,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         for (contact in contacts) {
-            val starts = contact.normalizedName.startsWith(normQ)
-            val wordStarts = !starts && contact.normalizedName.split(' ').any { it.startsWith(normQ) }
-            val contains = !starts && !wordStarts && (
-                contact.normalizedName.contains(normQ) ||
-                    contact.phones.any { it.number.filter { c -> c.isDigit() }.contains(normQ) }
-                )
-            if (starts || wordStarts || contains) {
+            val nameKind = SmartSearchMatcher.match(contact.displayName, contact.normalizedName, normQ, fuzzyEnabled)
+            val phoneMatch = nameKind == SmartSearchMatcher.MatchKind.NONE &&
+                contact.phones.any { it.number.filter { c -> c.isDigit() }.contains(normQ) }
+            if (nameKind != SmartSearchMatcher.MatchKind.NONE || phoneMatch) {
                 val stat = usageMap["contact:${contact.id}"]
                 val adaptive = ZarRepository.computeAdaptiveScore(stat, 0L, now)
-                val base = when {
-                    contact.normalizedName == normQ -> 205.0
-                    starts -> 115.0
-                    wordStarts -> 82.0
-                    else -> 38.0
-                }
+                val base = if (nameKind != SmartSearchMatcher.MatchKind.NONE) (nameKind.baseScore - 4.0).coerceAtLeast(30.0) else 38.0
                 val isNew = stat != null && (now - stat.lastUsedAt) < 24L * 3_600_000L
+                val isStarts = nameKind in setOf(
+                    SmartSearchMatcher.MatchKind.EXACT,
+                    SmartSearchMatcher.MatchKind.STARTS_WITH,
+                    SmartSearchMatcher.MatchKind.WORD_STARTS,
+                    SmartSearchMatcher.MatchKind.INITIALS
+                )
                 results += UniversalMatch.ContactMatch(
                     contact = contact,
                     score = base + adaptive,
-                    isStartsWith = starts || wordStarts,
+                    isStartsWith = isStarts,
                     isFrequent = (stat?.useCount ?: 0) >= 2,
                     isNew = isNew
                 )
@@ -984,21 +1193,56 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         // Match live toggleable hardware actions (e.g. "fener", "wifi", "bt", "dnd", "sessiz", "döndür", "kilit")
         val hwCatalog = currentHardwareToggleCatalog()
         for (hw in hwCatalog) {
+            if (normQ.length < 2) continue
             val normTitle = ZarTokenizer.normalize(hw.title)
-            val starts = normTitle.startsWith(normQ) || hw.keywords.split(' ').any { it.startsWith(normQ) }
-            val contains = !starts && (normTitle.contains(normQ) || hw.keywords.contains(normQ))
-            if ((starts || contains) && normQ.length >= 2) {
+            val titleKind = SmartSearchMatcher.match(hw.title, normTitle, normQ, fuzzyEnabled)
+            val kwStarts = hw.keywords.split(' ').any { it.startsWith(normQ) }
+            val kwContains = !kwStarts && hw.keywords.contains(normQ)
+            if (titleKind != SmartSearchMatcher.MatchKind.NONE || kwStarts || kwContains) {
                 val stat = usageMap["hw:${hw.id.name}"]
                 val adaptive = ZarRepository.computeAdaptiveScore(stat, 0L, now)
                 val base = when {
-                    normTitle == normQ -> 215.0
-                    starts -> 118.0
+                    titleKind == SmartSearchMatcher.MatchKind.EXACT -> 215.0
+                    titleKind == SmartSearchMatcher.MatchKind.STARTS_WITH || kwStarts -> 118.0
+                    titleKind != SmartSearchMatcher.MatchKind.NONE -> titleKind.baseScore
                     else -> 52.0
                 }
+                val isStarts = titleKind in setOf(
+                    SmartSearchMatcher.MatchKind.EXACT,
+                    SmartSearchMatcher.MatchKind.STARTS_WITH,
+                    SmartSearchMatcher.MatchKind.WORD_STARTS
+                ) || kwStarts
                 results += UniversalMatch.HardwareToggleMatch(
                     toggle = hw,
                     score = base + adaptive,
-                    isStartsWith = starts,
+                    isStartsWith = isStarts,
+                    isFrequent = (stat?.useCount ?: 0) >= 2,
+                    isNew = false
+                )
+            }
+        }
+
+        // #2 Match persistent user Snippets (e.g. "iban", "adres") directly in Universal Search
+        for (snip in _uiState.value.preferences.snippets) {
+            val normTrig = ZarTokenizer.normalize(snip.trigger)
+            val normTitle = ZarTokenizer.normalize(snip.title)
+            val trigKind = SmartSearchMatcher.match(snip.trigger, normTrig, normQ, fuzzyEnabled)
+            val titleKind = if (trigKind == SmartSearchMatcher.MatchKind.NONE) {
+                SmartSearchMatcher.match(snip.title, normTitle, normQ, fuzzyEnabled)
+            } else SmartSearchMatcher.MatchKind.NONE
+            if (trigKind != SmartSearchMatcher.MatchKind.NONE || titleKind != SmartSearchMatcher.MatchKind.NONE) {
+                val bestKind = if (trigKind != SmartSearchMatcher.MatchKind.NONE) trigKind else titleKind
+                val stat = usageMap["snippet:${snip.trigger}"]
+                val adaptive = ZarRepository.computeAdaptiveScore(stat, 0L, now)
+                val base = if (bestKind == SmartSearchMatcher.MatchKind.EXACT) 235.0 else bestKind.baseScore + 14.0
+                results += UniversalMatch.SnippetMatch(
+                    snippet = snip,
+                    score = base + adaptive,
+                    isStartsWith = bestKind in setOf(
+                        SmartSearchMatcher.MatchKind.EXACT,
+                        SmartSearchMatcher.MatchKind.STARTS_WITH,
+                        SmartSearchMatcher.MatchKind.WORD_STARTS
+                    ),
                     isFrequent = (stat?.useCount ?: 0) >= 2,
                     isNew = false
                 )
@@ -1203,7 +1447,23 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 2. Universal mode -> smart context primary action, selected match, or web/url
+        // 2. Quick search engine shortcut (works prefix-free `yt lo-fi` OR single-dot `.td zarif`)
+        if (intent.pipeActions.isEmpty() &&
+            (intent.domain == CommandDomain.UNIVERSAL || intent.domain == CommandDomain.WEB)
+        ) {
+            val bang = _uiState.value.bangMatch
+                ?: BangEngine.resolve(
+                    intent.raw,
+                    _uiState.value.preferences.customBangs,
+                    _uiState.value.preferences.bangsEnabled
+                )
+            if (bang != null) {
+                launchBang(bang)
+                return bang.entry.label
+            }
+        }
+
+        // 2b. Universal mode -> smart context primary action, selected match, or web/url
         if (!intent.isCommandMode) {
             val smartPrimary = _uiState.value.smartContext?.primaryAction
                 ?: SmartInputEngine.analyze(intent.raw, contacts, installedApps, hasCalcResult = false)?.primaryAction
@@ -1485,8 +1745,30 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             showStatus("Bağlı klasörler yeniden taranıyor...")
             return "Yenile"
         }
+        if (FileFilterFacet.DUPLICATES in intent.fileFilters) {
+            scanDuplicateFiles()
+            clearInputPreserveFeedback()
+            return "Yinelenenler taranıyor"
+        }
 
-        val matches = fileBridge.filterAndSort(indexedFiles, intent)
+        val activeFilesPool = if (_uiState.value.folderStack.isNotEmpty()) activeFolderFiles else indexedFiles
+        val matches = fileBridge.filterAndSort(activeFilesPool, intent)
+        if (PipeActionFacet.ZIP_CREATE in intent.pipeActions) {
+            if (matches.isEmpty()) {
+                val curFolder = _uiState.value.folderStack.lastOrNull()
+                if (curFolder != null) {
+                    zipAndShareFolder(curFolder)
+                    return "ZIP oluşturuluyor"
+                }
+                showStatus("ZIP oluşturmak için eşleşen dosya bulunamadı.", isError = true)
+                return null
+            }
+            val archiveTitle = intent.quotedPayloads.firstOrNull()
+                ?: _uiState.value.folderStack.lastOrNull()?.name
+                ?: "zar_dosyalar_${matches.size}"
+            zipAndShareFiles(matches, archiveTitle)
+            return "ZIP oluşturuluyor"
+        }
         val wantsServe = PipeActionFacet.SERVE_WIFI in intent.pipeActions ||
             PipeActionFacet.SERVE_HTTP in intent.pipeActions ||
             PipeActionFacet.SERVE_HTTPS in intent.pipeActions ||
@@ -1783,13 +2065,22 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun executeClipboardStage(intent: CommutativeIntent): String? {
-        val clip = hardwareBridge.readClipboard()
-        if (clip.isNullOrBlank()) {
+        val clip = hardwareBridge.readClipboard()?.trim().orEmpty()
+        if (clip.isNotBlank() && _uiState.value.preferences.clipboardHistoryEnabled) {
+            repository.preferencesStore.recordClipboardText(clip)
+        }
+        val firstPipe = intent.pipeActions.firstOrNull()
+        if (firstPipe == PipeActionFacet.SNIPPETS) {
+            _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 1)) }
+            clearInputPreserveFeedback()
+            return "Şablonlar"
+        }
+        if (firstPipe != null && clip.isBlank()) {
             showStatus("Pano şu an boş.")
             clearInputPreserveFeedback()
             return null
         }
-        return when (intent.pipeActions.firstOrNull()) {
+        return when (firstPipe) {
             PipeActionFacet.TO_QR -> { showQr("Pano QR", clip); clearInputPreserveFeedback(); null }
             PipeActionFacet.PIPE_NOTE -> {
                 repository.addNote(clip)
@@ -1824,7 +2115,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 null
             }
             else -> {
-                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardCard(clip)) }
+                if (_uiState.value.preferences.clipboardHistoryEnabled || _uiState.value.preferences.snippets.isNotEmpty()) {
+                    _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 0)) }
+                } else if (clip.isNotBlank()) {
+                    _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardCard(clip)) }
+                } else {
+                    showStatus("Pano şu an boş.")
+                }
                 clearInputPreserveFeedback()
                 null
             }
@@ -1933,6 +2230,51 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 clearInput()
                 openStudio()
                 "Hareket ayarları"
+            }
+            PipeActionFacet.NETWORK_INFO -> {
+                openNetworkDiagnostics()
+                clearInputPreserveFeedback()
+                "Ağ Röntgeni"
+            }
+            PipeActionFacet.PING -> {
+                val host = intent.freeWords.joinToString(" ").trim().ifBlank { "1.1.1.1" }
+                runPing(host)
+                clearInputPreserveFeedback()
+                "Ping $host"
+            }
+            PipeActionFacet.APK_EXPORT -> {
+                val query = intent.freeWords.joinToString(" ").trim()
+                exportApkByQuery(query)
+                clearInputPreserveFeedback()
+                "APK Yedekle"
+            }
+            PipeActionFacet.WORKSPACES -> {
+                val requested = ZarTokenizer.normalize(intent.freeWords.joinToString(" ").trim())
+                if (requested.isNotBlank()) {
+                    val spaces = _uiState.value.preferences.workspaces
+                    val matched = spaces.firstOrNull { sp ->
+                        ZarTokenizer.normalize(sp.id) == requested ||
+                            ZarTokenizer.normalize(sp.name).startsWith(requested)
+                    }
+                    if (matched != null) {
+                        switchWorkspace(matched.id)
+                        clearInputPreserveFeedback()
+                        return matched.name
+                    }
+                }
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.WorkspaceSwitcherCard) }
+                clearInputPreserveFeedback()
+                "Çalışma Alanları"
+            }
+            PipeActionFacet.QUICK_SKETCH -> {
+                clearInput()
+                openQuickSketch()
+                "Karalama Tahtası"
+            }
+            PipeActionFacet.SNIPPETS -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 1)) }
+                clearInputPreserveFeedback()
+                "Şablonlar"
             }
             PipeActionFacet.GRAMMAR_RULE -> executeGrammarRuleCli(intent.raw)
             PipeActionFacet.HELP -> {
@@ -2148,6 +2490,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     val liveOn = _uiState.value.hardwareToggleStates[match.toggle.id] ?: match.toggle.isOn
                     toggleHardwareAction(match.toggle.id, !liveOn)
                 }
+                is UniversalMatch.SnippetMatch -> {
+                    repository.recordUsage("snippet:${match.snippet.trigger}")
+                    copyText(match.snippet.content, "'${match.snippet.title}' panoya kopyalandı")
+                    clearInputPreserveFeedback()
+                }
             }
         }
     }
@@ -2362,6 +2709,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     // --- File Preview & Gesture Actions (Scenario 2) ---
 
     fun openFilePreview(file: SafFileItem) {
+        if (FilePowerTools.isInspectableArchive(file)) {
+            openArchiveExplorer(file)
+            return
+        }
         _uiState.update {
             it.copy(
                 activePreviewFile = file,
@@ -2791,6 +3142,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyText(text: String, message: String = "Panoya kopyalandı") {
         hardwareBridge.copyToClipboard("Zar", text)
+        if (_uiState.value.preferences.clipboardHistoryEnabled && text.isNotBlank()) {
+            viewModelScope.launch {
+                repository.preferencesStore.recordClipboardText(text)
+            }
+        }
         showStatus(message)
     }
 
@@ -2891,6 +3247,394 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setDynamicColorEnabled(enabled) }
+    }
+
+    fun setTranslucentSurfaces(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setTranslucentSurfaces(enabled) }
+    }
+
+    fun setShowFileThumbnails(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setShowFileThumbnails(enabled) }
+    }
+
+    fun setHighlightMatchText(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setHighlightMatchText(enabled) }
+    }
+
+    fun setFuzzySearchEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setFuzzySearchEnabled(enabled) }
+    }
+
+    fun setDismissKeyboardOnScroll(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setDismissKeyboardOnScroll(enabled) }
+    }
+
+    fun setAutoFocusKeyboard(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setAutoFocusKeyboard(enabled) }
+    }
+
+    fun setAutoLaunchSingleApp(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setAutoLaunchSingleApp(enabled) }
+    }
+
+    fun setShowFavoriteAppsRow(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setShowFavoriteAppsRow(enabled) }
+    }
+
+    fun setShowQuickCommandStrip(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setShowQuickCommandStrip(enabled) }
+    }
+
+    fun setShowClipboardPill(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setShowClipboardPill(enabled) }
+    }
+
+    fun setBangsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setBangsEnabled(enabled) }
+    }
+
+    fun setClipboardHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setClipboardHistoryEnabled(enabled) }
+    }
+
+    fun setCapsuleGesturesEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setCapsuleGesturesEnabled(enabled) }
+    }
+
+    fun setWorkspacesEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setWorkspacesEnabled(enabled) }
+    }
+
+    fun setThumbFirstResults(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setThumbFirstResults(enabled) }
+    }
+
+    fun setCursorScrubberEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setCursorScrubberEnabled(enabled) }
+    }
+
+    fun setDotQuickMenuEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setDotQuickMenuEnabled(enabled) }
+    }
+
+    fun setSpringAnimationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setSpringAnimationsEnabled(enabled) }
+    }
+
+    fun setCapsuleAuraEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setCapsuleAuraEnabled(enabled) }
+    }
+
+    fun setFrostedGlassBlurEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setFrostedGlassBlurEnabled(enabled) }
+    }
+
+    fun setDynamicStatusPillEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setDynamicStatusPillEnabled(enabled) }
+    }
+
+    // ---- Power-User Tools (#2 Clipboard/Snippets, #3 Archive/ZIP/Dup, #4 Bangs, #5 Spaces, #7 Net/Ping/APK, #8 Sketch) ----
+
+    fun launchBang(match: BangMatch) {
+        viewModelScope.launch {
+            repository.addHistory("!${match.entry.trigger} ${match.query}")
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(match.resolvedUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                getApplication<Application>().startActivity(intent)
+            }.onFailure {
+                showStatus("Bağlantı açılamadı: ${match.entry.label}", isError = true)
+            }
+            clearInput()
+        }
+    }
+
+    fun saveCustomBang(trigger: String, label: String, urlTemplate: String): Boolean {
+        val norm = BangEngine.normalizeTrigger(trigger)
+        val cleanTemplate = urlTemplate.trim()
+        if (norm.isBlank() || cleanTemplate.isBlank()) return false
+        viewModelScope.launch {
+            repository.preferencesStore.saveCustomBang(
+                com.example.grammar.BangEntry(
+                    trigger = norm,
+                    label = label.trim().ifBlank { norm.uppercase(Locale.getDefault()) },
+                    urlTemplate = cleanTemplate,
+                    isBuiltIn = false
+                )
+            )
+            showStatus("'!$norm' arama motoru kaydedildi.")
+        }
+        return true
+    }
+
+    fun deleteCustomBang(trigger: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.deleteCustomBang(trigger)
+        }
+    }
+
+    fun deleteClipboardHistoryItem(id: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.deleteClipboardEntry(id)
+        }
+    }
+
+    fun clearClipboardHistory() {
+        viewModelScope.launch {
+            repository.preferencesStore.clearClipboardHistory()
+            showStatus("Pano geçmişi temizlendi.")
+        }
+    }
+
+    fun saveSnippet(trigger: String, title: String, content: String): Boolean {
+        val cleanTrig = trigger.trim().lowercase(Locale.getDefault()).replace(" ", "_")
+        val cleanContent = content.trim()
+        if (cleanTrig.isBlank() || cleanContent.isBlank()) return false
+        viewModelScope.launch {
+            repository.preferencesStore.saveSnippet(
+                com.example.data.SnippetEntry(
+                    trigger = cleanTrig,
+                    title = title.trim().ifBlank { cleanTrig },
+                    content = cleanContent
+                )
+            )
+            showStatus("'$cleanTrig' şablonu kaydedildi.")
+        }
+        return true
+    }
+
+    fun pinTextAsSnippet(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        val baseWord = ZarTokenizer.normalize(trimmed.split(Regex("\\s+")).firstOrNull().orEmpty())
+            .filter { it.isLetterOrDigit() }
+            .take(12)
+            .ifBlank { "sablon" }
+        val existing = _uiState.value.preferences.snippets.map { it.trigger }.toSet()
+        var trig = baseWord
+        var idx = 2
+        while (trig in existing) {
+            trig = "${baseWord}_$idx"
+            idx++
+        }
+        saveSnippet(trig, trimmed.take(24), trimmed)
+    }
+
+    fun deleteSnippet(trigger: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.deleteSnippet(trigger)
+        }
+    }
+
+    fun switchWorkspace(spaceId: String) {
+        viewModelScope.launch {
+            val target = _uiState.value.preferences.workspaces.firstOrNull { it.id == spaceId } ?: return@launch
+            repository.preferencesStore.switchWorkspace(spaceId)
+            _uiState.update { it.copy(isWidgetEditMode = false, editingWidgetId = null) }
+            showStatus("Çalışma alanı: ${target.name}")
+        }
+    }
+
+    fun cycleWorkspace(step: Int = 1) {
+        viewModelScope.launch {
+            val next = repository.preferencesStore.cycleWorkspace(step) ?: return@launch
+            _uiState.update { it.copy(isWidgetEditMode = false, editingWidgetId = null) }
+            showStatus("Çalışma alanı: ${next.name}")
+        }
+    }
+
+    fun openQuickSketch() {
+        _uiState.update { it.copy(showQuickSketch = true, showHomeLongPressMenu = false) }
+    }
+
+    fun dismissQuickSketch() {
+        _uiState.update { it.copy(showQuickSketch = false) }
+    }
+
+    fun reportStatusFromOverlay(message: String, isError: Boolean) {
+        showStatus(message, isError = isError)
+    }
+
+    fun openArchiveExplorer(file: SafFileItem) {
+        archiveJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeArchiveFile = file,
+                archiveEntries = emptyList(),
+                isLoadingArchive = true,
+                fileActionMenuTarget = null
+            )
+        }
+        archiveJob = viewModelScope.launch {
+            FilePowerTools.inspectArchive(getApplication(), file).fold(
+                onSuccess = { entries ->
+                    _uiState.update { it.copy(archiveEntries = entries, isLoadingArchive = false) }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(activeArchiveFile = null, isLoadingArchive = false) }
+                    showStatus("Arşiv okunamadı: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun dismissArchiveExplorer() {
+        archiveJob?.cancel()
+        _uiState.update { it.copy(activeArchiveFile = null, archiveEntries = emptyList(), isLoadingArchive = false) }
+    }
+
+    fun extractArchiveEntry(entry: ArchiveEntryItem) {
+        val archive = _uiState.value.activeArchiveFile ?: return
+        viewModelScope.launch {
+            FilePowerTools.extractSingleEntry(getApplication(), archive, entry.path).fold(
+                onSuccess = { outFile ->
+                    showStatus("Çıkarıldı: ${outFile.parentFile?.name}/${outFile.name}")
+                    reindexFiles(_uiState.value.mountedFolders)
+                },
+                onFailure = { err ->
+                    showStatus("Çıkarma hatası: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun extractAllArchive() {
+        val archive = _uiState.value.activeArchiveFile ?: return
+        viewModelScope.launch {
+            FilePowerTools.extractAll(getApplication(), archive).fold(
+                onSuccess = { (dir, count) ->
+                    dismissArchiveExplorer()
+                    showStatus("$count dosya çıkarıldı → Downloads/ZarExtracted/${dir.name}")
+                    reindexFiles(_uiState.value.mountedFolders)
+                },
+                onFailure = { err ->
+                    showStatus("Arşiv çıkarılamadı: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun zipAndShareFile(file: SafFileItem) {
+        dismissFileHoldMenu()
+        zipAndShareFiles(listOf(file), file.name.substringBeforeLast('.'))
+    }
+
+    fun zipAndShareFiles(files: List<SafFileItem>, archiveName: String) {
+        viewModelScope.launch {
+            showStatus("${files.size} dosya ZIP yapılıyor...")
+            FilePowerTools.createZipFromFiles(getApplication(), archiveName, files).fold(
+                onSuccess = { zipFile ->
+                    FilePowerTools.shareCachedFile(getApplication(), zipFile, "application/zip", "ZIP Paylaş")
+                    showStatus("ZIP hazırlandı: ${zipFile.name} (${SafFileItem.formatBytes(zipFile.length())})")
+                },
+                onFailure = { err ->
+                    showStatus("ZIP oluşturulamadı: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun zipAndShareFolder(folder: FolderEntry) {
+        viewModelScope.launch {
+            showStatus("'${folder.name}' ZIP yapılıyor...")
+            val localPath = folder.localPath
+            val res = if (!localPath.isNullOrBlank()) {
+                FilePowerTools.createZipFromLocalFolder(getApplication(), folder.name, localPath)
+            } else {
+                val collected = fileBridge.collectFilesInFolder(folder, maxFiles = 200)
+                FilePowerTools.createZipFromFiles(getApplication(), folder.name, collected)
+            }
+            res.fold(
+                onSuccess = { zipFile ->
+                    FilePowerTools.shareCachedFile(getApplication(), zipFile, "application/zip", "ZIP Paylaş")
+                    showStatus("ZIP hazır: ${zipFile.name} (${SafFileItem.formatBytes(zipFile.length())})")
+                },
+                onFailure = { err ->
+                    showStatus("Klasör ZIP yapılamadı: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
+    fun zipCurrentFolder() {
+        val current = _uiState.value.folderStack.lastOrNull() ?: return
+        zipAndShareFolder(current)
+    }
+
+    fun scanDuplicateFiles() {
+        duplicateScanJob?.cancel()
+        val pool = if (_uiState.value.folderStack.isNotEmpty()) activeFolderFiles else indexedFiles
+        if (pool.isEmpty()) {
+            showStatus("Taranacak dosya yok. Önce SD veya klasör bağlayın.", isError = true)
+            return
+        }
+        _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.DuplicatesCard(isScanning = true)) }
+        duplicateScanJob = viewModelScope.launch {
+            val groups = FilePowerTools.findDuplicateFiles(getApplication(), pool)
+            _uiState.update {
+                it.copy(feedbackCard = InlineFeedbackCard.DuplicatesCard(groups = groups, isScanning = false))
+            }
+        }
+    }
+
+    fun openNetworkDiagnostics() {
+        val diag = NetworkAndApkTools.inspectNetwork(getApplication())
+        _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.NetworkCard(diag)) }
+    }
+
+    fun runPing(host: String) {
+        pingJob?.cancel()
+        val target = host.trim().ifBlank { "1.1.1.1" }
+        _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.PingCard(host = target, isRunning = true)) }
+        pingJob = viewModelScope.launch {
+            val report = NetworkAndApkTools.runPingProbe(target, count = 4)
+            _uiState.update {
+                it.copy(feedbackCard = InlineFeedbackCard.PingCard(host = target, report = report, isRunning = false))
+            }
+        }
+    }
+
+    fun exportApkByQuery(query: String) {
+        val norm = ZarTokenizer.normalize(query)
+        if (norm.isBlank()) {
+            showStatus("Yedeklemek için uygulama adı yazın (ör. .apk whatsapp)")
+            return
+        }
+        val exactPkg = installedApps.firstOrNull { it.packageName.equals(query.trim(), ignoreCase = true) }
+        val target = exactPkg ?: installedApps.firstOrNull { it.normalizedLabel == norm }
+            ?: installedApps.firstOrNull { it.normalizedLabel.startsWith(norm) }
+            ?: installedApps.firstOrNull { it.normalizedLabel.contains(norm) }
+        if (target == null) {
+            showStatus("'$query' ile eşleşen yüklü uygulama bulunamadı.", isError = true)
+            return
+        }
+        exportAppApk(target)
+    }
+
+    fun exportAppApk(app: InstalledApp) {
+        viewModelScope.launch {
+            showStatus("${app.label} APK dosyası hazırlanıyor...")
+            NetworkAndApkTools.exportInstalledAppApk(getApplication(), app).fold(
+                onSuccess = { res ->
+                    FilePowerTools.shareCachedFile(
+                        getApplication(),
+                        res.file,
+                        "application/vnd.android.package-archive",
+                        "${res.appLabel} APK Paylaş"
+                    )
+                    val extra = if (res.savedToDownloads) " (Downloads/ZarAPKs kaydedildi)" else ""
+                    showStatus("${res.file.name} paylaşıma hazır$extra")
+                },
+                onFailure = { err ->
+                    showStatus("APK dışa aktarılamadı: ${err.localizedMessage}", isError = true)
+                }
+            )
+        }
+    }
+
     // ---- Home Screen Gestures (Configurable Repertoire) ----
 
     fun executeHomeGesture(trigger: HomeGestureTrigger, activity: Activity? = null) {
@@ -2935,6 +3679,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             HomeGestureAction.FOCUS_SEARCH -> {
                 _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
             }
+            HomeGestureAction.APP_DRAWER -> {
+                openAppDrawer()
+            }
             HomeGestureAction.OPEN_APPS -> {
                 onInputChanged(".u ")
                 _events.tryEmit(ZarUiEvent.FocusCommandCapsule)
@@ -2963,6 +3710,18 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 val nextDark = _uiState.value.preferences.themeMode != ZarThemeMode.DARK
                 toggleHardwareAction(HardwareToggleId.DARK_THEME, nextDark, activity)
             }
+            HomeGestureAction.CYCLE_SPACE -> {
+                if (_uiState.value.preferences.workspacesEnabled) {
+                    cycleWorkspace(1)
+                } else {
+                    showStatus("Çalışma alanları Stüdyo'dan kapatılmış.")
+                }
+            }
+            HomeGestureAction.QUICK_SKETCH -> openQuickSketch()
+            HomeGestureAction.CLIPBOARD_VAULT -> {
+                _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 0)) }
+            }
+            HomeGestureAction.NETWORK_INFO -> openNetworkDiagnostics()
             HomeGestureAction.CUSTOM_COMMAND -> {
                 val cmd = binding.customCommand.trim()
                 if (cmd.isNotBlank()) {
@@ -3434,6 +4193,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         reindexJob?.cancel()
         folderLoadJob?.cancel()
         creaturePreviewJob?.cancel()
+        pingJob?.cancel()
+        duplicateScanJob?.cancel()
+        archiveJob?.cancel()
         widgetController.stopListening()
         wifiServer.destroy()
     }

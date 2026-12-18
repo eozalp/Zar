@@ -52,6 +52,7 @@ import android.app.Activity
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -60,15 +61,19 @@ import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.grammar.BangEngine
 import com.example.grammar.UserGrammarEngine
 import com.example.system.HomeGestureTrigger
 import com.example.system.ZarCapability
@@ -90,6 +95,14 @@ fun CommandStudioScreen(
     var newExpansion by remember { mutableStateOf("") }
     var newDesc by remember { mutableStateOf("") }
     var newPinned by remember { mutableStateOf(true) }
+
+    var snipTrigger by remember { mutableStateOf("") }
+    var snipTitle by remember { mutableStateOf("") }
+    var snipContent by remember { mutableStateOf("") }
+
+    var bangTrigger by remember { mutableStateOf("") }
+    var bangLabel by remember { mutableStateOf("") }
+    var bangUrl by remember { mutableStateOf("") }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -481,11 +494,19 @@ fun CommandStudioScreen(
                                 }
                             }
 
+                            val rawCommandKeyboard = remember {
+                                KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Uri
+                                )
+                            }
                             ZarOutlinedTextField(
                                 value = newTrigger,
                                 onValueChange = { newTrigger = it },
                                 labelText = "Kural eki veya kısayol (örn. .film, .güvenli, gece)",
                                 singleLine = true,
+                                keyboardOptions = rawCommandKeyboard,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("macro_trigger_input")
@@ -495,6 +516,7 @@ fun CommandStudioScreen(
                                 onValueChange = { newExpansion = it },
                                 labelText = "Hedef gramer zinciri (örn. .vid.big.size veya .w Annem '\$*')",
                                 singleLine = false,
+                                keyboardOptions = rawCommandKeyboard,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("macro_expansion_input")
@@ -720,9 +742,9 @@ fun CommandStudioScreen(
                     }
                 }
 
-                // 6. Theme & Wi-Fi Preferences Card
-                item(key = "preferences_card") {
-                    StudioCard(title = "Görünüm ve Wi-Fi Tercihleri") {
+                // 6. Visual & Effects Preferences Card
+                item(key = "visual_preferences_card") {
+                    StudioCard(title = "Görünüm ve Efektler") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Tema Modu", style = MaterialTheme.typography.labelLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -737,17 +759,124 @@ fun CommandStudioScreen(
                                 }
                             }
                             PreferenceToggleRow(
-                                label = "Wi-Fi Paylaşımında HTTPS Varsayılan",
-                                subtitle = "Kendinden imzalı yerel TLS sertifikası kullanır",
-                                checked = state.preferences.wifiPreferHttps,
-                                onCheckedChange = viewModel::setWifiPreferHttps
+                                label = "Material You Dinamik Renk",
+                                subtitle = "Android 12+ duvar kağıdına göre renk paletini uyarlar",
+                                checked = state.preferences.dynamicColorEnabled,
+                                onCheckedChange = viewModel::setDynamicColorEnabled
                             )
                             PreferenceToggleRow(
-                                label = "Wi-Fi Paylaşımında 4 Haneli PIN",
-                                subtitle = "Aynı ağdaki erişim için tek seferlik PIN ister",
-                                checked = state.preferences.wifiRequirePin,
-                                onCheckedChange = viewModel::setWifiRequirePin
+                                label = "Şeffaf / Duvar Kağıdı Uyumlu Yüzeyler",
+                                subtitle = "Arama kutusu ve listelerde yarı saydam cam görünümü",
+                                checked = state.preferences.translucentSurfaces,
+                                onCheckedChange = viewModel::setTranslucentSurfaces
                             )
+                            PreferenceToggleRow(
+                                label = "Dosya & Fotoğraf Küçük Resimleri",
+                                subtitle = ".d dosya listesinde görsel, video ve APK önizlemeleri",
+                                checked = state.preferences.showFileThumbnails,
+                                onCheckedChange = viewModel::setShowFileThumbnails
+                            )
+                            PreferenceToggleRow(
+                                label = "Eşleşen Harfleri Vurgula",
+                                subtitle = "Arama sonuçlarında yazdığınız harfleri kalın ve renkli gösterir",
+                                checked = state.preferences.highlightMatchText,
+                                onCheckedChange = viewModel::setHighlightMatchText
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            PreferenceToggleRow(
+                                label = "Buzlu Cam Bulanıklığı & Işık Kenarı",
+                                subtitle = "Android 12+ arama yaparken duvar kağıdını yumuşakça bulanıklaştırır ve cam kenar parıltısı ekler",
+                                checked = state.preferences.frostedGlassBlurEnabled,
+                                onCheckedChange = viewModel::setFrostedGlassBlurEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Yay Fizikli (Spring) Animasyonlar",
+                                subtitle = "Liste filtreleme, çalışma alanı ve ekran geçişlerinde akıcı yay hareketi",
+                                checked = state.preferences.springAnimationsEnabled,
+                                onCheckedChange = viewModel::setSpringAnimationsEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Canlı Kapsül Aura & Renk Akışı",
+                                subtitle = "Hesap, arama motoru veya komut modunda kapsül çerçevesi canlı renk akışı gösterir",
+                                checked = state.preferences.capsuleAuraEnabled,
+                                onCheckedChange = viewModel::setCapsuleAuraEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Dinamik Durum Hapı (Üst Bildirim)",
+                                subtitle = "Fener, kopyalama ve alan geçişlerini ana ekranı kaydırmadan üstte hap olarak gösterir",
+                                checked = state.preferences.dynamicStatusPillEnabled,
+                                onCheckedChange = viewModel::setDynamicStatusPillEnabled
+                            )
+                        }
+                    }
+                }
+
+                // 7. Home Screen, Search & Ergonomics Preferences Card (Clutter-free by default)
+                item(key = "home_search_preferences_card") {
+                    StudioCard(title = "Ana Ekran, Arama ve Kullanılabilirlik") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PreferenceToggleRow(
+                                label = "Başparmak Kuşağı (En İyi Sonuç Altta)",
+                                subtitle = "1 numaralı sonucu klavye ve başparmağının hemen üstünde konumlandırır",
+                                checked = state.preferences.thumbFirstResults,
+                                onCheckedChange = viewModel::setThumbFirstResults
+                            )
+                            PreferenceToggleRow(
+                                label = "Komut Çubuğu İmleç Sürükleme Rayı",
+                                subtitle = "Kapsül alt kenarından parmağı kaydırarak uzun komutlarda hassas imleç taşıma",
+                                checked = state.preferences.cursorScrubberEnabled,
+                                onCheckedChange = viewModel::setCursorScrubberEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Nokta (.) Hızlı Komut Menüsü",
+                                subtitle = "Tek nokta (.) yazınca .d, .m, .fl, .net, .pano ve .çiz ikon şeridini anında açar",
+                                checked = state.preferences.dotQuickMenuEnabled,
+                                onCheckedChange = viewModel::setDotQuickMenuEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Akıllı Bulanık & Baş Harf Arama",
+                                subtitle = "\"gm\" → Google Maps, \"wa\" → WhatsApp ve 1 harf yazım hatası toleransı",
+                                checked = state.preferences.fuzzySearchEnabled,
+                                onCheckedChange = viewModel::setFuzzySearchEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Kaydırınca Klavyeyi Gizle",
+                                subtitle = "Sonuç listesini kaydırırken klavyeyi otomatik kapatır",
+                                checked = state.preferences.dismissKeyboardOnScroll,
+                                onCheckedChange = viewModel::setDismissKeyboardOnScroll
+                            )
+                            PreferenceToggleRow(
+                                label = "Ana Ekranda Klavyeyi Otomatik Aç",
+                                subtitle = "Ana ekrana dönüldüğünde arama kutusuna anında odaklanır",
+                                checked = state.preferences.autoFocusKeyboard,
+                                onCheckedChange = viewModel::setAutoFocusKeyboard
+                            )
+                            PreferenceToggleRow(
+                                label = "Tek Eşleşmede Uygulamayı Otomatik Aç",
+                                subtitle = "En az 3 harfte tek bir uygulama kalırsa Enter'a basmadan açar",
+                                checked = state.preferences.autoLaunchSingleApp,
+                                onCheckedChange = viewModel::setAutoLaunchSingleApp
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            PreferenceToggleRow(
+                                label = "Favori Uygulamalar Satırı",
+                                subtitle = "Boş ana ekranda en sık kullanılan 5 uygulamayı altta gösterir",
+                                checked = state.preferences.showFavoriteAppsRow,
+                                onCheckedChange = viewModel::setShowFavoriteAppsRow
+                            )
+                            PreferenceToggleRow(
+                                label = "Hızlı Komut Şeridi (.d .c .b .f)",
+                                subtitle = "Boş ana ekranda komut çubuğu üstünde tek dokunuşlu kısayol çipleri",
+                                checked = state.preferences.showQuickCommandStrip,
+                                onCheckedChange = viewModel::setShowQuickCommandStrip
+                            )
+                            PreferenceToggleRow(
+                                label = "Akıllı Pano Öneri Balonu",
+                                subtitle = "Panodaki telefon, bağlantı, IBAN veya koordinat için tek tık öneri",
+                                checked = state.preferences.showClipboardPill,
+                                onCheckedChange = viewModel::setShowClipboardPill
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             PreferenceToggleRow(
                                 label = "Dokunsal Geri Bildirim (Haptic)",
                                 subtitle = "Tamamlama ve jestlerde hafif titreşim",
@@ -760,6 +889,299 @@ fun CommandStudioScreen(
                                 checked = state.preferences.doubleTapToLock,
                                 onCheckedChange = { enabled -> viewModel.setDoubleTapToLock(enabled, activity) }
                             )
+                            PreferenceToggleRow(
+                                label = "Wi-Fi Paylaşımında HTTPS Varsayılan",
+                                subtitle = "Kendinden imzalı yerel TLS sertifikası kullanır",
+                                checked = state.preferences.wifiPreferHttps,
+                                onCheckedChange = viewModel::setWifiPreferHttps
+                            )
+                            PreferenceToggleRow(
+                                label = "Wi-Fi Paylaşımında 4 Haneli PIN",
+                                subtitle = "Aynı ağdaki erişim için tek seferlik PIN ister",
+                                checked = state.preferences.wifiRequirePin,
+                                onCheckedChange = viewModel::setWifiRequirePin
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            PreferenceToggleRow(
+                                label = "Hızlı Arama Kısayolları (yt, gh, tr)",
+                                subtitle = "İşaret gerekmeden \"yt lo-fi\" veya \".gh compose\" yazınca anında ilgili motorda açar",
+                                checked = state.preferences.bangsEnabled,
+                                onCheckedChange = viewModel::setBangsEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Kalıcı Pano Geçmişi (Son 20) & Şablonlar",
+                                subtitle = ".pano ve .şablon ile son kopyalananlara ve IBAN/adres şablonlarına erişim",
+                                checked = state.preferences.clipboardHistoryEnabled,
+                                onCheckedChange = viewModel::setClipboardHistoryEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Komut Çubuğu Terminal Hareketleri",
+                                subtitle = "Kapsülde sola/sağa kaydırarak geçmişte gezin, yukarı kaydırıp son komutu çağır",
+                                checked = state.preferences.capsuleGesturesEnabled,
+                                onCheckedChange = viewModel::setCapsuleGesturesEnabled
+                            )
+                            PreferenceToggleRow(
+                                label = "Çoklu Çalışma Alanları (Ev / İş / Odak)",
+                                subtitle = "Her alan kendi duvar kağıdını ve widget düzenini bağımsız saklar (.alan)",
+                                checked = state.preferences.workspacesEnabled,
+                                onCheckedChange = viewModel::setWorkspacesEnabled
+                            )
+                        }
+                    }
+                }
+
+                // 8. Workspaces / Spaces Card
+                item(key = "workspaces_studio_card") {
+                    StudioCard(title = "Çalışma Alanları (.alan)") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Her çalışma alanı kendi widget düzenini ve duvar kağıdını ayrı ayrı korur. Ana ekrandan .alan iş yazarak veya jestle geçiş yapabilirsiniz.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(state.preferences.workspaces, key = { it.id }) { space ->
+                                    val isActive = space.id == state.preferences.activeSpaceId
+                                    ThemeChip(
+                                        label = "${space.name} (${space.homeWidgets.size})",
+                                        selected = isActive,
+                                        onClick = { viewModel.switchWorkspace(space.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 9. Persistent Quick Snippets Card
+                item(key = "snippets_studio_card") {
+                    StudioCard(title = "Kalıcı Şablonlar (.şablon)") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "IBAN, adres, e-posta veya sık kullanılan metinleri kaydedin; ana aramada tetikleyiciyi yazınca tek dokunuşla kopyalanır.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ZarOutlinedTextField(
+                                    value = snipTrigger,
+                                    onValueChange = { snipTrigger = it },
+                                    labelText = "Tetikleyici (örn: iban)",
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.None,
+                                        autoCorrectEnabled = false,
+                                        keyboardType = KeyboardType.Uri
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("studio_snippet_trigger_input")
+                                )
+                                ZarOutlinedTextField(
+                                    value = snipTitle,
+                                    onValueChange = { snipTitle = it },
+                                    labelText = "Başlık",
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("studio_snippet_title_input")
+                                )
+                            }
+                            ZarOutlinedTextField(
+                                value = snipContent,
+                                onValueChange = { snipContent = it },
+                                labelText = "Metin / IBAN / Adres",
+                                singleLine = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_snippet_content_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (viewModel.saveSnippet(snipTrigger, snipTitle, snipContent)) {
+                                        snipTrigger = ""
+                                        snipTitle = ""
+                                        snipContent = ""
+                                    }
+                                },
+                                enabled = snipTrigger.isNotBlank() && snipContent.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_snippet_save_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Şablonu Kaydet")
+                            }
+                            if (state.preferences.snippets.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                state.preferences.snippets.forEach { snippet ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${snippet.trigger} · ${snippet.title}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = snippet.content,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.copyText(snippet.content, "Kopyalandı: ${snippet.title}") },
+                                            modifier = Modifier.testTag("studio_snippet_copy_${snippet.trigger}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.ContentCopy,
+                                                contentDescription = "Şablonu kopyala",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deleteSnippet(snippet.trigger) },
+                                            modifier = Modifier.testTag("studio_snippet_delete_${snippet.trigger}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Şablonu sil",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 10. Custom Quick Search Engines Card (Mobile-first: no ! symbol required)
+                item(key = "bangs_studio_card") {
+                    StudioCard(title = "Hızlı Arama Motorları") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Sembol tuşuna basmadan doğrudan \"yt lo-fi\", \"gh compose\" veya \".td kelime\" yazın. Kendi URL şablonunuzda arama kelimesi yerine {q} kullanın.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(BangEngine.builtInBangs, key = { it.trigger }) { builtIn ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = "${builtIn.trigger} · ${builtIn.label}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ZarOutlinedTextField(
+                                    value = bangTrigger,
+                                    onValueChange = { bangTrigger = it },
+                                    labelText = "Kısayol (örn: td)",
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.None,
+                                        autoCorrectEnabled = false,
+                                        keyboardType = KeyboardType.Uri
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("studio_bang_trigger_input")
+                                )
+                                ZarOutlinedTextField(
+                                    value = bangLabel,
+                                    onValueChange = { bangLabel = it },
+                                    labelText = "Motor Adı",
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("studio_bang_label_input")
+                                )
+                            }
+                            ZarOutlinedTextField(
+                                value = bangUrl,
+                                onValueChange = { bangUrl = it },
+                                labelText = "URL Şablonu (https://.../?q={q})",
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Uri
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_bang_url_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (viewModel.saveCustomBang(bangTrigger, bangLabel, bangUrl)) {
+                                        bangTrigger = ""
+                                        bangLabel = ""
+                                        bangUrl = ""
+                                    }
+                                },
+                                enabled = bangTrigger.isNotBlank() && bangUrl.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_bang_save_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Bang Motoru Ekle")
+                            }
+                            if (state.preferences.customBangs.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                state.preferences.customBangs.forEach { bang ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${bang.trigger} · ${bang.label}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = bang.urlTemplate,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deleteCustomBang(bang.trigger) },
+                                            modifier = Modifier.testTag("studio_bang_delete_${bang.trigger}")
+                                        ) {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = "Bang motorunu sil",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

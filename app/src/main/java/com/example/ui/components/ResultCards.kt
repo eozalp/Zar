@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.grammar.CalcResult
 import com.example.grammar.CommandDomain
+import com.example.grammar.SmartSearchMatcher
 import com.example.grammar.UserGrammarEngine
 import com.example.server.LocalShareSession
 import com.example.system.AppShortcutAction
@@ -113,6 +115,8 @@ fun UniversalMatchRow(
     isSelected: Boolean,
     hardwareToggleStates: Map<HardwareToggleId, Boolean> = emptyMap(),
     hapticEnabled: Boolean = true,
+    highlightQuery: String = "",
+    highlightEnabled: Boolean = true,
     onSelect: () -> Unit,
     onQuickContactAction: (ContactEntry, CommandDomain) -> Unit,
     onAppShortcutClick: (AppShortcutAction) -> Unit,
@@ -121,6 +125,7 @@ fun UniversalMatchRow(
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+    val highlightColor = MaterialTheme.colorScheme.primary
 
     Column(
         modifier = modifier
@@ -150,7 +155,9 @@ fun UniversalMatchRow(
                     }
                     Spacer(Modifier.width(14.dp))
                     Text(
-                        text = match.app.label,
+                        text = remember(match.app.label, highlightQuery, highlightEnabled, highlightColor) {
+                            SmartSearchMatcher.highlightText(match.app.label, highlightQuery, highlightColor, highlightEnabled)
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -165,7 +172,9 @@ fun UniversalMatchRow(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = match.contact.displayName,
+                            text = remember(match.contact.displayName, highlightQuery, highlightEnabled, highlightColor) {
+                                SmartSearchMatcher.highlightText(match.contact.displayName, highlightQuery, highlightColor, highlightEnabled)
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -202,7 +211,9 @@ fun UniversalMatchRow(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = match.command.trigger,
+                            text = remember(match.command.trigger, highlightQuery, highlightEnabled, highlightColor) {
+                                SmartSearchMatcher.highlightText(match.command.trigger, highlightQuery, highlightColor, highlightEnabled)
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Medium,
@@ -230,8 +241,11 @@ fun UniversalMatchRow(
                         }
                     }
                     Spacer(Modifier.width(14.dp))
+                    val scTitle = "${match.appLabel} · ${match.shortcut.shortLabel}"
                     Text(
-                        text = "${match.appLabel} · ${match.shortcut.shortLabel}",
+                        text = remember(scTitle, highlightQuery, highlightEnabled, highlightColor) {
+                            SmartSearchMatcher.highlightText(scTitle, highlightQuery, highlightColor, highlightEnabled)
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -279,6 +293,62 @@ fun UniversalMatchRow(
                         isOn = liveOn,
                         hapticEnabled = hapticEnabled,
                         onToggle = { next -> onHardwareToggle(match.toggle.id, next) }
+                    )
+                }
+
+                is UniversalMatch.SnippetMatch -> {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = remember(match.snippet.trigger, highlightQuery, highlightEnabled, highlightColor) {
+                                    SmartSearchMatcher.highlightText(match.snippet.trigger, highlightQuery, highlightColor, highlightEnabled)
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (match.snippet.title != match.snippet.trigger) {
+                                Text(
+                                    text = "· ${match.snippet.title}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Text(
+                            text = match.snippet.content,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Şablonu kopyala",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1055,11 +1125,20 @@ fun InlineFeedbackCardView(
                         ),
                         "Dosyalar & Wi-Fi" to listOf(
                             ".f.big.az.new *.mp4" to "Filtrele & sırala",
-                            ".d.huge.size" to "50MB+ en büyükler",
+                            ".d.big / .d.huge" to "En büyük dosyalar",
+                            ".d.dup" to "Yinelenen dosya avcısı",
+                            ".d.zipla" to "ZIP oluştur & paylaş",
                             ".d.today.img .paylaş" to "Bugünkü görselleri paylaş",
                             ".d.new.pdf .sun.pin" to "PIN'li Wi-Fi HTTPS + QR",
-                            ".d.code.bilgi" to "Dosya özeti & SHA-256",
-                            ".d.taşı" to "Başka klasöre taşı"
+                            ".d.code.bilgi" to "Dosya özeti & SHA-256"
+                        ),
+                        "Güç Araçları & Alanlar" to listOf(
+                            ".pano / .şablon" to "Pano kasası & şablonlar",
+                            ".net / .ping 1.1.1.1" to "Ağ röntgeni & ping testi",
+                            ".apk whatsapp" to "Yüklü APK yedekle/paylaş",
+                            ".alan / .alan iş" to "Çalışma alanları (Ev/İş/Odak)",
+                            ".çiz" to "Hızlı karalama tahtası",
+                            "yt lo-fi / gh compose" to "Bang hızlı arama motorları"
                         ),
                         "Sistem & Donanım" to listOf(
                             ".f.on / .f.off" to "El feneri",
@@ -1122,6 +1201,13 @@ fun InlineFeedbackCardView(
                 }
             }
         }
+
+        // Power-user feedback cards are rendered directly in LauncherHomeScreen with rich callbacks
+        is InlineFeedbackCard.ClipboardVaultCard,
+        is InlineFeedbackCard.NetworkCard,
+        is InlineFeedbackCard.PingCard,
+        is InlineFeedbackCard.WorkspaceSwitcherCard,
+        is InlineFeedbackCard.DuplicatesCard -> Unit
     }
 }
 

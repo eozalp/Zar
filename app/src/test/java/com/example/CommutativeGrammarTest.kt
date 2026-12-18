@@ -719,4 +719,248 @@ class CommutativeGrammarTest {
         assertEquals(com.example.system.HomeWidgetEntry.MAX_HEIGHT_DP, clamped.heightDp)
         assertEquals(com.example.system.HomeWidgetEntry.MIN_WIDTH_FRACTION, clamped.widthFraction, 0.001f)
     }
+
+    @Test
+    fun `smart search matcher supports initials, 1-typo tolerance, strict toggle, and span highlights`() {
+        // Initials & CamelCase
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.INITIALS,
+            com.example.grammar.SmartSearchMatcher.match("Google Maps", "google maps", "gm", fuzzyEnabled = true)
+        )
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.INITIALS,
+            com.example.grammar.SmartSearchMatcher.match("WhatsApp", "whatsapp", "wa", fuzzyEnabled = true)
+        )
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.INITIALS,
+            com.example.grammar.SmartSearchMatcher.match("YouTube Music", "youtube music", "ytm", fuzzyEnabled = true)
+        )
+
+        // 1-typo / transposition tolerance
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.FUZZY_TYPO,
+            com.example.grammar.SmartSearchMatcher.match("WhatsApp", "whatsapp", "whtas", fuzzyEnabled = true)
+        )
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.FUZZY_TYPO,
+            com.example.grammar.SmartSearchMatcher.match("Telegram", "telegram", "telegran", fuzzyEnabled = true)
+        )
+
+        // Strict mode disables initials & typos
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.NONE,
+            com.example.grammar.SmartSearchMatcher.match("Google Maps", "google maps", "gm", fuzzyEnabled = false)
+        )
+        assertEquals(
+            com.example.grammar.SmartSearchMatcher.MatchKind.NONE,
+            com.example.grammar.SmartSearchMatcher.match("Telegram", "telegram", "telegran", fuzzyEnabled = false)
+        )
+
+        // Highlight spans
+        val highlighted = com.example.grammar.SmartSearchMatcher.highlightText(
+            text = "Google Maps",
+            query = "maps",
+            highlightColor = androidx.compose.ui.graphics.Color.Blue,
+            enabled = true
+        )
+        assertEquals("Google Maps", highlighted.text)
+        assertTrue(highlighted.spanStyles.isNotEmpty())
+    }
+
+    @Test
+    fun `quick toggles widget, app drawer gesture, and clutter-free preference defaults behave cleanly`() {
+        // Built-in Quick Toggles widget roundtrip
+        val togglesWidget = com.example.system.HomeWidgetEntry.createBuiltInToggles(orderIndex = 1)
+        assertTrue(togglesWidget.isBuiltInToggles)
+        assertTrue(togglesWidget.isBuiltIn)
+        val restored = com.example.system.HomeWidgetEntry.decodeList(
+            com.example.system.HomeWidgetEntry.encodeList(listOf(togglesWidget))
+        ).single()
+        assertTrue(restored.isBuiltInToggles)
+        assertEquals(togglesWidget.appWidgetId, restored.appWidgetId)
+
+        // APP_DRAWER gesture binding roundtrip
+        val cfg = com.example.system.HomeGestureConfig().withBinding(
+            com.example.system.HomeGestureTrigger.SWIPE_UP,
+            com.example.system.GestureBinding(com.example.system.HomeGestureAction.APP_DRAWER)
+        )
+        val decodedCfg = com.example.system.HomeGestureConfig.decode(cfg.encode())
+        assertEquals(
+            com.example.system.HomeGestureAction.APP_DRAWER,
+            decodedCfg.bindingFor(com.example.system.HomeGestureTrigger.SWIPE_UP).action
+        )
+
+        // Clutter-free default verification: Home extras OFF by default, visual polish ON by default
+        val defaults = com.example.data.ZarPreferences()
+        assertTrue(defaults.dynamicColorEnabled)
+        assertTrue(defaults.translucentSurfaces)
+        assertTrue(defaults.showFileThumbnails)
+        assertTrue(defaults.highlightMatchText)
+        assertTrue(defaults.fuzzySearchEnabled)
+        assertTrue(defaults.dismissKeyboardOnScroll)
+        assertFalse(defaults.autoFocusKeyboard)
+        assertFalse(defaults.autoLaunchSingleApp)
+        assertFalse(defaults.showFavoriteAppsRow)
+        assertFalse(defaults.showQuickCommandStrip)
+        assertFalse(defaults.showClipboardPill)
+        assertTrue(defaults.bangsEnabled)
+        assertTrue(defaults.clipboardHistoryEnabled)
+        assertTrue(defaults.capsuleGesturesEnabled)
+        assertTrue(defaults.workspacesEnabled)
+        assertTrue(defaults.thumbFirstResults)
+        assertTrue(defaults.cursorScrubberEnabled)
+        assertTrue(defaults.dotQuickMenuEnabled)
+        assertTrue(defaults.springAnimationsEnabled)
+        assertTrue(defaults.capsuleAuraEnabled)
+        assertTrue(defaults.frostedGlassBlurEnabled)
+        assertTrue(defaults.dynamicStatusPillEnabled)
+    }
+
+    @Test
+    fun `bang engine resolves built-in and custom templates cleanly without hijacking bare words or dot commands`() {
+        val custom = listOf(
+            com.example.grammar.BangEntry(
+                trigger = "td",
+                label = "TDK",
+                urlTemplate = "https://sozluk.gov.tr/?ara={q}"
+            ),
+            com.example.grammar.BangEntry(
+                trigger = "yt",
+                label = "Invidious",
+                urlTemplate = "https://yewtu.be/search?q={q}"
+            )
+        )
+
+        // Custom override takes priority over built-in yt
+        val ytMatch = com.example.grammar.BangEngine.resolve("yt lo-fi chill", custom, enabled = true)
+        assertNotNull(ytMatch)
+        assertEquals("Invidious", ytMatch!!.entry.label)
+        assertEquals("lo-fi chill", ytMatch.query)
+        assertEquals("https://yewtu.be/search?q=lo-fi+chill", ytMatch.resolvedUrl)
+
+        // Single-dot prefix (.) works natively on mobile keyboards without switching to symbols
+        val ghMatch = com.example.grammar.BangEngine.resolve(".gh jetpack compose", custom, enabled = true)
+        assertNotNull(ghMatch)
+        assertEquals("GitHub", ghMatch!!.entry.label)
+        assertEquals("https://github.com/search?q=jetpack+compose", ghMatch.resolvedUrl)
+
+        // Custom {q} shortcut works both prefix-free and with single dot
+        val tdMatch = com.example.grammar.BangEngine.resolve("td zarif", custom, enabled = true)
+        assertNotNull(tdMatch)
+        assertEquals("https://sozluk.gov.tr/?ara=zarif", tdMatch!!.resolvedUrl)
+
+        val tdDotMatch = com.example.grammar.BangEngine.resolve(".td zarif", custom, enabled = true)
+        assertNotNull(tdDotMatch)
+        assertEquals("https://sozluk.gov.tr/?ara=zarif", tdDotMatch!!.resolvedUrl)
+
+        // Disabled toggle returns null
+        assertNull(com.example.grammar.BangEngine.resolve("gh compose", custom, enabled = false))
+
+        // Bare trigger without query returns null so app/contact search is untouched
+        assertNull(com.example.grammar.BangEngine.resolve("yt", custom, enabled = true))
+        assertNull(com.example.grammar.BangEngine.resolve("yt   ", custom, enabled = true))
+
+        // Non-bang dot commands and multi-dot chains never resolve as quick search shortcuts
+        assertNull(com.example.grammar.BangEngine.resolve(".d rapor", custom, enabled = true))
+        assertNull(com.example.grammar.BangEngine.resolve(".g.harita kahve", custom, enabled = true))
+
+        // Encode/decode roundtrip for custom bangs
+        val restored = com.example.grammar.BangEngine.decodeCustomList(
+            com.example.grammar.BangEngine.encodeCustomList(custom)
+        )
+        assertEquals(2, restored.size)
+        assertEquals("td", restored[0].trigger)
+        assertEquals("https://sozluk.gov.tr/?ara={q}", restored[0].urlTemplate)
+    }
+
+    @Test
+    fun `clipboard vault, snippets, and multi-workspace persistence models roundtrip cleanly`() {
+        val vault = listOf(
+            com.example.data.ClipboardVaultEntry("id1", "TR12 0001 0002\nMulti-line | text", 1700000001L),
+            com.example.data.ClipboardVaultEntry("id2", "https://zar.app", 1700000002L)
+        )
+        val restoredVault = com.example.data.ClipboardVaultEntry.decodeList(
+            com.example.data.ClipboardVaultEntry.encodeList(vault)
+        )
+        assertEquals(vault, restoredVault)
+
+        val snippets = listOf(
+            com.example.data.SnippetEntry("iban", "Ana IBAN", "TR33 0006 1005 1978 6457 8413 26"),
+            com.example.data.SnippetEntry("adres", "Ev Adresi", "Kadıköy\nİstanbul")
+        )
+        val restoredSnippets = com.example.data.SnippetEntry.decodeList(
+            com.example.data.SnippetEntry.encodeList(snippets)
+        )
+        assertEquals(snippets, restoredSnippets)
+
+        val spaces = com.example.data.WorkspaceSpace.defaultSpaces(
+            initialWidgets = listOf(com.example.system.HomeWidgetEntry.createBuiltInClock(orderIndex = 0))
+        )
+        val restoredSpaces = com.example.data.WorkspaceSpace.decodeList(
+            com.example.data.WorkspaceSpace.encodeList(spaces)
+        )
+        assertEquals(3, restoredSpaces.size)
+        assertEquals("Ev", restoredSpaces[0].name)
+        assertEquals(1, restoredSpaces[0].homeWidgets.size)
+        assertEquals("İş", restoredSpaces[1].name)
+        assertEquals("Odak", restoredSpaces[2].name)
+    }
+
+    @Test
+    fun `power-user dot commands parse cleanly and preserve file apk extension filtering`() {
+        // .net / .ip
+        val netCmd = CommutativeGrammar.parsePlan(".net").primary
+        assertEquals(CommandDomain.SYSTEM, netCmd.domain)
+        assertTrue(PipeActionFacet.NETWORK_INFO in netCmd.pipeActions)
+
+        val ipCmd = CommutativeGrammar.parsePlan(".ip").primary
+        assertEquals(CommandDomain.SYSTEM, ipCmd.domain)
+        assertTrue(PipeActionFacet.NETWORK_INFO in ipCmd.pipeActions)
+
+        // .ping google.com
+        val pingCmd = CommutativeGrammar.parsePlan(".ping google.com").primary
+        assertEquals(CommandDomain.SYSTEM, pingCmd.domain)
+        assertTrue(PipeActionFacet.PING in pingCmd.pipeActions)
+        assertTrue(pingCmd.freeWords.contains("google.com"))
+
+        // .apk whatsapp -> APK export action
+        val apkExport = CommutativeGrammar.parsePlan(".apk whatsapp").primary
+        assertEquals(CommandDomain.SYSTEM, apkExport.domain)
+        assertTrue(PipeActionFacet.APK_EXPORT in apkExport.pipeActions)
+        assertTrue(apkExport.freeWords.contains("whatsapp"))
+
+        // .d.apk MUST stay in FILES domain with *.apk glob (do not hijack to APK_EXPORT!)
+        val fileApk = CommutativeGrammar.parsePlan(".d.apk").primary
+        assertEquals(CommandDomain.FILES, fileApk.domain)
+        assertTrue("*.apk" in fileApk.globPatterns)
+        assertFalse(PipeActionFacet.APK_EXPORT in fileApk.pipeActions)
+
+        // .d.dup and .d.zipla
+        val dupCmd = CommutativeGrammar.parsePlan(".d.dup").primary
+        assertEquals(CommandDomain.FILES, dupCmd.domain)
+        assertTrue(FileFilterFacet.DUPLICATES in dupCmd.fileFilters)
+
+        val zipCmd = CommutativeGrammar.parsePlan(".d.zipla").primary
+        assertEquals(CommandDomain.FILES, zipCmd.domain)
+        assertTrue(PipeActionFacet.ZIP_CREATE in zipCmd.pipeActions)
+
+        // .alan iş
+        val spaceCmd = CommutativeGrammar.parsePlan(".alan iş").primary
+        assertEquals(CommandDomain.SYSTEM, spaceCmd.domain)
+        assertTrue(PipeActionFacet.WORKSPACES in spaceCmd.pipeActions)
+        assertTrue(spaceCmd.freeWords.contains("iş"))
+
+        // .çiz / .sketch
+        val sketchCmd = CommutativeGrammar.parsePlan(".çiz").primary
+        assertEquals(CommandDomain.SYSTEM, sketchCmd.domain)
+        assertTrue(PipeActionFacet.QUICK_SKETCH in sketchCmd.pipeActions)
+
+        // .pano and .şablon
+        val panoCmd = CommutativeGrammar.parsePlan(".pano").primary
+        assertEquals(CommandDomain.CLIPBOARD, panoCmd.domain)
+
+        val sablonCmd = CommutativeGrammar.parsePlan(".şablon").primary
+        assertEquals(CommandDomain.CLIPBOARD, sablonCmd.domain)
+        assertTrue(PipeActionFacet.SNIPPETS in sablonCmd.pipeActions)
+    }
 }

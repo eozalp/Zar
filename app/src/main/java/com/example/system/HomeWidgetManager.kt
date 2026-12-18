@@ -82,6 +82,12 @@ data class HomeWidgetEntry(
     val isBuiltInClock: Boolean
         get() = providerFlatName == BUILTIN_CLOCK_PROVIDER
 
+    val isBuiltInToggles: Boolean
+        get() = providerFlatName == BUILTIN_TOGGLES_PROVIDER
+
+    val isBuiltIn: Boolean
+        get() = isBuiltInClock || isBuiltInToggles
+
     val clampedWidthFraction: Float
         get() = widthFraction.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
 
@@ -92,12 +98,26 @@ data class HomeWidgetEntry(
         const val MAX_WIDTH_FRACTION = 1.0f
         const val BUILTIN_CLOCK_PROVIDER = "zar://builtin/clock"
         const val BUILTIN_CLOCK_WIDGET_ID = -1001
+        const val BUILTIN_TOGGLES_PROVIDER = "zar://builtin/toggles"
+        const val BUILTIN_TOGGLES_WIDGET_ID = -2001
 
         fun createBuiltInClock(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
             appWidgetId = BUILTIN_CLOCK_WIDGET_ID - orderIndex,
             providerFlatName = BUILTIN_CLOCK_PROVIDER,
             label = "Zar Saat & Pil",
             heightDp = 128,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInToggles(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_TOGGLES_WIDGET_ID - orderIndex,
+            providerFlatName = BUILTIN_TOGGLES_PROVIDER,
+            label = "Zar Hızlı Anahtarlar",
+            heightDp = 82,
             fullWidth = true,
             orderIndex = orderIndex,
             frameStyle = WidgetFrameStyle.NONE,
@@ -304,6 +324,15 @@ class HomeWidgetController(private val context: Context) {
                 defaultHeightDp = 128,
                 isResizable = true,
                 isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_TOGGLES_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar (Yerleşik)",
+                widgetLabel = "Hızlı Anahtarlar (Fener, Sessiz, DND, Kilit)",
+                defaultHeightDp = 82,
+                isResizable = true,
+                isBuiltIn = true
             )
         )
         val manager = appWidgetManager ?: return builtIn
@@ -340,6 +369,9 @@ class HomeWidgetController(private val context: Context) {
     ): WidgetBindOutcome {
         if (providerFlatName == HomeWidgetEntry.BUILTIN_CLOCK_PROVIDER) {
             return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInClock(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_TOGGLES_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInToggles(nextOrderIndex))
         }
 
         val manager = appWidgetManager ?: return WidgetBindOutcome.Failed("Widget yöneticisi kullanılamıyor")
@@ -397,7 +429,7 @@ class HomeWidgetController(private val context: Context) {
         entry: HomeWidgetEntry,
         onLongPress: (() -> Unit)? = null
     ): AppWidgetHostView? {
-        if (entry.isBuiltInClock) return null
+        if (entry.isBuiltIn) return null
         val info = getProviderInfo(entry.appWidgetId) ?: return null
         return runCatching {
             appWidgetHost.createView(activityContext, entry.appWidgetId, info).apply {

@@ -7,7 +7,9 @@ import com.example.data.CommandHistoryEntity
 import com.example.data.CustomCommandEntity
 import com.example.data.MountedFolderEntity
 import com.example.data.QuickNoteEntity
+import com.example.data.SnippetEntry
 import com.example.data.ZarPreferences
+import com.example.grammar.BangMatch
 import com.example.grammar.CalcResult
 import com.example.grammar.CommandPlan
 import com.example.grammar.ProactivePrediction
@@ -15,17 +17,21 @@ import com.example.grammar.SmartContextSuggestion
 import com.example.preview.FilePreviewContent
 import com.example.server.LocalShareSession
 import com.example.system.AppShortcutAction
+import com.example.system.ArchiveEntryItem
 import com.example.system.AvailableWidgetInfo
 import com.example.system.CapabilityAuditItem
 import com.example.system.ContactEntry
 import com.example.system.DeviceTelemetry
+import com.example.system.DuplicateFileGroup
 import com.example.system.FolderEntry
 import com.example.system.HardwareToggleId
 import com.example.system.HardwareToggleItem
 import com.example.system.HomeGestureTrigger
 import com.example.system.InstalledApp
+import com.example.system.NetworkDiagnostics
 import com.example.system.OsCreatureItem
 import com.example.system.PermissionAuditSnapshot
+import com.example.system.PingReport
 import com.example.system.SafFileItem
 import com.example.system.StorageMountOption
 
@@ -95,6 +101,17 @@ sealed class UniversalMatch {
         override val id: String = "hw:${toggle.id.name}"
         override val displayTitle: String = toggle.title
     }
+
+    data class SnippetMatch(
+        val snippet: SnippetEntry,
+        override val score: Double,
+        override val isStartsWith: Boolean,
+        override val isFrequent: Boolean,
+        override val isNew: Boolean
+    ) : UniversalMatch() {
+        override val id: String = "snippet:${snippet.trigger}"
+        override val displayTitle: String = snippet.title
+    }
 }
 
 @Immutable
@@ -123,6 +140,23 @@ sealed class InlineFeedbackCard {
     data class PermissionsCard(val snapshot: PermissionAuditSnapshot) : InlineFeedbackCard()
 
     data class GrammarRulesCard(val rules: List<CustomCommandEntity>) : InlineFeedbackCard()
+
+    data class ClipboardVaultCard(val initialTab: Int = 0) : InlineFeedbackCard()
+
+    data class NetworkCard(val diagnostics: NetworkDiagnostics) : InlineFeedbackCard()
+
+    data class PingCard(
+        val host: String,
+        val report: PingReport? = null,
+        val isRunning: Boolean = true
+    ) : InlineFeedbackCard()
+
+    data object WorkspaceSwitcherCard : InlineFeedbackCard()
+
+    data class DuplicatesCard(
+        val groups: List<DuplicateFileGroup> = emptyList(),
+        val isScanning: Boolean = true
+    ) : InlineFeedbackCard()
 
     data object HelpCard : InlineFeedbackCard()
 }
@@ -160,6 +194,7 @@ data class ZarUiState(
     val prediction: ProactivePrediction = ProactivePrediction("", null, emptyList(), emptyList()),
     val selectedIndex: Int = 0,
     val calcResult: CalcResult? = null,
+    val bangMatch: BangMatch? = null,
     val smartContext: SmartContextSuggestion? = null,
     val universalMatches: List<UniversalMatch> = emptyList(),
     val fileMatches: List<SafFileItem> = emptyList(),
@@ -176,6 +211,10 @@ data class ZarUiState(
     val feedbackCard: InlineFeedbackCard? = null,
     val wifiSession: LocalShareSession = LocalShareSession(),
     val activePreviewFile: SafFileItem? = null,
+    val activeArchiveFile: SafFileItem? = null,
+    val archiveEntries: List<ArchiveEntryItem> = emptyList(),
+    val isLoadingArchive: Boolean = false,
+    val showQuickSketch: Boolean = false,
     val activeCreaturePreview: OsCreatureItem? = null,
     val previewContent: FilePreviewContent = FilePreviewContent.Loading,
     val isPreviewFullScreen: Boolean = false,
@@ -189,6 +228,10 @@ data class ZarUiState(
     val permissionAudit: PermissionAuditSnapshot = PermissionAuditSnapshot(),
     val pendingPermissionDialog: CapabilityAuditItem? = null,
     val showHomeLongPressMenu: Boolean = false,
+    val showAppDrawer: Boolean = false,
+    val allInstalledApps: List<InstalledApp> = emptyList(),
+    val favoriteApps: List<InstalledApp> = emptyList(),
+    val clipboardSuggestion: SmartContextSuggestion? = null,
     val showWidgetPickerSheet: Boolean = false,
     val availableWidgets: List<AvailableWidgetInfo> = emptyList(),
     val isWidgetEditMode: Boolean = false,

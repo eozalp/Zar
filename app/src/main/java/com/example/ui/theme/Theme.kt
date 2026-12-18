@@ -1,23 +1,79 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 enum class ZarThemeMode { LIGHT, DARK, SYSTEM }
+
+@Immutable
+data class ZarVisualStyle(
+    val translucentSurfaces: Boolean = true,
+    val frostedGlassBlurEnabled: Boolean = true,
+    val springAnimationsEnabled: Boolean = true,
+    val isWallpaperBackdrop: Boolean = false,
+    val isDark: Boolean = false
+) {
+    /**
+     * Computes clean wallpaper-adaptive surface alpha:
+     * translucent frosted feel when over a wallpaper & toggle is ON, crisp solid otherwise.
+     */
+    fun surfaceAlpha(defaultAlpha: Float = 1f, glassAlpha: Float = 0.80f): Float {
+        if (!translucentSurfaces) return defaultAlpha
+        return if (isWallpaperBackdrop) glassAlpha else (glassAlpha + 0.14f).coerceAtMost(0.96f)
+    }
+
+    fun pillAlpha(): Float {
+        if (!translucentSurfaces) return 1f
+        return if (isWallpaperBackdrop) 0.74f else 0.92f
+    }
+
+    /**
+     * Subtle 1dp luminous top-edge specular rim for frosted glass cards and capsules.
+     */
+    fun glassSpecularBorder(): BorderStroke? {
+        if (!translucentSurfaces || !frostedGlassBlurEnabled) return null
+        val topAlpha = when {
+            isWallpaperBackdrop && isDark -> 0.34f
+            isWallpaperBackdrop -> 0.52f
+            isDark -> 0.18f
+            else -> 0.28f
+        }
+        val bottomAlpha = if (isDark) 0.04f else 0.06f
+        val rimTint = if (isDark || isWallpaperBackdrop) Color.White else Color.Black
+        return BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = topAlpha),
+                    rimTint.copy(alpha = bottomAlpha),
+                    Color.Transparent
+                )
+            )
+        )
+    }
+}
+
+val LocalZarVisualStyle = staticCompositionLocalOf { ZarVisualStyle() }
 
 @Immutable
 data class ZarSemanticColors(
@@ -141,28 +197,67 @@ val ZarShapes = Shapes(
 @Composable
 fun ZarTheme(
     themeMode: ZarThemeMode = ZarThemeMode.LIGHT,
+    dynamicColorEnabled: Boolean = true,
+    translucentSurfaces: Boolean = true,
+    frostedGlassBlurEnabled: Boolean = true,
+    springAnimationsEnabled: Boolean = true,
+    isWallpaperBackdrop: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
     val isDark = when (themeMode) {
         ZarThemeMode.LIGHT -> false
         ZarThemeMode.DARK -> true
         ZarThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val colorScheme = if (isDark) ZarDarkColorScheme else ZarLightColorScheme
-    val semantics = if (isDark) DarkZarSemantics else LightZarSemantics
+    val useDynamic = dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val colorScheme = when {
+        useDynamic && isDark -> dynamicDarkColorScheme(context)
+        useDynamic && !isDark -> dynamicLightColorScheme(context)
+        isDark -> ZarDarkColorScheme
+        else -> ZarLightColorScheme
+    }
+    val baseSemantics = if (isDark) DarkZarSemantics else LightZarSemantics
+    val semantics = if (useDynamic) {
+        baseSemantics.copy(
+            domainToken = colorScheme.primary,
+            modifierToken = colorScheme.tertiary,
+            pipeToken = colorScheme.secondary,
+            payloadToken = colorScheme.onSurface,
+            ghostText = colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+            focusRingStart = colorScheme.primary,
+            focusRingMid = colorScheme.secondary,
+            focusRingEnd = colorScheme.tertiary,
+            pipeChipContainer = colorScheme.secondaryContainer,
+            pipeChipContent = colorScheme.onSecondaryContainer
+        )
+    } else {
+        baseSemantics
+    }
+    val visualStyle = ZarVisualStyle(
+        translucentSurfaces = translucentSurfaces,
+        frostedGlassBlurEnabled = frostedGlassBlurEnabled,
+        springAnimationsEnabled = springAnimationsEnabled,
+        isWallpaperBackdrop = isWallpaperBackdrop,
+        isDark = isDark
+    )
 
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
-                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !isDark
+                val useLightIcons = isWallpaperBackdrop || isDark
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !useLightIcons
+                WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !useLightIcons
             }
         }
     }
 
-    CompositionLocalProvider(LocalZarColors provides semantics) {
+    CompositionLocalProvider(
+        LocalZarColors provides semantics,
+        LocalZarVisualStyle provides visualStyle
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = ZarTypography,

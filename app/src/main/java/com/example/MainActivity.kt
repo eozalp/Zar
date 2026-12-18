@@ -15,6 +15,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,8 +68,11 @@ import com.example.ui.LauncherHomeScreen
 import com.example.ui.ZarScreen
 import com.example.ui.ZarUiEvent
 import com.example.ui.ZarViewModel
+import com.example.ui.components.AppDrawerOverlay
+import com.example.ui.components.ArchiveExplorerSheet
 import com.example.ui.components.GestureActionPickerSheet
 import com.example.ui.components.LocalStorageQuickMountSheet
+import com.example.ui.components.QuickSketchOverlay
 import com.example.ui.components.WallpaperStudioSheet
 import com.example.ui.components.WidgetPickerSheet
 import com.example.ui.theme.ZarTheme
@@ -271,7 +286,14 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
         }
     }
 
-    ZarTheme(themeMode = state.preferences.themeMode) {
+    ZarTheme(
+        themeMode = state.preferences.themeMode,
+        dynamicColorEnabled = state.preferences.dynamicColorEnabled,
+        translucentSurfaces = state.preferences.translucentSurfaces,
+        frostedGlassBlurEnabled = state.preferences.frostedGlassBlurEnabled,
+        springAnimationsEnabled = state.preferences.springAnimationsEnabled,
+        isWallpaperBackdrop = state.preferences.wallpaperConfig.mode != WallpaperMode.CLEAN_CANVAS
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -324,20 +346,124 @@ private fun ZarAppRoot(viewModel: ZarViewModel = viewModel()) {
                     }
                 }
         ) {
-            when (state.currentScreen) {
-                ZarScreen.HOME -> {
-                    LauncherHomeScreen(
-                        state = state,
-                        focusRequester = focusRequester,
-                        viewModel = viewModel
-                    )
+            val useSpring = state.preferences.springAnimationsEnabled
+            AnimatedContent(
+                targetState = state.currentScreen,
+                transitionSpec = {
+                    if (!useSpring) {
+                        fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+                    } else if (targetState == ZarScreen.STUDIO) {
+                        (slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { it / 5 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) { -it / 8 } + fadeOut(tween(140)))
+                    } else {
+                        (slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { -it / 5 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) { it / 8 } + fadeOut(tween(140)))
+                    }
+                },
+                label = "zar_screen_transition"
+            ) { screen ->
+                when (screen) {
+                    ZarScreen.HOME -> {
+                        LauncherHomeScreen(
+                            state = state,
+                            focusRequester = focusRequester,
+                            viewModel = viewModel
+                        )
+                    }
+                    ZarScreen.STUDIO -> {
+                        CommandStudioScreen(
+                            state = state,
+                            viewModel = viewModel
+                        )
+                    }
                 }
-                ZarScreen.STUDIO -> {
-                    CommandStudioScreen(
-                        state = state,
-                        viewModel = viewModel
-                    )
-                }
+            }
+
+            // Optional A–Z Quick App Drawer Overlay (triggered by gesture or Home menu; zero Home clutter)
+            AnimatedVisibility(
+                visible = state.showAppDrawer,
+                enter = if (useSpring) {
+                    slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { it / 6 } + fadeIn(tween(160))
+                } else fadeIn(tween(100)),
+                exit = if (useSpring) {
+                    slideOutVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) { it / 8 } + fadeOut(tween(130))
+                } else fadeOut(tween(100))
+            ) {
+                AppDrawerOverlay(
+                    apps = state.allInstalledApps,
+                    fuzzyEnabled = state.preferences.fuzzySearchEnabled,
+                    highlightEnabled = state.preferences.highlightMatchText,
+                    hapticEnabled = state.preferences.hapticFeedback,
+                    onLaunchApp = { app ->
+                        viewModel.dismissAppDrawer()
+                        viewModel.launchApp(app)
+                    },
+                    onPreviewApp = { app ->
+                        viewModel.dismissAppDrawer()
+                        viewModel.previewApp(app)
+                    },
+                    onDismiss = viewModel::dismissAppDrawer
+                )
+            }
+
+            // Full-Screen Quick Sketch Pad Overlay (.çiz / Home Gesture / Home Menu)
+            AnimatedVisibility(
+                visible = state.showQuickSketch,
+                enter = if (useSpring) {
+                    slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { it / 5 } + fadeIn(tween(170))
+                } else fadeIn(tween(100)),
+                exit = if (useSpring) {
+                    slideOutVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) { it / 6 } + fadeOut(tween(130))
+                } else fadeOut(tween(100))
+            ) {
+                QuickSketchOverlay(
+                    onStatusMessage = viewModel::reportStatusFromOverlay,
+                    onDismiss = viewModel::dismissQuickSketch
+                )
+            }
+
+            // Archive Explorer Modal Sheet (peek & extract .zip / .jar / .apk / .epub / .cbz)
+            state.activeArchiveFile?.let { archiveFile ->
+                ArchiveExplorerSheet(
+                    archiveFile = archiveFile,
+                    entries = state.archiveEntries,
+                    isLoading = state.isLoadingArchive,
+                    onExtractEntry = viewModel::extractArchiveEntry,
+                    onExtractAll = viewModel::extractAllArchive,
+                    onShareArchive = {
+                        viewModel.dismissArchiveExplorer()
+                        viewModel.shareFile(archiveFile)
+                    },
+                    onDismiss = viewModel::dismissArchiveExplorer
+                )
             }
 
             // Full-Screen Zoomable Universal File Previewer Overlay

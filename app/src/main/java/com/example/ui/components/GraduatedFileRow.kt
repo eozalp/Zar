@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiTethering
@@ -56,15 +58,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -72,9 +78,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.grammar.SmartSearchMatcher
 import com.example.system.FileCategory
+import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
 import com.example.system.SafFileItem
+import com.example.ui.theme.LocalZarVisualStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -125,6 +134,9 @@ fun GraduatedFileRow(
     file: SafFileItem,
     isSelected: Boolean,
     hapticEnabled: Boolean,
+    showThumbnails: Boolean = true,
+    highlightQuery: String = "",
+    highlightEnabled: Boolean = true,
     onTapPreview: () -> Unit,
     onDoubleTapOpen: () -> Unit,
     onLongPressMenu: () -> Unit,
@@ -132,15 +144,32 @@ fun GraduatedFileRow(
     onActionCopy: () -> Unit,
     onActionWifiServe: () -> Unit,
     onActionMoveOrRename: () -> Unit,
-    onConfirmedDelete: () -> Unit
+    onConfirmedDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val highlightColor = MaterialTheme.colorScheme.primary
     val dateStr = remember(file.lastModified) {
         graduatedDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
     }
+    val thumbKey = "${file.documentUri}|${file.lastModified}"
+    val thumbnail by produceState<ImageBitmap?>(
+        initialValue = if (showThumbnails) FileThumbnailCache.getCached(thumbKey) else null,
+        key1 = thumbKey,
+        key2 = showThumbnails
+    ) {
+        if (showThumbnails && value == null && FileThumbnailCache.supportsThumbnail(file)) {
+            value = FileThumbnailCache.loadThumbnail(context, file)
+        } else if (!showThumbnails) {
+            value = null
+        }
+    }
+
     GraduatedSwipeContainer(
         itemKey = file.documentUri.toString(),
         isSelected = isSelected,
         hapticEnabled = hapticEnabled,
+        modifier = modifier,
         stage4Label = "Taşı / Ad",
         stage4Icon = Icons.Default.DriveFileMove,
         dangerPromptLabel = "Sil?",
@@ -159,16 +188,51 @@ fun GraduatedFileRow(
             }
         }
     ) {
-        Icon(
-            imageVector = graduatedFileIcon(file.category),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
-        )
+        val loadedThumb = thumbnail
+        if (loadedThumb != null) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = loadedThumb,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+                if (file.category == FileCategory.VIDEO) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Icon(
+                imageVector = graduatedFileIcon(file.category),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = file.name,
+                text = remember(file.name, highlightQuery, highlightEnabled, highlightColor) {
+                    SmartSearchMatcher.highlightText(file.name, highlightQuery, highlightColor, highlightEnabled)
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -195,17 +259,22 @@ fun GraduatedFolderRow(
     folder: FolderEntry,
     isSelected: Boolean,
     hapticEnabled: Boolean,
+    highlightQuery: String = "",
+    highlightEnabled: Boolean = true,
     onTapEnter: () -> Unit,
     onActionShare: () -> Unit,
     onActionCopy: () -> Unit,
     onActionWifiServe: () -> Unit,
     onActionRename: () -> Unit,
-    onConfirmedDelete: () -> Unit
+    onConfirmedDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val highlightColor = MaterialTheme.colorScheme.primary
     GraduatedSwipeContainer(
         itemKey = folder.id,
         isSelected = isSelected,
         hapticEnabled = hapticEnabled,
+        modifier = modifier,
         stage4Label = "Adlandır",
         stage4Icon = Icons.Default.Edit,
         dangerPromptLabel = "Klasörü sil?",
@@ -233,7 +302,9 @@ fun GraduatedFolderRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = folder.name,
+                text = remember(folder.name, highlightQuery, highlightEnabled, highlightColor) {
+                    SmartSearchMatcher.highlightText(folder.name, highlightQuery, highlightColor, highlightEnabled)
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -272,6 +343,7 @@ private fun GraduatedSwipeContainer(
     onDoubleTap: () -> Unit,
     onLongPress: () -> Unit,
     onStageTrigger: (GraduatedSwipeStage) -> Unit,
+    modifier: Modifier = Modifier,
     rowContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -325,7 +397,7 @@ private fun GraduatedSwipeContainer(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
     ) {
@@ -375,6 +447,8 @@ private fun GraduatedSwipeContainer(
         }
 
         // Foreground Content Row + Inline Small-Icon Danger Permission
+        val visualStyle = LocalZarVisualStyle.current
+        val rowAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.84f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -382,8 +456,8 @@ private fun GraduatedSwipeContainer(
                 .background(
                     when {
                         pendingDangerConfirm -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-                        isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                        isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = rowAlpha)
+                        else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = rowAlpha)
                     }
                 )
                 .pointerInput(itemKey, pendingDangerConfirm) {
@@ -528,6 +602,7 @@ fun FolderNavigationBar(
     onPasteCopied: () -> Unit,
     onClearCopied: () -> Unit,
     onCreateSubfolder: () -> Unit,
+    onZipCurrentFolder: () -> Unit = {},
     onServeCurrentFolderWifi: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -612,6 +687,17 @@ fun FolderNavigationBar(
                     Icon(
                         Icons.Default.CreateNewFolder,
                         contentDescription = "Yeni klasör oluştur",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onZipCurrentFolder,
+                    modifier = Modifier.testTag("folder_zip_btn")
+                ) {
+                    Icon(
+                        Icons.Default.FolderZip,
+                        contentDescription = "Klasörü ZIP yap ve paylaş",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )

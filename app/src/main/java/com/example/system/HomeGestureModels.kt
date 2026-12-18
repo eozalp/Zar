@@ -148,6 +148,11 @@ enum class HomeGestureAction(
         subtitle = "Kurulu uygulamaları hızla listeler",
         category = GestureActionCategory.NAVIGATION
     ),
+    APP_DRAWER(
+        title = "A–Z Uygulama Çekmecesi",
+        subtitle = "Hızlı harf indeksli tam ekran uygulama listesi",
+        category = GestureActionCategory.NAVIGATION
+    ),
     OPEN_FILES(
         title = "Dosyalar & SD Kart (.d)",
         subtitle = "Dahili hafıza ve SD kart dosyalarını açar",
@@ -192,6 +197,26 @@ enum class HomeGestureAction(
         title = "Koyu / Açık Tema Geçişi",
         subtitle = "Arayüz temasını anında değiştirir",
         category = GestureActionCategory.CUSTOMIZATION
+    ),
+    CYCLE_SPACE(
+        title = "Çalışma Alanı Değiştir (Ev / İş / Odak)",
+        subtitle = "Widget ve duvar kağıdı profilini bir sonraki alana geçirir",
+        category = GestureActionCategory.CUSTOMIZATION
+    ),
+    QUICK_SKETCH(
+        title = "Anlık Karalama Tahtası (.çiz)",
+        subtitle = "Hızlı çizim yap, PNG kaydet veya tek tıkla paylaş",
+        category = GestureActionCategory.NAVIGATION
+    ),
+    CLIPBOARD_VAULT(
+        title = "Pano Geçmişi & Şablonlar (.pano)",
+        subtitle = "Son 20 kopyalanan öğe ve kalıcı şablonlar",
+        category = GestureActionCategory.NAVIGATION
+    ),
+    NETWORK_INFO(
+        title = "Ağ Röntgeni & Ping (.net)",
+        subtitle = "Canlı Wi-Fi, IP, DNS ve gecikme testi",
+        category = GestureActionCategory.SYSTEM
     ),
     CUSTOM_COMMAND(
         title = "Özel Zar Komutu",

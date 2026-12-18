@@ -2,9 +2,23 @@ package com.example.ui
 
 import android.app.Activity
 import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,20 +26,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeNestedScroll
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,19 +56,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -64,6 +89,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,33 +101,51 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import com.example.R
 import com.example.grammar.CommandDomain
+import com.example.grammar.SmartContextSuggestion
+import com.example.grammar.SmartSuggestedAction
 import com.example.system.CapabilityGrantState
+import com.example.system.FilePowerTools
 import com.example.system.HomeGestureTrigger
+import com.example.system.InstalledApp
 import com.example.system.SafFileItem
 import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
+import com.example.ui.components.BangLiveCard
 import com.example.ui.components.CalculatorLiveCard
+import com.example.ui.components.ClipboardVaultCardView
 import com.example.ui.components.CommandCapsuleBar
 import com.example.ui.components.ContactCommandRow
+import com.example.ui.components.DuplicateFilesCardView
+import com.example.ui.components.DynamicStatusPill
 import com.example.ui.components.FolderNavigationBar
 import com.example.ui.components.GraduatedFileRow
 import com.example.ui.components.GraduatedFolderRow
 import com.example.ui.components.HomeLongPressMenuSheet
 import com.example.ui.components.HomeWidgetSection
 import com.example.ui.components.InlineFeedbackCardView
+import com.example.ui.components.NetworkDiagnosticsCardView
 import com.example.ui.components.OsCreaturePreviewSheet
 import com.example.ui.components.OsCreatureRow
+import com.example.ui.components.PingReportCardView
 import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
+import com.example.ui.components.WorkspaceSwitcherCardView
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -119,9 +164,21 @@ fun LauncherHomeScreen(
         viewModel.handleHomeBack()
     }
 
+    val floatingStatusBanner = if (state.preferences.dynamicStatusPillEnabled) {
+        state.feedbackCard as? InlineFeedbackCard.StatusBanner
+    } else null
+
     val isZeroState = state.inputText.isBlank() &&
-        state.feedbackCard == null &&
+        (state.feedbackCard == null || floatingStatusBanner != null) &&
         !state.wifiSession.isRunning
+    val rootFocusManager = LocalFocusManager.current
+    val rootKeyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard: () -> Unit = {
+        runCatching {
+            rootFocusManager.clearFocus(force = false)
+            rootKeyboardController?.hide()
+        }
+    }
 
     val wp = state.preferences.wallpaperConfig
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
@@ -147,74 +204,109 @@ fun LauncherHomeScreen(
         } else null
     }
 
+    // #7 Android 12+ dynamic frosted backdrop blur: razor-sharp on empty Home, softly blurred when searching/reading cards
+    val shouldBlurBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        state.preferences.frostedGlassBlurEnabled &&
+        state.preferences.translucentSurfaces &&
+        !isZeroState &&
+        wp.mode != WallpaperMode.CLEAN_CANVAS
+    val backdropBlurRadius by animateDpAsState(
+        targetValue = if (shouldBlurBackdrop) 14.dp else 0.dp,
+        animationSpec = if (state.preferences.springAnimationsEnabled) {
+            spring(stiffness = Spring.StiffnessLow)
+        } else {
+            snap()
+        },
+        label = "wallpaper_backdrop_blur"
+    )
+    val wallpaperBlurModifier = if (backdropBlurRadius > 0.dp) {
+        Modifier.fillMaxSize().blur(backdropBlurRadius)
+    } else {
+        Modifier.fillMaxSize()
+    }
+
     val batteryPercent = state.telemetry?.batteryPercent
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Optional Wallpaper Layer (Sade Tuval / Canlı Sistem Duvar Kağıdı / Gradyan / Özel Fotoğraf)
-        when (wp.mode) {
-            WallpaperMode.CLEAN_CANVAS -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(calmCanvasBrush)
-                )
-            }
-            WallpaperMode.LIVE_SYSTEM_WALLPAPER -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = wp.scrimAlpha))
-                )
-            }
-            WallpaperMode.PRESET_GRADIENT -> {
-                val presetBrush = remember(wp.preset) {
-                    Brush.verticalGradient(wp.preset.composeColors())
+        // Optional Wallpaper Layer with smooth Workspace crossfade & dynamic frosted blur
+        AnimatedContent(
+            targetState = state.preferences.activeSpaceId to wp,
+            transitionSpec = {
+                if (state.preferences.springAnimationsEnabled) {
+                    fadeIn(tween(260)) togetherWith fadeOut(tween(220))
+                } else {
+                    fadeIn(tween(80)) togetherWith fadeOut(tween(80))
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(presetBrush)
-                )
-                if (wp.scrimAlpha > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = wp.scrimAlpha))
-                    )
-                }
-            }
-            WallpaperMode.CUSTOM_PHOTO -> {
-                val bmp = customWallpaperBitmap
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (wp.scrimAlpha > 0f) {
+            },
+            label = "workspace_wallpaper_crossfade"
+        ) { (_, activeWp) ->
+            Box(modifier = wallpaperBlurModifier) {
+                when (activeWp.mode) {
+                    WallpaperMode.CLEAN_CANVAS -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = wp.scrimAlpha))
+                                .background(calmCanvasBrush)
                         )
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(calmCanvasBrush)
-                    )
+                    WallpaperMode.LIVE_SYSTEM_WALLPAPER -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = activeWp.scrimAlpha))
+                        )
+                    }
+                    WallpaperMode.PRESET_GRADIENT -> {
+                        val presetBrush = remember(activeWp.preset) {
+                            Brush.verticalGradient(activeWp.preset.composeColors())
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(presetBrush)
+                        )
+                        if (activeWp.scrimAlpha > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = activeWp.scrimAlpha))
+                            )
+                        }
+                    }
+                    WallpaperMode.CUSTOM_PHOTO -> {
+                        val bmp = customWallpaperBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (activeWp.scrimAlpha > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = activeWp.scrimAlpha))
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(calmCanvasBrush)
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // #4 Pixel-exact IME + NavBar union insets (zero gap, frame-synced keyboard glide)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpanded = maxWidth >= 820.dp
@@ -236,6 +328,7 @@ fun LauncherHomeScreen(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val rootActivity = LocalContext.current as? Activity
                             HomeWidgetSection(
                                 widgets = state.preferences.homeWidgets,
                                 widgetController = viewModel.widgetController,
@@ -243,6 +336,9 @@ fun LauncherHomeScreen(
                                 onDarkWallpaper = wp.mode != WallpaperMode.CLEAN_CANVAS,
                                 isEditMode = state.isWidgetEditMode,
                                 editingWidgetId = state.editingWidgetId,
+                                hardwareToggleStates = state.hardwareToggleStates,
+                                onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, rootActivity) },
+                                onLockScreen = { viewModel.lockScreenNow(rootActivity) },
                                 onLongPressWidget = viewModel::enterWidgetEdit,
                                 onSaveAndExitEdit = viewModel::exitWidgetEditMode,
                                 onAddWidgetClick = viewModel::openWidgetPicker,
@@ -273,9 +369,23 @@ fun LauncherHomeScreen(
                             prediction = state.prediction,
                             focusRequester = focusRequester,
                             hapticEnabled = state.preferences.hapticFeedback,
+                            capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
+                            cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
+                            dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
+                            capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
+                            hasCalcResult = state.calcResult != null,
+                            hasBangMatch = state.bangMatch != null,
                             onInputChange = viewModel::onInputChanged,
                             onChipClick = viewModel::applyTokenChip,
+                            onQuickDotCommand = { text, exec ->
+                                if (exec) viewModel.executeRawCommand(text)
+                                else viewModel.onInputChanged(text)
+                            },
                             onAcceptGhost = viewModel::acceptGhostCompletion,
+                            onHistoryPrev = viewModel::cycleCommandHistoryPrev,
+                            onHistoryNext = viewModel::cycleCommandHistoryNext,
+                            onRecallLastCommand = viewModel::recallLastCommand,
+                            onDismissKeyboard = dismissKeyboard,
                             onExecute = viewModel::executePrimary,
                             onClear = viewModel::clearInput,
                             onOpenStudio = viewModel::openStudio
@@ -304,30 +414,62 @@ fun LauncherHomeScreen(
                         prediction = state.prediction,
                         focusRequester = focusRequester,
                         hapticEnabled = state.preferences.hapticFeedback,
+                        capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
+                        cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
+                        dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
+                        capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
+                        hasCalcResult = state.calcResult != null,
+                        hasBangMatch = state.bangMatch != null,
                         onInputChange = viewModel::onInputChanged,
                         onChipClick = viewModel::applyTokenChip,
+                        onQuickDotCommand = { text, exec ->
+                            if (exec) viewModel.executeRawCommand(text)
+                            else viewModel.onInputChanged(text)
+                        },
                         onAcceptGhost = viewModel::acceptGhostCompletion,
+                        onHistoryPrev = viewModel::cycleCommandHistoryPrev,
+                        onHistoryNext = viewModel::cycleCommandHistoryNext,
+                        onRecallLastCommand = viewModel::recallLastCommand,
+                        onDismissKeyboard = dismissKeyboard,
                         onExecute = viewModel::executePrimary,
                         onClear = viewModel::clearInput,
                         onOpenStudio = viewModel::openStudio
                     )
                 }
             }
+            }
+
+            // #8 Floating Dynamic Status Pill (zero layout shift on Home/Widgets)
+            if (state.preferences.dynamicStatusPillEnabled) {
+                DynamicStatusPill(
+                    banner = floatingStatusBanner,
+                    onDismiss = viewModel::dismissFeedbackCard,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+                )
+            }
         }
     }
-    }
 
-    // Home Long-Press Quick Customization Sheet (Widgets, Wallpaper, Gestures, SD Storage, Studio)
+    // Home Long-Press Quick Customization Sheet (Workspaces, Quick Sketch, Widgets, Wallpaper, Gestures, SD Storage, A-Z Drawer, Studio)
     if (state.showHomeLongPressMenu) {
+        val activeSpaceName = state.preferences.workspaces
+            .firstOrNull { it.id == state.preferences.activeSpaceId }?.name ?: "Ev"
         HomeLongPressMenuSheet(
             hasWidgets = state.preferences.homeWidgets.isNotEmpty(),
             isWidgetEditMode = state.isWidgetEditMode,
+            workspacesEnabled = state.preferences.workspacesEnabled,
+            activeSpaceName = activeSpaceName,
             onDismiss = viewModel::dismissHomeLongPressMenu,
             onAddWidget = viewModel::openWidgetPicker,
             onToggleWidgetEditMode = viewModel::toggleWidgetEditMode,
             onOpenWallpaper = viewModel::openWallpaperSheet,
             onOpenGestures = viewModel::openStudio,
             onOpenStorageMount = viewModel::openStorageMountSheet,
+            onOpenAppDrawer = viewModel::openAppDrawer,
+            onOpenQuickSketch = viewModel::openQuickSketch,
+            onCycleWorkspace = { viewModel.cycleWorkspace(1) },
             onOpenStudio = viewModel::openStudio
         )
     }
@@ -360,8 +502,11 @@ fun LauncherHomeScreen(
         FileHoldActionSheet(
             file = file,
             hasMountedFolders = state.mountedFolders.isNotEmpty(),
+            isInspectableArchive = FilePowerTools.isInspectableArchive(file),
             onDismiss = viewModel::dismissFileHoldMenu,
             onPreview = { viewModel.openFilePreview(file) },
+            onInspectArchive = { viewModel.openArchiveExplorer(file) },
+            onZipShare = { viewModel.zipAndShareFile(file) },
             onWifiServe = { viewModel.serveSingleFileWifi(file) },
             onShare = { viewModel.dismissFileHoldMenu(); viewModel.shareFile(file) },
             onCopy = { viewModel.dismissFileHoldMenu(); viewModel.copyFileToBuffer(file) },
@@ -522,7 +667,10 @@ private fun ActiveContentArea(
 ) {
     val activity = LocalContext.current as? Activity
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
+    val visualStyle = LocalZarVisualStyle.current
     val swipeThresholdPx = remember(density) { with(density) { 58.dp.toPx() } }
     val hasWallpaperBackdrop = state.preferences.wallpaperConfig.mode != WallpaperMode.CLEAN_CANVAS
 
@@ -639,6 +787,9 @@ private fun ActiveContentArea(
                         onDarkWallpaper = hasWallpaperBackdrop,
                         isEditMode = state.isWidgetEditMode,
                         editingWidgetId = state.editingWidgetId,
+                        hardwareToggleStates = state.hardwareToggleStates,
+                        onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) },
+                        onLockScreen = { viewModel.lockScreenNow(activity) },
                         onLongPressWidget = viewModel::enterWidgetEdit,
                         onSaveAndExitEdit = viewModel::exitWidgetEditMode,
                         onAddWidgetClick = viewModel::openWidgetPicker,
@@ -649,6 +800,34 @@ private fun ActiveContentArea(
                         onRemoveWidget = viewModel::removeHomeWidget
                     )
                 }
+            }
+
+            // Optional Proactive Clipboard Pill (OFF by default — toggleable in Studio)
+            if (state.preferences.showClipboardPill && state.clipboardSuggestion != null) {
+                ClipboardSuggestionPill(
+                    suggestion = state.clipboardSuggestion,
+                    onExecuteAction = viewModel::executeClipboardSuggestionAction,
+                    onDismiss = viewModel::dismissClipboardPill
+                )
+            }
+
+            // Optional Favorite Apps Dock (OFF by default — toggleable in Studio)
+            if (state.preferences.showFavoriteAppsRow && state.favoriteApps.isNotEmpty()) {
+                FavoriteAppsHomeRow(
+                    apps = state.favoriteApps,
+                    onLaunch = viewModel::launchApp,
+                    onPreview = viewModel::previewApp
+                )
+            }
+
+            // Optional Quick Command Prefix Strip (OFF by default — toggleable in Studio)
+            if (state.preferences.showQuickCommandStrip) {
+                QuickCommandPrefixStrip(
+                    onSelectPrefix = { prefix ->
+                        viewModel.onInputChanged(prefix)
+                        runCatching { focusRequester.requestFocus() }
+                    }
+                )
             }
 
             // Whisper-quiet row of at most 4 pinned shortcuts (no header, no borders, zero noise)
@@ -664,7 +843,7 @@ private fun ActiveContentArea(
                             onClick = { viewModel.executeRawCommand(macro.expansion, "macro:${macro.trigger}") },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainer.copy(
-                                alpha = if (hasWallpaperBackdrop) 0.85f else 1f
+                                alpha = visualStyle.pillAlpha()
                             ),
                             modifier = Modifier.testTag("pinned_macro_${macro.trigger}")
                         ) {
@@ -682,11 +861,22 @@ private fun ActiveContentArea(
         return
     }
 
-    // PROGRESSIVE DISCLOSURE + THUMB-FIRST ERGONOMICS:
-    // reverseLayout = true anchors the MOST RELEVANT item (#0) directly above the Command Capsule
-    // so one-handed thumb reach hits the #1 match effortlessly every time.
+    // PROGRESSIVE DISCLOSURE + THUMB-FIRST ERGONOMICS (toggleable in Studio):
+    // When thumbFirstResults = true, reverseLayout anchors the #1 match directly above the Command Capsule.
+    val thumbFirst = state.preferences.thumbFirstResults
+    val useSpring = state.preferences.springAnimationsEnabled
     val intent = state.commandPlan?.primary
     val listState = rememberLazyListState()
+
+    // Optional Hide Keyboard on Scroll (ON by default — toggleable in Studio)
+    LaunchedEffect(listState.isScrollInProgress, state.preferences.dismissKeyboardOnScroll) {
+        if (listState.isScrollInProgress && state.preferences.dismissKeyboardOnScroll) {
+            runCatching {
+                focusManager.clearFocus(force = false)
+                keyboardController?.hide()
+            }
+        }
+    }
 
     LaunchedEffect(
         state.inputText,
@@ -703,14 +893,35 @@ private fun ActiveContentArea(
         }
     }
 
+    val sheetAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.86f)
+    val sheetBorder = visualStyle.glassSpecularBorder()
+        ?: if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        } else null
+    val sheetSizeAnimSpec = remember(useSpring) {
+        if (useSpring) {
+            spring<androidx.compose.ui.unit.IntSize>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        } else {
+            snap()
+        }
+    }
+    val fileSearchHighlight = remember(intent?.freeWords) {
+        intent?.freeWords?.joinToString(" ").orEmpty()
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
     LazyColumn(
         state = listState,
         modifier = modifier
             .fillMaxWidth()
+            .imeNestedScroll()
             .padding(horizontal = 16.dp),
-        reverseLayout = true,
+        reverseLayout = thumbFirst,
         contentPadding = PaddingValues(top = 12.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
+        verticalArrangement = Arrangement.spacedBy(8.dp, if (thumbFirst) Alignment.Bottom else Alignment.Top)
     ) {
         // 1. Contextual permission / folder prompts — closest to thumb when action is blocked
         if (!state.hasContactsPermission &&
@@ -757,6 +968,17 @@ private fun ActiveContentArea(
             }
         }
 
+        // 2a. Live Bang Search Engine Card (yt, gh, tr, map, custom {q} engines)
+        state.bangMatch?.let { bang ->
+            item(key = "bang_live_card") {
+                BangLiveCard(
+                    match = bang,
+                    onLaunch = viewModel::launchBang,
+                    onCopyUrl = { viewModel.copyText(it, "Bağlantı kopyalandı") }
+                )
+            }
+        }
+
         // 2b. Intelligent Context Understanding & Proactive Actions (phone numbers, IBAN, GPS, URL, alarms, timers, colors, handles...)
         state.smartContext?.let { smart ->
             item(key = "smart_context_live_card") {
@@ -768,24 +990,31 @@ private fun ActiveContentArea(
             }
         }
 
-        // 3. Scenario 1: Universal search — #1 best match sits at the VERY BOTTOM closest to thumb
+        // 3. Scenario 1: Universal search — #1 best match sits closest to thumb when thumbFirst = true
         if (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) {
             val topMatches = state.universalMatches.take(10)
+            val orderedIndices = if (thumbFirst) (topMatches.lastIndex downTo 0).toList() else (0..topMatches.lastIndex).toList()
             item(key = "universal_unified_sheet") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
+                    border = sheetBorder,
+                    tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (useSpring) Modifier.animateItem() else Modifier)
+                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
                     Column(modifier = Modifier.padding(6.dp)) {
-                        for (idx in topMatches.lastIndex downTo 0) {
+                        orderedIndices.forEachIndexed { pos, idx ->
                             val match = topMatches[idx]
                             UniversalMatchRow(
                                 match = match,
                                 isSelected = idx == state.selectedIndex,
                                 hardwareToggleStates = state.hardwareToggleStates,
                                 hapticEnabled = state.preferences.hapticFeedback,
+                                highlightQuery = state.inputText,
+                                highlightEnabled = state.preferences.highlightMatchText,
                                 onSelect = { viewModel.launchUniversalMatch(match) },
                                 onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
                                 onAppShortcutClick = viewModel::launchAppShortcut,
@@ -796,7 +1025,7 @@ private fun ActiveContentArea(
                                     else -> null
                                 }
                             )
-                            if (idx > 0) {
+                            if (pos < orderedIndices.lastIndex) {
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -808,20 +1037,24 @@ private fun ActiveContentArea(
             }
         }
 
-        // 3b. OS Creatures (Android Intents & System Settings) — #1 match sits closest to thumb
+        // 3b. OS Creatures (Android Intents & System Settings)
         if (state.osCreatureMatches.isNotEmpty()) {
             val topCreatures = state.osCreatureMatches.take(10)
+            val orderedIndices = if (thumbFirst) (topCreatures.lastIndex downTo 0).toList() else (0..topCreatures.lastIndex).toList()
             item(key = "os_creatures_unified_sheet") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    tonalElevation = 1.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
+                    border = sheetBorder,
+                    tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (useSpring) Modifier.animateItem() else Modifier)
+                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                         .testTag("os_creatures_sheet")
                 ) {
                     Column(modifier = Modifier.padding(6.dp)) {
-                        for (idx in topCreatures.lastIndex downTo 0) {
+                        orderedIndices.forEachIndexed { pos, idx ->
                             val creature = topCreatures[idx]
                             OsCreatureRow(
                                 item = creature,
@@ -832,7 +1065,7 @@ private fun ActiveContentArea(
                                 onPreview = { viewModel.openCreaturePreview(creature) },
                                 onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) }
                             )
-                            if (idx > 0) {
+                            if (pos < orderedIndices.lastIndex) {
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -844,7 +1077,7 @@ private fun ActiveContentArea(
             }
         }
 
-        // 4. Scenario 3: Contact action sheet — #1 matching contact sits at the VERY BOTTOM closest to thumb
+        // 4. Scenario 3: Contact action sheet
         if (state.contactActionMatches.isNotEmpty() && intent != null) {
             val activeDomain = when {
                 intent.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL) -> intent.domain
@@ -852,15 +1085,20 @@ private fun ActiveContentArea(
             }
             val msgBody = intent.calcResult?.formattedValue ?: intent.messageBody
             val topContacts = state.contactActionMatches.take(8)
+            val orderedIndices = if (thumbFirst) (topContacts.lastIndex downTo 0).toList() else (0..topContacts.lastIndex).toList()
             item(key = "contacts_unified_sheet") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
+                    border = sheetBorder,
+                    tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (useSpring) Modifier.animateItem() else Modifier)
+                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
                     Column(modifier = Modifier.padding(6.dp)) {
-                        for (idx in topContacts.lastIndex downTo 0) {
+                        orderedIndices.forEach { idx ->
                             val contact = topContacts[idx]
                             ContactCommandRow(
                                 contact = contact,
@@ -919,7 +1157,7 @@ private fun ActiveContentArea(
                     }
                 }
             } else {
-                // Thumb-zone Folder Navigation Bar (Back + Breadcrumbs + New Folder + Wi-Fi + Paste)
+                // Thumb-zone Folder Navigation Bar (Back + Breadcrumbs + New Folder + ZIP + Wi-Fi + Paste)
                 if (state.folderStack.isNotEmpty()) {
                     item(key = "folder_nav_bar_item") {
                         FolderNavigationBar(
@@ -931,6 +1169,7 @@ private fun ActiveContentArea(
                             onPasteCopied = viewModel::pasteCopiedIntoCurrentFolder,
                             onClearCopied = viewModel::clearCopiedBuffer,
                             onCreateSubfolder = viewModel::openCreateFolderDialog,
+                            onZipCurrentFolder = viewModel::zipCurrentFolder,
                             onServeCurrentFolderWifi = viewModel::serveCurrentFolderWifi
                         )
                     }
@@ -943,12 +1182,15 @@ private fun ActiveContentArea(
                             folder = folder,
                             isSelected = false,
                             hapticEnabled = state.preferences.hapticFeedback,
+                            highlightQuery = fileSearchHighlight,
+                            highlightEnabled = state.preferences.highlightMatchText,
                             onTapEnter = { viewModel.enterFolder(folder) },
                             onActionShare = { viewModel.shareFolder(folder) },
                             onActionCopy = { viewModel.copyFolderToBuffer(folder) },
                             onActionWifiServe = { viewModel.serveFolderWifi(folder) },
                             onActionRename = { viewModel.openRenameFolderDialog(folder) },
-                            onConfirmedDelete = { viewModel.deleteFolderDirectly(folder) }
+                            onConfirmedDelete = { viewModel.deleteFolderDirectly(folder) },
+                            modifier = if (useSpring) Modifier.animateItem() else Modifier
                         )
                     }
                 }
@@ -959,6 +1201,9 @@ private fun ActiveContentArea(
                         file = file,
                         isSelected = idx == state.selectedIndex,
                         hapticEnabled = state.preferences.hapticFeedback,
+                        showThumbnails = state.preferences.showFileThumbnails,
+                        highlightQuery = fileSearchHighlight,
+                        highlightEnabled = state.preferences.highlightMatchText,
                         onTapPreview = { viewModel.openFilePreview(file) },
                         onDoubleTapOpen = { viewModel.openFileExternal(file) },
                         onLongPressMenu = { viewModel.openFileHoldMenu(file) },
@@ -966,7 +1211,8 @@ private fun ActiveContentArea(
                         onActionCopy = { viewModel.copyFileToBuffer(file) },
                         onActionWifiServe = { viewModel.serveSingleFileWifi(file) },
                         onActionMoveOrRename = { viewModel.openFileHoldMenu(file) },
-                        onConfirmedDelete = { viewModel.deleteFileDirectly(file) }
+                        onConfirmedDelete = { viewModel.deleteFileDirectly(file) },
+                        modifier = if (useSpring) Modifier.animateItem() else Modifier
                     )
                 }
 
@@ -1055,27 +1301,85 @@ private fun ActiveContentArea(
             }
         }
 
-        // 6. Inline Feedback Card (Permissions, History, Notes, QR, Telemetry, Help, Status)
-        state.feedbackCard?.let { card ->
+        // 6. Inline Feedback Card (skip StatusBanner here when floating DynamicStatusPill handles it)
+        state.feedbackCard?.takeUnless {
+            state.preferences.dynamicStatusPillEnabled && it is InlineFeedbackCard.StatusBanner
+        }?.let { card ->
             item(key = "feedback_card") {
-                InlineFeedbackCardView(
-                    card = card,
-                    onDismiss = viewModel::dismissFeedbackCard,
-                    onActionCommand = { cmd -> viewModel.executeRawCommand(cmd) },
-                    onFillInput = { text ->
-                        viewModel.onInputChanged(text)
-                        runCatching { focusRequester.requestFocus() }
-                    },
-                    onCopyText = { viewModel.copyText(it) },
-                    onShareText = { viewModel.shareText(it) },
-                    onShowQr = { title, content -> viewModel.showQr(title, content) },
-                    onDeleteNote = viewModel::deleteNote,
-                    onDeleteGrammarRule = viewModel::deleteCustomCommand,
-                    onOpenStudio = viewModel::openStudio,
-                    onRequestCapability = { cap -> viewModel.requestCapability(cap, activity) },
-                    onRequestMissingPermissions = { viewModel.requestNextMissingPermission(activity) },
-                    onRefreshPermissions = { viewModel.refreshPermissions(activity) }
-                )
+                when (card) {
+                    is InlineFeedbackCard.ClipboardVaultCard -> {
+                        ClipboardVaultCardView(
+                            history = state.preferences.clipboardHistory,
+                            snippets = state.preferences.snippets,
+                            initialTab = card.initialTab,
+                            onCopy = { viewModel.copyText(it, "Panoya kopyalandı") },
+                            onShare = viewModel::shareText,
+                            onQr = viewModel::showQr,
+                            onPinAsSnippet = viewModel::pinTextAsSnippet,
+                            onDeleteHistory = viewModel::deleteClipboardHistoryItem,
+                            onClearHistory = viewModel::clearClipboardHistory,
+                            onDeleteSnippet = viewModel::deleteSnippet,
+                            onOpenStudioSnippets = viewModel::openStudio,
+                            onDismiss = viewModel::dismissFeedbackCard
+                        )
+                    }
+                    is InlineFeedbackCard.NetworkCard -> {
+                        NetworkDiagnosticsCardView(
+                            diag = card.diagnostics,
+                            onCopyIp = { viewModel.copyText(it, "IP kopyalandı: $it") },
+                            onRunPing = viewModel::runPing,
+                            onRefresh = viewModel::openNetworkDiagnostics,
+                            onDismiss = viewModel::dismissFeedbackCard
+                        )
+                    }
+                    is InlineFeedbackCard.PingCard -> {
+                        PingReportCardView(
+                            host = card.host,
+                            report = card.report,
+                            isRunning = card.isRunning,
+                            onRetest = { viewModel.runPing(card.host) },
+                            onCopy = { viewModel.copyText(it, "Ping özeti kopyalandı") },
+                            onDismiss = viewModel::dismissFeedbackCard
+                        )
+                    }
+                    is InlineFeedbackCard.WorkspaceSwitcherCard -> {
+                        WorkspaceSwitcherCardView(
+                            spaces = state.preferences.workspaces,
+                            activeSpaceId = state.preferences.activeSpaceId,
+                            onSelectSpace = viewModel::switchWorkspace,
+                            onDismiss = viewModel::dismissFeedbackCard
+                        )
+                    }
+                    is InlineFeedbackCard.DuplicatesCard -> {
+                        DuplicateFilesCardView(
+                            groups = card.groups,
+                            isScanning = card.isScanning,
+                            onPreviewFile = viewModel::openFilePreview,
+                            onDeleteFile = viewModel::requestDeleteFile,
+                            onDismiss = viewModel::dismissFeedbackCard
+                        )
+                    }
+                    else -> {
+                        InlineFeedbackCardView(
+                            card = card,
+                            onDismiss = viewModel::dismissFeedbackCard,
+                            onActionCommand = { cmd -> viewModel.executeRawCommand(cmd) },
+                            onFillInput = { text ->
+                                viewModel.onInputChanged(text)
+                                runCatching { focusRequester.requestFocus() }
+                            },
+                            onCopyText = { viewModel.copyText(it) },
+                            onShareText = { viewModel.shareText(it) },
+                            onShowQr = { title, content -> viewModel.showQr(title, content) },
+                            onDeleteNote = viewModel::deleteNote,
+                            onDeleteGrammarRule = viewModel::deleteCustomCommand,
+                            onOpenStudio = viewModel::openStudio,
+                            onRequestCapability = { cap -> viewModel.requestCapability(cap, activity) },
+                            onRequestMissingPermissions = { viewModel.requestNextMissingPermission(activity) },
+                            onRefreshPermissions = { viewModel.refreshPermissions(activity) }
+                        )
+                    }
+                }
             }
         }
 
@@ -1099,8 +1403,11 @@ private fun ActiveContentArea(
 private fun FileHoldActionSheet(
     file: SafFileItem,
     hasMountedFolders: Boolean,
+    isInspectableArchive: Boolean = false,
     onDismiss: () -> Unit,
     onPreview: () -> Unit,
+    onInspectArchive: () -> Unit = {},
+    onZipShare: () -> Unit = {},
     onWifiServe: () -> Unit,
     onShare: () -> Unit,
     onCopy: () -> Unit,
@@ -1141,6 +1448,10 @@ private fun FileHoldActionSheet(
                 HoldActionRow(Icons.Default.DriveFileMove, "Taşı", onClick = onMove)
             }
             HoldActionRow(Icons.Default.ContentCopy, "Kopyala", onClick = onCopy)
+            HoldActionRow(Icons.Default.FolderZip, "ZIP Olarak Paylaş", onClick = onZipShare)
+            if (isInspectableArchive) {
+                HoldActionRow(Icons.Default.Unarchive, "Arşiv İçini İncele", tint = MaterialTheme.colorScheme.primary, onClick = onInspectArchive)
+            }
             HoldActionRow(Icons.AutoMirrored.Filled.OpenInNew, "Dış Uygulamada Aç", onClick = onOpenExternal)
             HoldActionRow(Icons.Default.Share, "Paylaş", onClick = onShare)
             HoldActionRow(Icons.Default.WifiTethering, "Wi-Fi HTTPS ile Paylaş (QR)", tint = MaterialTheme.colorScheme.primary, onClick = onWifiServe)

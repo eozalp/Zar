@@ -486,6 +486,7 @@ class SafFileBridge(private val context: Context) {
                 FileFilterFacet.DOCUMENT -> seq.filter { it.category == FileCategory.PDF || it.category == FileCategory.TEXT_CODE }
                 FileFilterFacet.CODE -> seq.filter { it.category == FileCategory.TEXT_CODE }
                 FileFilterFacet.ARCHIVE -> seq.filter { it.category == FileCategory.ARCHIVE }
+                FileFilterFacet.DUPLICATES -> seq.filter { it.sizeBytes > 0L }
             }
         }
 
@@ -511,7 +512,11 @@ class SafFileBridge(private val context: Context) {
         }
 
         val filtered = seq.toList()
-        return when (intent.sort) {
+        val effectiveSort = intent.sort ?: when {
+            FileFilterFacet.BIG in intent.fileFilters || FileFilterFacet.HUGE in intent.fileFilters -> SortFacet.SIZE_DESC
+            else -> null
+        }
+        return when (effectiveSort) {
             SortFacet.AZ -> filtered.sortedBy { it.normalizedName }
             SortFacet.ZA -> filtered.sortedByDescending { it.normalizedName }
             SortFacet.NEWEST -> filtered.sortedByDescending { it.lastModified }

@@ -39,7 +39,8 @@ enum class FileFilterFacet(val token: String, val label: String) {
     AUDIO(".aud", "Sesler"),
     DOCUMENT(".doc", "Belgeler"),
     CODE(".code", "Kod & Metin"),
-    ARCHIVE(".zip", "Arşivler")
+    ARCHIVE(".zip", "Arşivler"),
+    DUPLICATES(".dup", "Yinelenenler")
 }
 
 enum class SortFacet(val token: String, val label: String) {
@@ -240,6 +241,13 @@ enum class PipeActionFacet(val token: String, val label: String) {
     SHORTCUT_ADD(".ekle", "Kısayol Stüdyosu"),
     LIST(".liste", "Listele"),
     HELP(".yardım", "Komut Rehberi"),
+    ZIP_CREATE(".zipla", "ZIP Oluştur"),
+    NETWORK_INFO(".net", "Ağ Röntgeni"),
+    PING(".ping", "Ping Testi"),
+    APK_EXPORT(".apk", "APK Dışa Aktar"),
+    WORKSPACES(".alan", "Çalışma Alanı"),
+    QUICK_SKETCH(".çiz", "Karalama Tahtası"),
+    SNIPPETS(".şablon", "Şablonlar"),
     PIPE_SMS(".m", "Mesaja Aktar"),
     PIPE_WHATSAPP(".w", "WhatsApp'a Aktar"),
     PIPE_TELEGRAM(".tg", "Telegram'a Aktar"),

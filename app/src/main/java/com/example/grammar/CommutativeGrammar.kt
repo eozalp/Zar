@@ -285,6 +285,11 @@ object CommutativeGrammar {
                             ".gecmis", ".history" -> pipeActions.add(PipeActionFacet.HISTORY)
                             ".yenile", ".refresh", ".reload" -> pipeActions.add(PipeActionFacet.REFRESH)
                             ".yardim", ".help", ".?" -> pipeActions.add(PipeActionFacet.HELP)
+                            ".net", ".ag", ".ip" -> pipeActions.add(PipeActionFacet.NETWORK_INFO)
+                            ".ping" -> pipeActions.add(PipeActionFacet.PING)
+                            ".alan", ".space", ".spaces" -> pipeActions.add(PipeActionFacet.WORKSPACES)
+                            ".ciz", ".sketch", ".tahta" -> pipeActions.add(PipeActionFacet.QUICK_SKETCH)
+                            ".sablon", ".sablonlar", ".snippet", ".snippets" -> pipeActions.add(PipeActionFacet.SNIPPETS)
                         }
                         continue
                     }
@@ -298,6 +303,12 @@ object CommutativeGrammar {
 
                     // 3. File Filter facets
                     matchFileFilter(n)?.let { fileFilters.add(it); continue }
+
+                    // 3b. `.apk` outside file-domain exports installed app APKs; inside `.d.apk` filters APK files
+                    if (n == ".apk" && domain != CommandDomain.FILES && fileFilters.isEmpty()) {
+                        pipeActions.add(PipeActionFacet.APK_EXPORT)
+                        continue
+                    }
 
                     // 4. Extension as dot token e.g. `.mp4`, `.pdf`, `.jpg`, `.apk`, `.json`
                     val extCandidate = n.removePrefix(".")
@@ -521,7 +532,8 @@ object CommutativeGrammar {
                     PipeActionFacet.SERVE_WIFI, PipeActionFacet.SERVE_HTTP, PipeActionFacet.SERVE_HTTPS,
                     PipeActionFacet.SERVE_PIN, PipeActionFacet.STOP_WIFI,
                     PipeActionFacet.MOUNT_FOLDER, PipeActionFacet.PICK_FILE, PipeActionFacet.PICK_PHOTO,
-                    PipeActionFacet.MOVE, PipeActionFacet.RENAME, PipeActionFacet.OPEN_EXTERNAL
+                    PipeActionFacet.MOVE, PipeActionFacet.RENAME, PipeActionFacet.OPEN_EXTERNAL,
+                    PipeActionFacet.ZIP_CREATE
                 )
             }
 
@@ -546,6 +558,7 @@ object CommutativeGrammar {
             webKind != null -> CommandDomain.WEB
             themeAction != null -> CommandDomain.SYSTEM
             appFilter != null -> CommandDomain.APPS
+            pipeActions.any { it == PipeActionFacet.SNIPPETS } -> CommandDomain.CLIPBOARD
             pipeActions.any {
                 it in setOf(
                     PipeActionFacet.STATUS, PipeActionFacet.EXPORT_JSON, PipeActionFacet.IMPORT_JSON,
@@ -553,7 +566,9 @@ object CommutativeGrammar {
                     PipeActionFacet.NOTIFICATION_SHADE, PipeActionFacet.QUICK_SETTINGS,
                     PipeActionFacet.WIDGETS, PipeActionFacet.WALLPAPER, PipeActionFacet.GESTURES,
                     PipeActionFacet.GRAMMAR_RULE, PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.HELP,
-                    PipeActionFacet.HISTORY, PipeActionFacet.REFRESH
+                    PipeActionFacet.HISTORY, PipeActionFacet.REFRESH,
+                    PipeActionFacet.NETWORK_INFO, PipeActionFacet.PING, PipeActionFacet.APK_EXPORT,
+                    PipeActionFacet.WORKSPACES, PipeActionFacet.QUICK_SKETCH
                 )
             } -> CommandDomain.SYSTEM
             pipeActions.contains(PipeActionFacet.TO_QR) -> CommandDomain.QR
@@ -573,15 +588,15 @@ object CommutativeGrammar {
         ".s", ".ses", ".vol", ".volume", ".zil" -> CommandDomain.VOLUME
         ".p", ".muzik", ".player" -> CommandDomain.MEDIA
         ".cam", ".kamera", ".rec", ".seskayit", ".videocek", ".onkamera", ".selfie" -> CommandDomain.CAMERA
-        ".b", ".baglanti", ".net", ".ayar", ".ayarlar", ".settings" -> CommandDomain.CONNECTIVITY
+        ".b", ".baglanti", ".ayar", ".ayarlar", ".settings" -> CommandDomain.CONNECTIVITY
         ".u", ".uyg", ".uygulama", ".app", ".apps", ".open" -> CommandDomain.APPS
         ".z", ".zaman", ".time", ".alarm", ".alarmlar", ".alarms", ".sayac", ".timer", ".sayaclar", ".timers", ".kronometre", ".stopwatch", ".takvim", ".cal", ".etkinlik", ".ajanda", ".agenda" -> CommandDomain.TIME
         ".g", ".git", ".web", ".go", ".ddg", ".harita", ".map", ".yol", ".nav", ".yt", ".youtube", ".cevir", ".translate", ".tr", ".en", ".wiki", ".gh", ".github", ".rd", ".reddit", ".sp", ".spotify", ".imdb", ".sozluk", ".tdk", ".dict", ".haber", ".news" -> CommandDomain.WEB
         ".n", ".not", ".note", ".notlar", ".notes" -> CommandDomain.NOTES
-        ".pano", ".clip", ".clipboard" -> CommandDomain.CLIPBOARD
+        ".pano", ".panolar", ".clip", ".clipboard", ".sablon", ".sablonlar", ".snippet", ".snippets" -> CommandDomain.CLIPBOARD
         ".qr", ".karekod" -> CommandDomain.QR
         ".i", ".intent", ".act" -> CommandDomain.INTENT
-        ".k", ".sys", ".sistem", ".cmd", ".makro", ".macro", ".durum", ".status", ".disa", ".export", ".ice", ".import", ".baslatici", ".launcher", ".izin", ".izinler", ".perm", ".perms", ".permissions", ".kural", ".kurallar", ".rule", ".rules", ".gecmis", ".history", ".yenile", ".refresh", ".reload", ".yardim", ".help", ".?" -> CommandDomain.SYSTEM
+        ".k", ".sys", ".sistem", ".cmd", ".makro", ".macro", ".durum", ".status", ".disa", ".export", ".ice", ".import", ".baslatici", ".launcher", ".izin", ".izinler", ".perm", ".perms", ".permissions", ".kural", ".kurallar", ".rule", ".rules", ".gecmis", ".history", ".yenile", ".refresh", ".reload", ".yardim", ".help", ".?", ".net", ".ag", ".ip", ".ping", ".alan", ".space", ".spaces", ".ciz", ".sketch", ".tahta" -> CommandDomain.SYSTEM
         else -> null
     }
 
@@ -599,6 +614,7 @@ object CommutativeGrammar {
         ".doc", ".belge" -> FileFilterFacet.DOCUMENT
         ".code", ".kod", ".metin" -> FileFilterFacet.CODE
         ".zip", ".arsiv" -> FileFilterFacet.ARCHIVE
+        ".dup", ".yinelenen", ".kopyadosya" -> FileFilterFacet.DUPLICATES
         else -> null
     }
 
@@ -811,6 +827,13 @@ object CommutativeGrammar {
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST
         ".yardim", ".help", ".?" -> PipeActionFacet.HELP
+        ".zipla", ".pack" -> PipeActionFacet.ZIP_CREATE
+        ".net", ".ag", ".ip" -> PipeActionFacet.NETWORK_INFO
+        ".ping" -> PipeActionFacet.PING
+        ".apk" -> if (currentDomain != CommandDomain.FILES) PipeActionFacet.APK_EXPORT else null
+        ".alan", ".space", ".spaces" -> PipeActionFacet.WORKSPACES
+        ".ciz", ".sketch", ".tahta" -> PipeActionFacet.QUICK_SKETCH
+        ".sablon", ".sablonlar", ".snippet", ".snippets" -> PipeActionFacet.SNIPPETS
         ".m", ".mesaj" -> if (currentDomain != CommandDomain.SMS) PipeActionFacet.PIPE_SMS else null
         ".w", ".wp" -> if (currentDomain != CommandDomain.WHATSAPP) PipeActionFacet.PIPE_WHATSAPP else null
         ".tg", ".telegram" -> if (currentDomain != CommandDomain.TELEGRAM) PipeActionFacet.PIPE_TELEGRAM else null
@@ -854,6 +877,13 @@ object CommutativeGrammar {
         ".ekle", ".add" -> PipeActionFacet.SHORTCUT_ADD
         ".liste", ".list" -> PipeActionFacet.LIST
         ".yardim", ".help", ".?" -> PipeActionFacet.HELP
+        ".zipla", ".pack" -> PipeActionFacet.ZIP_CREATE
+        ".net", ".ag", ".ip" -> PipeActionFacet.NETWORK_INFO
+        ".ping" -> PipeActionFacet.PING
+        ".apk" -> PipeActionFacet.APK_EXPORT
+        ".alan", ".space", ".spaces" -> PipeActionFacet.WORKSPACES
+        ".ciz", ".sketch", ".tahta" -> PipeActionFacet.QUICK_SKETCH
+        ".sablon", ".sablonlar", ".snippet", ".snippets" -> PipeActionFacet.SNIPPETS
         else -> null
     }
 }

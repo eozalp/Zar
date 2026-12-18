@@ -22,10 +22,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Settings
@@ -76,12 +79,17 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 fun HomeLongPressMenuSheet(
     hasWidgets: Boolean,
     isWidgetEditMode: Boolean,
+    workspacesEnabled: Boolean = true,
+    activeSpaceName: String = "Ev",
     onDismiss: () -> Unit,
     onAddWidget: () -> Unit,
     onToggleWidgetEditMode: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenGestures: () -> Unit,
     onOpenStorageMount: () -> Unit,
+    onOpenAppDrawer: () -> Unit,
+    onOpenQuickSketch: () -> Unit = {},
+    onCycleWorkspace: () -> Unit = {},
     onOpenStudio: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -101,10 +109,33 @@ fun HomeLongPressMenuSheet(
             )
             Spacer(Modifier.height(4.dp))
 
+            if (workspacesEnabled) {
+                MenuActionCard(
+                    icon = Icons.Default.Layers,
+                    title = "Çalışma Alanı: $activeSpaceName",
+                    subtitle = "Ev / İş / Odak arasında dokunarak anında geç (.alan)",
+                    tag = "home_menu_workspace",
+                    onClick = { onDismiss(); onCycleWorkspace() }
+                )
+            }
+            MenuActionCard(
+                icon = Icons.Default.Brush,
+                title = "Karalama Tahtası (.çiz)",
+                subtitle = "Hızlı çizim yap, PNG kaydet veya tek tıkla paylaş",
+                tag = "home_menu_quick_sketch",
+                onClick = { onDismiss(); onOpenQuickSketch() }
+            )
+            MenuActionCard(
+                icon = Icons.Default.Apps,
+                title = "A–Z Uygulama Çekmecesi",
+                subtitle = "Tüm uygulamalar ve sağ kenar alfabe kaydırıcısı",
+                tag = "home_menu_app_drawer",
+                onClick = { onDismiss(); onOpenAppDrawer() }
+            )
             MenuActionCard(
                 icon = Icons.Default.Settings,
-                title = "Komut Stüdyosu & İzinler",
-                subtitle = "Makrolar, gramer kuralları ve izin denetimi",
+                title = "Komut Stüdyosu & Tercihler",
+                subtitle = "Görünüm, arama, makrolar, gramer ve izin denetimi",
                 tag = "home_menu_studio",
                 onClick = { onDismiss(); onOpenStudio() }
             )
@@ -268,6 +299,11 @@ fun GestureActionPickerSheet(
                                             onValueChange = { customCmd = it },
                                             labelText = "Zar komutu (ör. .d.new.pdf veya .f.on)",
                                             singleLine = true,
+                                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                                                autoCorrectEnabled = false,
+                                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri
+                                            ),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                         Button(
