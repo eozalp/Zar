@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -32,10 +33,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +77,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.delay
 import java.util.Calendar
@@ -805,4 +811,47 @@ fun ContextualScreenRimOverlay(
         }
     }
 }
+
+/**
+ * Tactile Mechanical CLI Keycap Badge (e.g. "↵", "⇥"):
+ * Pure static composition with top-lit 0.75dp rim & tabular mono glyph — zero animations,
+ * zero idle GPU/CPU cost, giving CLI keyboard precision with Apple/Dieter Rams restraint.
+ */
+@Composable
+fun PhysicalKeycapBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+    accentColor: Color? = null
+) {
+    val visualStyle = LocalZarVisualStyle.current
+    val fg = accentColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val bg = if (accentColor != null) {
+        accentColor.copy(alpha = if (visualStyle.isDark) 0.16f else 0.10f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (visualStyle.isDark) 0.85f else 0.90f)
+    }
+    val borderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (visualStyle.isDark) 0.24f else 0.82f),
+            (accentColor ?: MaterialTheme.colorScheme.outlineVariant).copy(alpha = if (visualStyle.isDark) 0.35f else 0.45f)
+        )
+    )
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bg,
+        border = BorderStroke(0.75.dp, borderBrush),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
 

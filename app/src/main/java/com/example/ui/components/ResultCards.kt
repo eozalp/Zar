@@ -345,6 +345,12 @@ fun UniversalMatchRow(
                             }
                         }
                     }
+                    if (isSelected) {
+                        PhysicalKeycapBadge(
+                            label = "↵",
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 is UniversalMatch.ContactMatch -> {
@@ -379,8 +385,8 @@ fun UniversalMatchRow(
                                 Icon(
                                     imageVector = quickActionIcon(qa.iconKey),
                                     contentDescription = qa.label,
-                                    tint = if (qaIdx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = if (qaIdx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -421,6 +427,13 @@ fun UniversalMatchRow(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (isSelected) {
+                        Spacer(Modifier.width(8.dp))
+                        PhysicalKeycapBadge(
+                            label = "↵",
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 is UniversalMatch.ShortcutMatch -> {
@@ -442,8 +455,16 @@ fun UniversalMatchRow(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (isSelected) {
+                        Spacer(Modifier.width(8.dp))
+                        PhysicalKeycapBadge(
+                            label = "↵",
+                            accentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 is UniversalMatch.HardwareToggleMatch -> {

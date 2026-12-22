@@ -580,6 +580,9 @@ fun LauncherHomeScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isExpanded = maxWidth >= 820.dp
                 val imeAndNavModifier = Modifier.windowInsetsPadding(imeInsets.union(navBarInsets))
+                val hasLiveTopIsland = (state.preferences.dynamicStatusPillEnabled || state.backgroundMedia.isActive) &&
+                    !state.isIslandReachedDown &&
+                    (state.backgroundMedia.isActive || isTorchLiveOn || state.wifiSession.isRunning || floatingStatusBanner != null)
 
                 if (isExpanded) {
                     Row(
@@ -632,6 +635,7 @@ fun LauncherHomeScreen(
                                 isZeroState = isZeroState,
                                 isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
                                 showWidgetsInline = false,
+                                hasLiveTopIsland = hasLiveTopIsland,
                                 imeInsets = imeInsets,
                                 navBarInsets = navBarInsets,
                                 onOpenKeyboard = openKeyboard,
@@ -694,6 +698,7 @@ fun LauncherHomeScreen(
                             isZeroState = isZeroState,
                             isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
                             showWidgetsInline = true,
+                            hasLiveTopIsland = hasLiveTopIsland,
                             imeInsets = imeInsets,
                             navBarInsets = navBarInsets,
                             onOpenKeyboard = openKeyboard,
@@ -1112,6 +1117,7 @@ private fun ActiveContentArea(
     isZeroState: Boolean,
     isDarkWallpaperBackdrop: Boolean,
     showWidgetsInline: Boolean,
+    hasLiveTopIsland: Boolean,
     imeInsets: WindowInsets,
     navBarInsets: WindowInsets,
     onOpenKeyboard: () -> Unit,
@@ -1280,6 +1286,14 @@ private fun ActiveContentArea(
             if (widgets.isEmpty() || !showWidgetsInline) {
                 Spacer(Modifier.weight(1f))
             } else {
+                val widgetTopClearance by animateDpAsState(
+                    targetValue = if (hasLiveTopIsland) 82.dp else 18.dp,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    ),
+                    label = "island_widget_top_clearance"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1299,7 +1313,7 @@ private fun ActiveContentArea(
                             }
                         }
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 18.dp, bottom = 10.dp),
+                        .padding(top = widgetTopClearance, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1463,7 +1477,7 @@ private fun ActiveContentArea(
         }
     }
 
-    val sheetAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.86f)
+    val sheetAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.92f)
     val sheetBorder = visualStyle.glassSpecularBorder()
         ?: if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -1602,7 +1616,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
@@ -1691,7 +1705,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
@@ -1757,7 +1771,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)

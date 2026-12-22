@@ -1,19 +1,13 @@
 package com.example.ui.components
 
-import android.os.PowerManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -92,28 +86,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -136,9 +119,6 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.LocalZarVisualStyle
 import com.example.ui.theme.ZarSemanticColors
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 private data class QuickDotItem(
     val token: String,
@@ -281,60 +261,18 @@ fun CommandCapsuleBar(
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "capsule_aura_secondary"
     )
-    val capsuleContext = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var isResumed by remember {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-    }
-    var isPowerSaveMode by remember(capsuleContext) {
-        mutableStateOf(
-            capsuleContext.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        )
-    }
-    DisposableEffect(lifecycleOwner, capsuleContext) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    isResumed = true
-                    isPowerSaveMode = capsuleContext
-                        .getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-                }
-                Lifecycle.Event.ON_PAUSE -> isResumed = false
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val showLiveAura = capsuleAuraEnabled && isFocused && liveText.isNotEmpty() && isResumed && !isPowerSaveMode
-    val animatedFocusBrush: Brush = if (showLiveAura) {
-        val infiniteTransition = rememberInfiniteTransition(label = "capsule_aura_spin")
-        val phase by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "capsule_aura_phase"
-        )
-        val cx = 420f
-        val cy = 70f
-        val rx = 380f
-        val ry = 90f
-        Brush.linearGradient(
-            colors = listOf(
-                auraPrimary.copy(alpha = 0.60f),
-                auraSecondary.copy(alpha = 0.32f),
-                zarColors.focusRingEnd.copy(alpha = 0.44f),
-                auraPrimary.copy(alpha = 0.60f)
-            ),
-            start = Offset(cx + cos(phase) * rx, cy + sin(phase) * ry),
-            end = Offset(cx - cos(phase) * rx, cy - sin(phase) * ry)
-        )
-    } else {
-        remember(auraPrimary, auraSecondary, zarColors) {
+    // Zero-idle-battery crystal hairline rim: smoothly morphs hue on state changes, 0 FPS at idle!
+    val animatedFocusBrush: Brush = remember(auraPrimary, auraSecondary, zarColors, visualStyle.isDark, capsuleAuraEnabled) {
+        if (capsuleAuraEnabled) {
+            Brush.linearGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = if (visualStyle.isDark) 0.34f else 0.78f),
+                    0.28f to auraPrimary.copy(alpha = if (visualStyle.isDark) 0.72f else 0.62f),
+                    0.72f to auraSecondary.copy(alpha = if (visualStyle.isDark) 0.45f else 0.38f),
+                    1.0f to zarColors.focusRingEnd.copy(alpha = if (visualStyle.isDark) 0.55f else 0.44f)
+                )
+            )
+        } else {
             Brush.horizontalGradient(
                 listOf(
                     auraPrimary.copy(alpha = 0.52f),
@@ -365,7 +303,7 @@ fun CommandCapsuleBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // 1. Live Morphing Token Pills (Lego-style removable command facets when composing .tokens)
@@ -385,9 +323,11 @@ fun CommandCapsuleBar(
             exit = fadeOut(tween(120))
         ) {
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.testTag("live_token_pills_strip")
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live_token_pills_strip")
             ) {
                 items(
                     items = composedDotTokens,
@@ -399,14 +339,14 @@ fun CommandCapsuleBar(
                         TokenPillRole.MODIFIER -> zarColors.modifierToken
                     }
                     val pillBirthScale = remember {
-                        Animatable(if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) 0.62f else 1f)
+                        Animatable(if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) 0.68f else 1f)
                     }
                     LaunchedEffect(pill.startIndex, pill.raw) {
                         if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) {
                             pillBirthScale.animateTo(
                                 targetValue = 1f,
                                 animationSpec = spring(
-                                    dampingRatio = 0.76f,
+                                    dampingRatio = 0.78f,
                                     stiffness = Spring.StiffnessHigh
                                 )
                             )
@@ -425,10 +365,12 @@ fun CommandCapsuleBar(
                         },
                         interactionSource = pillInteraction,
                         shape = CircleShape,
-                        color = accent.copy(alpha = if (visualStyle.isDark) 0.22f else 0.13f),
-                        border = androidx.compose.foundation.BorderStroke(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.97f, glassAlpha = 0.92f)
+                        ),
+                        border = BorderStroke(
                             width = 1.dp,
-                            color = accent.copy(alpha = 0.42f)
+                            color = accent.copy(alpha = if (visualStyle.isDark) 0.62f else 0.50f)
                         ),
                         modifier = Modifier
                             .animateItem(
@@ -443,14 +385,25 @@ fun CommandCapsuleBar(
                                 scaleY = s
                                 alpha = s.coerceIn(0f, 1f)
                             }
-                            .tactilePressScale(interactionSource = pillInteraction, pressedScale = 0.91f)
+                            .glassGlossSheen(
+                                cornerRadius = 20.dp,
+                                intensity = 0.85f,
+                                accentTint = accent
+                            )
+                            .tactilePressScale(interactionSource = pillInteraction, pressedScale = 0.92f)
                             .testTag("live_token_pill_${pill.raw}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
                             Text(
                                 text = pill.raw,
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -462,7 +415,7 @@ fun CommandCapsuleBar(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "${pill.raw} kaldır",
-                                tint = accent.copy(alpha = 0.78f),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -471,7 +424,7 @@ fun CommandCapsuleBar(
             }
         }
 
-        // 1b. Whisper-quiet single-line Intent Mirror (ONLY when 2+ facets are composed)
+        // 1b. Frosted Precision Instrument Intent Badge (100% legible over any dark/textured wallpaper)
         AnimatedVisibility(
             visible = prediction.intentBadges.size >= 2,
             enter = springEnter,
@@ -480,16 +433,40 @@ fun CommandCapsuleBar(
             val summary = remember(prediction.intentBadges) {
                 prediction.intentBadges.joinToString("  ·  ") { it.label }
             }
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(horizontal = 14.dp)
-                    .testTag("live_intent_mirror")
-            )
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                        alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.90f)
+                    ),
+                    border = visualStyle.glassSpecularBorder()
+                        ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f)),
+                    modifier = Modifier
+                        .glassGlossSheen(cornerRadius = 16.dp, intensity = 0.70f, accentTint = auraPrimary)
+                        .testTag("live_intent_mirror")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(auraPrimary)
+                        )
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
 
         // 2a-0. Dot-Hold Command Fan (long-pressing the capsule leading icon opens 1-tap ergonomic fan)
@@ -503,8 +480,10 @@ fun CommandCapsuleBar(
         ) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.testTag("dot_hold_command_fan")
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dot_hold_command_fan")
             ) {
                 item(key = "fan_files") {
                     CommandFanChip(
@@ -582,8 +561,10 @@ fun CommandCapsuleBar(
         ) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.testTag("dot_quick_domain_strip")
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dot_quick_domain_strip")
             ) {
                 items(QUICK_DOT_ITEMS, key = { it.token }) { item ->
                     Surface(
@@ -642,14 +623,16 @@ fun CommandCapsuleBar(
         ) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.testTag("proactive_token_ribbon")
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("proactive_token_ribbon")
             ) {
                 items(prediction.nextTokenChips, key = { "${it.insertText}_${it.displayLabel}" }) { chip ->
                     val containerColor = if (chip.isPipe) {
                         zarColors.pipeChipContainer
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainer
+                        MaterialTheme.colorScheme.surfaceContainerLowest
                     }
                     val labelColor = if (chip.isPipe) {
                         zarColors.pipeChipContent
@@ -663,9 +646,13 @@ fun CommandCapsuleBar(
                             activateInput()
                         },
                         shape = CircleShape,
-                        color = containerColor.copy(alpha = visualStyle.pillAlpha()),
+                        color = containerColor.copy(
+                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.91f)
+                        ),
                         border = visualStyle.glassSpecularBorder(),
-                        modifier = Modifier.testTag("token_chip_${chip.displayLabel}")
+                        modifier = Modifier
+                            .glassGlossSheen(cornerRadius = 20.dp, intensity = 0.78f)
+                            .testTag("token_chip_${chip.displayLabel}")
                     ) {
                         Text(
                             text = chip.displayLabel,
@@ -758,6 +745,7 @@ fun CommandCapsuleBar(
             shadowElevation = if (isTranslucentGlass) 0.dp else targetShadow,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 16.dp)
                 .graphicsLayer {
                     scaleX = capsulePulseScale
                     scaleY = capsulePulseScale
@@ -1120,23 +1108,7 @@ fun CommandCapsuleBar(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 11.dp)
-                                    .clipToBounds()
-                                    .drawWithContent {
-                                        drawContent()
-                                        if (!isMultiLineCandidate && liveText.isNotEmpty() && size.width > 48f) {
-                                            val fadeWidthPx = 22.dp.toPx().coerceAtMost(size.width * 0.25f)
-                                            val startFrac = ((size.width - fadeWidthPx) / size.width).coerceIn(0f, 1f)
-                                            drawRect(
-                                                brush = Brush.horizontalGradient(
-                                                    colorStops = arrayOf(
-                                                        0f to Color.Transparent,
-                                                        startFrac to Color.Transparent,
-                                                        1f to capsuleSurfaceColor.copy(alpha = 0.96f)
-                                                    )
-                                                )
-                                            )
-                                        }
-                                    },
+                                    .clipToBounds(),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 if (liveText.isEmpty()) {

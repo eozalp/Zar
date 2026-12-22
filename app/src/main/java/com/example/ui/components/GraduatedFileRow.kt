@@ -272,7 +272,7 @@ fun GraduatedFileRow(
                     Icon(
                         imageVector = quickActionIcon(qa.iconKey),
                         contentDescription = qa.label,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -480,7 +480,7 @@ private fun GraduatedSwipeContainer(
 
         // Foreground Content Row + Inline Small-Icon Danger Permission
         val visualStyle = LocalZarVisualStyle.current
-        val rowAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.84f)
+        val rowAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.91f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -494,7 +494,7 @@ private fun GraduatedSwipeContainer(
                 )
                 .glassGlossSheen(
                     cornerRadius = 18.dp,
-                    intensity = if (isSelected) 0.95f else 0.72f
+                    intensity = if (isSelected) 0.85f else 0.58f
                 )
                 .pointerInput(itemKey, pendingDangerConfirm) {
                     if (pendingDangerConfirm) return@pointerInput

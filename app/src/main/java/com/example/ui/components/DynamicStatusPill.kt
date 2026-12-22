@@ -534,11 +534,14 @@ private fun BackgroundMediaIslandCapsule(
     val speedLabel = "${if (media.playbackSpeed == media.playbackSpeed.toInt().toFloat()) media.playbackSpeed.toInt() else media.playbackSpeed}×"
 
     val islandRadius = if (expanded) 26.dp else 28.dp
+    val islandAlpha = if (expanded) {
+        visualStyle.surfaceAlpha(defaultAlpha = 0.99f, glassAlpha = 0.97f)
+    } else {
+        visualStyle.surfaceAlpha(defaultAlpha = 0.99f, glassAlpha = 0.94f)
+    }
     Surface(
         shape = RoundedCornerShape(islandRadius),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(
-            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.97f, glassAlpha = 0.90f)
-        ),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = islandAlpha),
         border = visualStyle.glassSpecularBorder()
             ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         shadowElevation = 6.dp,
@@ -604,7 +607,7 @@ private fun BackgroundMediaIslandCapsule(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 8.dp)
+                        .padding(start = 12.dp, end = 18.dp, top = 2.dp)
                         .height(2.5.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
@@ -666,21 +669,29 @@ private fun BackgroundMediaIslandCapsule(
                         }
                     }
 
-                    Surface(
-                        onClick = onCycleSpeed,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onCycleSpeed)
                             .testTag("bg_media_speed_btn")
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                            )
+                        ) {
                             Text(
                                 text = speedLabel,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }

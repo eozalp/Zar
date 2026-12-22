@@ -5,14 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.PowerManager
 import android.view.ViewGroup
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -631,41 +624,7 @@ private fun BuiltInClockWidgetView(
     }
 
     val visualStyle = LocalZarVisualStyle.current
-    var isClockResumed by remember {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-    }
-    var isPowerSave by remember(context) {
-        mutableStateOf(context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true)
-    }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    isClockResumed = true
-                    isPowerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-                }
-                Lifecycle.Event.ON_PAUSE -> isClockResumed = false
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     val flowingClockActive = visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled
-    val colonAlpha = if (flowingClockActive && isClockResumed && !isPowerSave) {
-        val transition = rememberInfiniteTransition(label = "clock_colon_breathe")
-        val anim by transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 0.36f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "clock_colon_alpha"
-        )
-        anim
-    } else 1f
 
     val clockStyle = MaterialTheme.typography.displayLarge.copy(
         fontSize = clockFontSize,
@@ -721,9 +680,8 @@ private fun BuiltInClockWidgetView(
                         Text(
                             text = ":",
                             style = clockStyle,
-                            color = primaryColor,
-                            maxLines = 1,
-                            modifier = Modifier.graphicsLayer { alpha = colonAlpha }
+                            color = primaryColor.copy(alpha = 0.78f),
+                            maxLines = 1
                         )
                     }
                 }
