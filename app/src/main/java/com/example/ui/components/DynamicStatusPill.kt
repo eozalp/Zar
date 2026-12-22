@@ -236,6 +236,7 @@ fun DynamicStatusPill(
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .glassGlossSheen(cornerRadius = 24.dp, intensity = 1.0f, accentTint = MaterialTheme.colorScheme.tertiary)
                                     .semantics { contentDescription = "Fener açık, kapatmak için dokunun" }
                                     .testTag("living_island_split_torch")
                             ) {
@@ -261,11 +262,12 @@ fun DynamicStatusPill(
                                 color = zarColors.successContainer.copy(
                                     alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
                                 ),
-                                border = visualStyle.glassSpecularBorder()
+                                border = visualStyle.glassSpecularBorder(zarColors.success)
                                     ?: BorderStroke(1.dp, zarColors.success.copy(alpha = 0.5f)),
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .glassGlossSheen(cornerRadius = 24.dp, intensity = 1.0f, accentTint = zarColors.success)
                                     .semantics { contentDescription = "Wi-Fi paylaşım aktif" }
                                     .testTag("living_island_split_wifi")
                             ) {
@@ -531,26 +533,30 @@ private fun BackgroundMediaIslandCapsule(
     val title = media.file?.name?.substringBeforeLast('.') ?: "Medya"
     val speedLabel = "${if (media.playbackSpeed == media.playbackSpeed.toInt().toFloat()) media.playbackSpeed.toInt() else media.playbackSpeed}×"
 
+    val islandRadius = if (expanded) 26.dp else 28.dp
     Surface(
-        shape = RoundedCornerShape(if (expanded) 26.dp else 28.dp),
+        shape = RoundedCornerShape(islandRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(
             alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.97f, glassAlpha = 0.90f)
         ),
         border = visualStyle.glassSpecularBorder()
             ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        shadowElevation = 8.dp,
+        shadowElevation = 6.dp,
         modifier = Modifier
             .widthIn(min = 210.dp, max = 356.dp)
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-            .touchSpecularGlint(cornerRadius = if (expanded) 26.dp else 28.dp)
-            .frostedMicroGrain(cornerRadius = if (expanded) 26.dp else 28.dp)
+            .glassGlossSheen(cornerRadius = islandRadius, intensity = 1.05f)
+            .touchSpecularGlint(cornerRadius = islandRadius)
+            .frostedMicroGrain(cornerRadius = islandRadius)
             .testTag("living_island_bg_media")
     ) {
+        Box(
+            modifier = Modifier.animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessHigh
+                )
+            )
+        ) {
         if (!expanded) {
             // Compact morphic pill with 1-tap expand + organic audio wave + direct play/pause + progress hairline
             Column(
@@ -781,6 +787,7 @@ private fun BackgroundMediaIslandCapsule(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -115,11 +115,13 @@ import com.example.ui.components.FocusParkingNode
 import com.example.ui.components.PermissionCapabilityRow
 import com.example.ui.components.StudioLivePreviewCard
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.components.glassGlossSheen
 import com.example.ui.components.isSoftKeyboardOpen
 import com.example.ui.components.rememberDismissImeOnScrollConnection
 import com.example.ui.components.rememberZarSmartKeyboardController
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
+import com.example.ui.theme.LocalZarVisualStyle
 import com.example.ui.theme.ZarThemeMode
 
 private enum class StudioWorkshopTab(val label: String) {
@@ -1619,11 +1621,15 @@ private fun StudioCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val visualStyle = LocalZarVisualStyle.current
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        border = visualStyle.glassSpecularBorder()
+            ?: BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassGlossSheen(cornerRadius = 22.dp, intensity = 0.85f)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -1641,14 +1647,17 @@ private fun StudioSegmentedTabBar(
     val tabs = StudioWorkshopTab.entries
     val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
     val haptics = LocalHapticFeedback.current
+    val visualStyle = LocalZarVisualStyle.current
 
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        border = visualStyle.glassSpecularBorder()
+            ?: BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
+            .glassGlossSheen(cornerRadius = 26.dp, intensity = 0.65f)
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -1660,7 +1669,7 @@ private fun StudioSegmentedTabBar(
                 targetValue = slotWidth * selectedIndex,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    stiffness = Spring.StiffnessHigh
                 ),
                 label = "studio_liquid_tab_offset"
             )

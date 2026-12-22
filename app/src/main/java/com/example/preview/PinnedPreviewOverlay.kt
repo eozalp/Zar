@@ -80,6 +80,7 @@ import coil.request.ImageRequest
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
 import com.example.ui.components.frostedMicroGrain
+import com.example.ui.components.glassGlossSheen
 import com.example.ui.components.rememberZarHaptics
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
@@ -187,6 +188,7 @@ fun PinnedPreviewOverlay(
                 modifier = Modifier
                     .align(if (isLeft) Alignment.TopStart else Alignment.TopEnd)
                     .offset { IntOffset(0, tabY.roundToInt()) }
+                    .glassGlossSheen(cornerRadius = 18.dp, intensity = 1.0f)
                     .frostedMicroGrain(cornerRadius = 18.dp)
                     .pointerInput(isLeft) {
                         detectDragGestures(
@@ -308,6 +310,7 @@ fun PinnedPreviewOverlay(
                 shadowElevation = if (isDraggingPip) 14.dp else 10.dp,
                 modifier = Modifier
                     .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
+                    .glassGlossSheen(cornerRadius = 22.dp, intensity = 1.0f)
                     .frostedMicroGrain(cornerRadius = 22.dp)
                     .width(targetWidth)
                     .height(targetHeight)

@@ -50,37 +50,45 @@ data class ZarVisualStyle(
     }
 
     /**
-     * Subtle 1dp luminous top-edge specular rim for frosted glass cards and capsules.
-     * Gently blends the dominant wallpaper chromatic accent when available.
+     * Luminous 1dp top-lit crystal glass rim for cards, pills, and capsules.
+     * Adapts across dark/light themes and solid/wallpaper backdrops, softly infusing
+     * the dominant wallpaper or semantic accent when available.
      */
-    fun glassSpecularBorder(): BorderStroke? {
-        if (!translucentSurfaces || !frostedGlassBlurEnabled) return null
+    fun glassSpecularBorder(accentTint: Color? = null): BorderStroke? {
+        if (!translucentSurfaces && !eyecandyEnabled) return null
         val topAlpha = when {
-            isWallpaperBackdrop && isDark -> 0.36f
-            isWallpaperBackdrop -> 0.54f
-            isDark -> 0.20f
-            else -> 0.30f
+            isWallpaperBackdrop && isDark -> 0.42f
+            isWallpaperBackdrop -> 0.68f
+            isDark -> 0.24f
+            else -> 0.78f
         }
-        val bottomAlpha = if (isDark) 0.05f else 0.07f
-        val accent = wallpaperAccentTint
-        val topColor = if (accent != null && isWallpaperBackdrop) {
+        val midAlpha = when {
+            isWallpaperBackdrop && isDark -> 0.14f
+            isWallpaperBackdrop -> 0.22f
+            isDark -> 0.08f
+            else -> 0.16f
+        }
+        val bottomAlpha = if (isDark) 0.10f else 0.11f
+        val accent = accentTint ?: wallpaperAccentTint
+        val topColor = if (accent != null && (isWallpaperBackdrop || accentTint != null)) {
             Color(
-                red = (Color.White.red * 0.65f + accent.red * 0.35f).coerceIn(0f, 1f),
-                green = (Color.White.green * 0.65f + accent.green * 0.35f).coerceIn(0f, 1f),
-                blue = (Color.White.blue * 0.65f + accent.blue * 0.35f).coerceIn(0f, 1f),
+                red = (Color.White.red * 0.72f + accent.red * 0.28f).coerceIn(0f, 1f),
+                green = (Color.White.green * 0.72f + accent.green * 0.28f).coerceIn(0f, 1f),
+                blue = (Color.White.blue * 0.72f + accent.blue * 0.28f).coerceIn(0f, 1f),
                 alpha = topAlpha
             )
         } else {
             Color.White.copy(alpha = topAlpha)
         }
-        val rimTint = accent ?: if (isDark || isWallpaperBackdrop) Color.White else Color.Black
+        val midColor = if (isDark) Color.White.copy(alpha = midAlpha) else Color(0xFF94A3B8).copy(alpha = midAlpha)
+        val bottomColor = if (isDark) Color.Black.copy(alpha = bottomAlpha) else Color(0xFF64748B).copy(alpha = bottomAlpha)
         return BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
-                colors = listOf(
-                    topColor,
-                    rimTint.copy(alpha = bottomAlpha),
-                    Color.Transparent
+                colorStops = arrayOf(
+                    0.0f to topColor,
+                    0.42f to midColor,
+                    1.0f to bottomColor
                 )
             )
         )

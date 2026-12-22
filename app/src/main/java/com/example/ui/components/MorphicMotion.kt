@@ -92,8 +92,8 @@ fun Modifier.tactilePressScale(
     val scale by animateFloatAsState(
         targetValue = if (enabled && isPressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessHigh
         ),
         label = "tactile_press_scale"
     )
@@ -429,9 +429,101 @@ fun Modifier.executeShockwave(
 }
 
 /**
- * Staggered Cascade Reveal for Search Result Lists:
- * Softly cascades the top 8 visible rows into place with 16ms staggered micro-springs on list change,
- * running purely via GPU graphicsLayer.
+ * Optical Liquid Glass Gloss Sheen:
+ * Adds subtle multi-layer specular sheen (top glass dome highlight, diagonal gloss sweep,
+ * and crisp inner specular top-lip) to any rounded Surface/Box.
+ * Pure static draw-pass — zero offscreen layers, zero allocations, zero idle battery cost.
+ */
+fun Modifier.glassGlossSheen(
+    cornerRadius: Dp = 24.dp,
+    intensity: Float = 1f,
+    accentTint: Color? = null,
+    enabled: Boolean = true
+): Modifier = composed {
+    val style = LocalZarVisualStyle.current
+    if (!enabled || !style.eyecandyEnabled) return@composed this
+    val k = intensity.coerceIn(0.25f, 1.5f)
+    val isDark = style.isDark
+    val resolvedAccent = accentTint ?: style.wallpaperAccentTint
+
+    this.drawWithContent {
+        drawContent()
+        if (size.width <= 0f || size.height <= 0f) return@drawWithContent
+        val cr = cornerRadius.toPx().coerceAtMost(size.minDimension * 0.5f)
+        val corner = CornerRadius(cr, cr)
+
+        // 1. Soft upper glass cushion reflection (gives sculpted curved-acrylic depth)
+        val topSheenAlpha = (if (isDark) 0.11f else 0.34f) * k
+        val midSheenAlpha = (if (isDark) 0.025f else 0.06f) * k
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = topSheenAlpha),
+                    0.34f to Color.White.copy(alpha = midSheenAlpha),
+                    0.56f to Color.Transparent
+                ),
+                startY = 0f,
+                endY = size.height
+            ),
+            cornerRadius = corner
+        )
+
+        // 2. Subtle angled specular gloss sweep from top-left toward center
+        val diagAlpha = (if (isDark) 0.075f else 0.20f) * k
+        val diagColor = if (resolvedAccent != null) {
+            Color(
+                red = (Color.White.red * 0.78f + resolvedAccent.red * 0.22f).coerceIn(0f, 1f),
+                green = (Color.White.green * 0.78f + resolvedAccent.green * 0.22f).coerceIn(0f, 1f),
+                blue = (Color.White.blue * 0.78f + resolvedAccent.blue * 0.22f).coerceIn(0f, 1f),
+                alpha = diagAlpha
+            )
+        } else {
+            Color.White.copy(alpha = diagAlpha)
+        }
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0.0f to diagColor,
+                    0.28f to Color.White.copy(alpha = diagAlpha * 0.35f),
+                    0.58f to Color.Transparent
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(size.width * 0.72f, size.height * 0.85f)
+            ),
+            cornerRadius = corner
+        )
+
+        // 3. Razor-crisp inner top-lip specular rim + subtle bottom glass thickness shade
+        val rimWidthPx = 0.85.dp.toPx()
+        val inset = rimWidthPx * 0.5f
+        val innerSize = Size(
+            width = (size.width - rimWidthPx).coerceAtLeast(0f),
+            height = (size.height - rimWidthPx).coerceAtLeast(0f)
+        )
+        val innerCorner = CornerRadius((cr - inset).coerceAtLeast(0f), (cr - inset).coerceAtLeast(0f))
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = (if (isDark) 0.30f else 0.72f) * k),
+                    0.38f to Color.Transparent,
+                    0.78f to Color.Transparent,
+                    1.0f to (if (isDark) Color.Black.copy(alpha = 0.24f * k) else Color(0xFF475569).copy(alpha = 0.08f * k))
+                ),
+                startY = 0f,
+                endY = size.height
+            ),
+            topLeft = Offset(inset, inset),
+            size = innerSize,
+            cornerRadius = innerCorner,
+            style = Stroke(width = rimWidthPx)
+        )
+    }
+}
+
+/**
+ * Zero-Lag Instant-Frame Micro-Settle for Search Result Lists:
+ * Rows are 100% visible (alpha = 1f) on frame 0 with ZERO stagger delay so typing speed
+ * is never blocked; only a crisp 3.dp high-stiffness micro-settle runs on GPU.
  */
 fun Modifier.cascadeRevealItem(
     index: Int,
@@ -439,29 +531,23 @@ fun Modifier.cascadeRevealItem(
     enabled: Boolean = true
 ): Modifier = composed {
     val style = LocalZarVisualStyle.current
-    if (!enabled || !style.eyecandyEnabled || !style.springAnimationsEnabled || index >= 8) {
+    if (!enabled || !style.eyecandyEnabled || !style.springAnimationsEnabled || index >= 6) {
         return@composed this
     }
     val progress = remember(revealKey) { Animatable(0f) }
     LaunchedEffect(revealKey) {
         progress.snapTo(0f)
-        val staggerMs = (index * 16L).coerceAtMost(112L)
-        if (staggerMs > 0L) delay(staggerMs)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
+                stiffness = Spring.StiffnessHigh
             )
         )
     }
     graphicsLayer {
         val p = progress.value
-        alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 10.dp.toPx()
-        val sc = 0.975f + 0.025f * p
-        scaleX = sc
-        scaleY = sc
+        translationY = (1f - p) * 3.dp.toPx()
     }
 }
 

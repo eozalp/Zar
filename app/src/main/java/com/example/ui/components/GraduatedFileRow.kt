@@ -492,6 +492,10 @@ private fun GraduatedSwipeContainer(
                         else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = rowAlpha)
                     }
                 )
+                .glassGlossSheen(
+                    cornerRadius = 18.dp,
+                    intensity = if (isSelected) 0.95f else 0.72f
+                )
                 .pointerInput(itemKey, pendingDangerConfirm) {
                     if (pendingDangerConfirm) return@pointerInput
                     detectHorizontalDragGestures(

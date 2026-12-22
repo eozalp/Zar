@@ -172,6 +172,7 @@ import com.example.ui.components.WifiShareLiveCard
 import com.example.ui.components.WorkspaceSwitcherCardView
 import com.example.ui.components.cascadeRevealItem
 import com.example.ui.components.frostedMicroGrain
+import com.example.ui.components.glassGlossSheen
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.components.fadingVerticalEdges
 import com.example.ui.components.isSoftKeyboardOpen
@@ -1471,7 +1472,7 @@ private fun ActiveContentArea(
         if (useSpring) {
             spring<androidx.compose.ui.unit.IntSize>(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
+                stiffness = Spring.StiffnessHigh
             )
         } else {
             snap()
@@ -1581,8 +1582,8 @@ private fun ActiveContentArea(
                 val animPillY by animateFloatAsState(
                     targetValue = selectedBounds?.first ?: 0f,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        dampingRatio = 0.86f,
+                        stiffness = Spring.StiffnessHigh
                     ),
                     label = "universal_sliding_pill_y"
                 )
@@ -1590,7 +1591,7 @@ private fun ActiveContentArea(
                     targetValue = selectedBounds?.second ?: 0f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        stiffness = Spring.StiffnessHigh
                     ),
                     label = "universal_sliding_pill_h"
                 )
@@ -1601,6 +1602,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
@@ -1612,20 +1614,26 @@ private fun ActiveContentArea(
                                     .fillMaxWidth()
                                     .offset { IntOffset(0, animPillY.roundToInt()) }
                                     .height(with(sheetDensity) { animPillH.toDp() })
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.18f else 0.10f),
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.34f else 0.44f)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.14f else 0.07f),
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.24f else 0.30f)
                                             )
                                         )
+                                    )
+                                    .glassGlossSheen(
+                                        cornerRadius = 18.dp,
+                                        intensity = 0.72f,
+                                        accentTint = MaterialTheme.colorScheme.primary
                                     )
                             )
                         }
                         Column(modifier = Modifier.fillMaxWidth()) {
                             orderedIndices.forEachIndexed { pos, idx ->
                                 val match = topMatches[idx]
+                                val nextIdx = orderedIndices.getOrNull(pos + 1)
                                 UniversalMatchRow(
                                     match = match,
                                     isSelected = idx == state.selectedIndex,
@@ -1658,9 +1666,9 @@ private fun ActiveContentArea(
                                         }
                                         .cascadeRevealItem(index = pos, revealKey = match.id)
                                 )
-                                if (pos < orderedIndices.lastIndex) {
+                                if (pos < orderedIndices.lastIndex && idx != state.selectedIndex && nextIdx != state.selectedIndex) {
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
@@ -1683,6 +1691,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
@@ -1728,8 +1737,8 @@ private fun ActiveContentArea(
                 val animContactY by animateFloatAsState(
                     targetValue = selContactBounds?.first ?: 0f,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        dampingRatio = 0.86f,
+                        stiffness = Spring.StiffnessHigh
                     ),
                     label = "contact_sliding_pill_y"
                 )
@@ -1737,7 +1746,7 @@ private fun ActiveContentArea(
                     targetValue = selContactBounds?.second ?: 0f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        stiffness = Spring.StiffnessHigh
                     ),
                     label = "contact_sliding_pill_h"
                 )
@@ -1748,6 +1757,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.92f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
@@ -1759,14 +1769,19 @@ private fun ActiveContentArea(
                                     .fillMaxWidth()
                                     .offset { IntOffset(0, animContactY.roundToInt()) }
                                     .height(with(sheetDensity) { animContactH.toDp() })
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.18f else 0.10f),
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.34f else 0.44f)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.14f else 0.07f),
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.24f else 0.30f)
                                             )
                                         )
+                                    )
+                                    .glassGlossSheen(
+                                        cornerRadius = 18.dp,
+                                        intensity = 0.72f,
+                                        accentTint = MaterialTheme.colorScheme.primary
                                     )
                             )
                         }

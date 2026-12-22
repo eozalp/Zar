@@ -109,6 +109,7 @@ import com.example.ui.InlineFeedbackCard
 import com.example.ui.UniversalMatch
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
+import com.example.ui.theme.LocalZarVisualStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -293,15 +294,15 @@ fun UniversalMatchRow(
                 .testTag("match_row_${match.id}")
         ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Magnetic #1 Focus Rail
+            // Sleek Magnetic #1 Focus Rail
             if (isSelected) {
                 Box(
                     modifier = Modifier
-                        .padding(end = 8.dp)
-                        .width(3.5.dp)
-                        .height(26.dp)
+                        .padding(end = 10.dp)
+                        .width(2.5.dp)
+                        .height(20.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
                 )
             }
             when (match) {
@@ -338,7 +339,7 @@ fun UniversalMatchRow(
                                 Icon(
                                     imageVector = quickActionIcon(qa.iconKey),
                                     contentDescription = qa.label,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1026,12 +1027,22 @@ fun CalculatorLiveCard(
     onCopy: () -> Unit,
     onQr: () -> Unit
 ) {
+    val visualStyle = LocalZarVisualStyle.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+            alpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.88f)
+        ),
+        border = visualStyle.glassSpecularBorder(MaterialTheme.colorScheme.primary),
+        tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .glassGlossSheen(
+                cornerRadius = 22.dp,
+                intensity = 0.95f,
+                accentTint = MaterialTheme.colorScheme.primary
+            )
+            .frostedMicroGrain(cornerRadius = 22.dp)
             .testTag("calculator_live_card")
     ) {
         Row(

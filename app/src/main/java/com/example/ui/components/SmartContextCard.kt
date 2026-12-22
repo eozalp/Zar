@@ -71,6 +71,7 @@ import com.example.grammar.SmartContextSuggestion
 import com.example.grammar.SmartEntityKind
 import com.example.grammar.SmartSuggestedAction
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalZarVisualStyle
 
 @Composable
 fun SmartContextCard(
@@ -90,14 +91,24 @@ fun SmartContextCard(
         SmartEntityKind.ANDROID_PACKAGE
     )
 
+    val visualStyle = LocalZarVisualStyle.current
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+            alpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.88f)
+        ),
+        border = visualStyle.glassSpecularBorder(MaterialTheme.colorScheme.primary)
+            ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+        tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
+        shadowElevation = if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
+            .glassGlossSheen(
+                cornerRadius = 24.dp,
+                intensity = 0.95f,
+                accentTint = MaterialTheme.colorScheme.primary
+            )
+            .frostedMicroGrain(cornerRadius = 24.dp)
             .testTag("smart_context_card_${suggestion.kind.name.lowercase()}")
     ) {
         Column(

@@ -96,9 +96,15 @@ fun BangLiveCard(
         color = MaterialTheme.colorScheme.primaryContainer.copy(
             alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.95f, glassAlpha = 0.88f)
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = visualStyle.glassSpecularBorder(MaterialTheme.colorScheme.primary)
+            ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
+            .glassGlossSheen(
+                cornerRadius = 22.dp,
+                intensity = 0.92f,
+                accentTint = MaterialTheme.colorScheme.primary
+            )
             .testTag("bang_live_card")
     ) {
         Row(
@@ -110,7 +116,8 @@ fun BangLiveCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.glassGlossSheen(cornerRadius = 12.dp, intensity = 0.85f)
             ) {
                 Text(
                     text = match.entry.trigger,
