@@ -30,6 +30,7 @@ data class ZarVisualStyle(
     val translucentSurfaces: Boolean = true,
     val frostedGlassBlurEnabled: Boolean = true,
     val springAnimationsEnabled: Boolean = true,
+    val eyecandyEnabled: Boolean = true,
     val isWallpaperBackdrop: Boolean = false,
     val isDark: Boolean = false,
     val wallpaperAccentTint: Color? = null
@@ -214,6 +215,7 @@ fun ZarTheme(
     translucentSurfaces: Boolean = true,
     frostedGlassBlurEnabled: Boolean = true,
     springAnimationsEnabled: Boolean = true,
+    eyecandyEnabled: Boolean = true,
     isWallpaperBackdrop: Boolean = false,
     wallpaperAccentTint: Color? = null,
     content: @Composable () -> Unit
@@ -252,6 +254,7 @@ fun ZarTheme(
         translucentSurfaces = translucentSurfaces,
         frostedGlassBlurEnabled = frostedGlassBlurEnabled,
         springAnimationsEnabled = springAnimationsEnabled,
+        eyecandyEnabled = eyecandyEnabled,
         isWallpaperBackdrop = isWallpaperBackdrop,
         isDark = isDark,
         wallpaperAccentTint = wallpaperAccentTint

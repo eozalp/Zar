@@ -5,7 +5,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
 import android.view.ViewGroup
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -50,13 +57,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -618,9 +630,74 @@ private fun BuiltInClockWidgetView(
         }
     }
 
+    val visualStyle = LocalZarVisualStyle.current
+    var isClockResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var isPowerSave by remember(context) {
+        mutableStateOf(context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true)
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isClockResumed = true
+                    isPowerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                }
+                Lifecycle.Event.ON_PAUSE -> isClockResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val flowingClockActive = visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled
+    val colonAlpha = if (flowingClockActive && isClockResumed && !isPowerSave) {
+        val transition = rememberInfiniteTransition(label = "clock_colon_breathe")
+        val anim by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.36f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "clock_colon_alpha"
+        )
+        anim
+    } else 1f
+
+    val clockStyle = MaterialTheme.typography.displayLarge.copy(
+        fontSize = clockFontSize,
+        lineHeight = (clockFontSize.value * 1.06f).sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = (-1.8).sp,
+        fontFeatureSettings = "tnum"
+    )
+    val timeParts = remember(timeText) { timeText.split(":") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(
+                if (visualStyle.eyecandyEnabled && onDarkWallpaper) {
+                    Modifier.drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.24f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(
+                                    x = if (config.alignment == ClockAlignment.START) size.width * 0.28f else size.width * 0.5f,
+                                    y = size.height * 0.48f
+                                ),
+                                radius = maxOf(size.width, size.height) * 0.62f
+                            )
+                        )
+                    }
+                } else Modifier
+            )
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -631,18 +708,34 @@ private fun BuiltInClockWidgetView(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = horizAlign
     ) {
-        Text(
-            text = timeText,
-            style = MaterialTheme.typography.displayLarge.copy(
-                fontSize = clockFontSize,
-                lineHeight = (clockFontSize.value * 1.06f).sp,
-                fontWeight = FontWeight.Normal,
-                letterSpacing = (-1.8).sp,
-                fontFeatureSettings = "tnum"
-            ),
-            color = primaryColor,
-            maxLines = 1
-        )
+        if (flowingClockActive && timeParts.size >= 2) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                timeParts.forEachIndexed { idx, segment ->
+                    RollingOdometerText(
+                        text = segment,
+                        style = clockStyle,
+                        color = primaryColor,
+                        animate = true
+                    )
+                    if (idx < timeParts.lastIndex) {
+                        Text(
+                            text = ":",
+                            style = clockStyle,
+                            color = primaryColor,
+                            maxLines = 1,
+                            modifier = Modifier.graphicsLayer { alpha = colonAlpha }
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = timeText,
+                style = clockStyle,
+                color = primaryColor,
+                maxLines = 1
+            )
+        }
         if (metaLine.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(

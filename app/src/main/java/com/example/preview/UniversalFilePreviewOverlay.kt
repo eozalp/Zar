@@ -16,6 +16,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -137,6 +139,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import android.graphics.BitmapFactory
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -150,14 +158,17 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
+import com.example.ui.components.AmbientColorExtractor
 import com.example.ui.components.MorphicShimmerHairline
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.components.rememberZarHaptics
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.LocalZarVisualStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -316,6 +327,58 @@ fun UniversalFilePreviewOverlay(
         MaterialTheme.colorScheme.onSurface
     }
 
+    // Preview Ambilight: extracts dominant color atmosphere from active image/PDF/albumArt (or jewel-tone category fallback)
+    val defaultCategoryPair = remember(file.category) {
+        when (file.category) {
+            FileCategory.IMAGE -> Color(0xFF4F86F7) to Color(0xFF7B61FF)
+            FileCategory.VIDEO -> Color(0xFFE056FD) to Color(0xFF4834D4)
+            FileCategory.AUDIO -> Color(0xFF00C9A7) to Color(0xFF4E54C8)
+            FileCategory.PDF -> Color(0xFFFF6B6B) to Color(0xFF5C6BC0)
+            FileCategory.ARCHIVE -> Color(0xFFF59E0B) to Color(0xFFEF4444)
+            FileCategory.TEXT_CODE -> Color(0xFF38BDF8) to Color(0xFF6366F1)
+            else -> Color(0xFF64748B) to Color(0xFF3B82F6)
+        }
+    }
+    val ambilightPair by produceState(
+        initialValue = defaultCategoryPair,
+        key1 = file.documentUri,
+        key2 = content,
+        key3 = visualStyle.eyecandyEnabled
+    ) {
+        if (!visualStyle.eyecandyEnabled) {
+            value = defaultCategoryPair
+            return@produceState
+        }
+        val extracted = when (content) {
+            is FilePreviewContent.AudioContent -> content.albumArt?.let { AmbientColorExtractor.extractPair(it) }
+            is FilePreviewContent.PdfContent -> AmbientColorExtractor.extractPair(content.pageBitmap)
+            is FilePreviewContent.ImageContent -> withContext(Dispatchers.IO) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
+                    context.contentResolver.openInputStream(file.documentUri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, opts)?.let { bmp ->
+                            val pair = AmbientColorExtractor.extractPair(bmp.asImageBitmap())
+                            bmp.recycle()
+                            pair
+                        }
+                    }
+                }.getOrNull()
+            }
+            else -> null
+        }
+        value = extracted ?: defaultCategoryPair
+    }
+    val animAmbilightTop by animateColorAsState(
+        targetValue = ambilightPair.first,
+        animationSpec = tween(durationMillis = 520),
+        label = "preview_ambilight_top"
+    )
+    val animAmbilightBottom by animateColorAsState(
+        targetValue = ambilightPair.second,
+        animationSpec = tween(durationMillis = 520),
+        label = "preview_ambilight_bottom"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -333,12 +396,41 @@ fun UniversalFilePreviewOverlay(
                 .clip(RoundedCornerShape(morphCornerRadius)),
             color = containerBg
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Soft Ambilight radial halo behind preview content (zero idle GPU ticks; animates only on file change)
+                if (visualStyle.eyecandyEnabled) {
+                    val isDarkSurface = (isFullScreen && isMediaCanvas) || visualStyle.isDark
+                    val topGlowAlpha = if (isDarkSurface) 0.24f else 0.13f
+                    val bottomGlowAlpha = if (isDarkSurface) 0.18f else 0.09f
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    animAmbilightTop.copy(alpha = topGlowAlpha),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.28f, size.height * 0.24f),
+                                radius = maxOf(size.width, size.height) * 0.78f
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    animAmbilightBottom.copy(alpha = bottomGlowAlpha),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.76f, size.height * 0.74f),
+                                radius = maxOf(size.width, size.height) * 0.74f
+                            )
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                ) {
                 // Calm top metadata header with Pull-to-Dismiss handle gesture
                 AnimatedVisibility(
                     visible = !isFullScreen,
@@ -533,20 +625,51 @@ fun UniversalFilePreviewOverlay(
                         targetState = file.documentUri,
                         transitionSpec = {
                             val dir = if (navDirection >= 0) 1 else -1
-                            (slideInHorizontally(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            ) { dir * it / 3 } + fadeIn(tween(150))) togetherWith
-                                (slideOutHorizontally(
-                                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                                ) { -dir * it / 4 } + fadeOut(tween(110)))
+                            if (visualStyle.eyecandyEnabled) {
+                                (slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) { dir * it / 2 } + scaleIn(
+                                    initialScale = 0.93f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) + fadeIn(tween(170))) togetherWith
+                                    (slideOutHorizontally(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    ) { -dir * it / 3 } + scaleOut(
+                                        targetScale = 0.90f,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    ) + fadeOut(tween(130)))
+                            } else {
+                                (slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) { dir * it / 3 } + fadeIn(tween(150))) togetherWith
+                                    (slideOutHorizontally(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    ) { -dir * it / 4 } + fadeOut(tween(110)))
+                            }
                         },
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = animatedHorizontalDrag * 0.36f
+                                translationX = animatedHorizontalDrag * 0.42f
+                                if (visualStyle.eyecandyEnabled && animatedHorizontalDrag != 0f) {
+                                    val dragNorm = (animatedHorizontalDrag / 480f).coerceIn(-1f, 1f)
+                                    val absDrag = kotlin.math.abs(dragNorm)
+                                    val depthScale = (1f - absDrag * 0.075f).coerceAtLeast(0.91f)
+                                    scaleX = depthScale
+                                    scaleY = depthScale
+                                    rotationY = dragNorm * 8.5f
+                                    cameraDistance = 16f * this.density
+                                    alpha = (1f - absDrag * 0.16f).coerceAtLeast(0.82f)
+                                }
                             },
                         label = "preview_sibling_content"
                     ) { _ ->
@@ -881,6 +1004,7 @@ fun UniversalFilePreviewOverlay(
                             )
                         }
                     }
+                }
                 }
             }
         }

@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -94,7 +95,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -116,6 +119,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -126,6 +131,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.R
@@ -137,6 +143,7 @@ import com.example.system.FilePowerTools
 import com.example.system.HardwareToggleId
 import com.example.system.HomeGestureTrigger
 import com.example.system.InstalledApp
+import com.example.system.QuickActionTarget
 import com.example.system.SafFileItem
 import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
@@ -146,6 +153,7 @@ import com.example.ui.components.CapsulePrimaryAction
 import com.example.ui.components.ClipboardVaultCardView
 import com.example.ui.components.CommandCapsuleBar
 import com.example.ui.components.ContactCommandRow
+import com.example.ui.components.ContextualScreenRimOverlay
 import com.example.ui.components.DuplicateFilesCardView
 import com.example.ui.components.DynamicStatusPill
 import com.example.ui.components.FolderNavigationBar
@@ -162,6 +170,8 @@ import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
 import com.example.ui.components.WorkspaceSwitcherCardView
+import com.example.ui.components.cascadeRevealItem
+import com.example.ui.components.frostedMicroGrain
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.components.fadingVerticalEdges
 import com.example.ui.components.isSoftKeyboardOpen
@@ -178,6 +188,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal data class CachedWallpaper(
     val bitmap: ImageBitmap,
@@ -862,6 +873,30 @@ fun LauncherHomeScreen(
                     }
                 }
             }
+
+            // Contextual Screen Rim Overlay (Torch Golden Rim, Wi-Fi Sonar, Copy Shimmer Flash, Workspace Chromatic Wash)
+            var lastActiveSpaceId by remember { mutableStateOf(state.preferences.activeSpaceId) }
+            var workspaceWashNonce by remember { mutableIntStateOf(0) }
+            LaunchedEffect(state.preferences.activeSpaceId) {
+                if (state.preferences.activeSpaceId != lastActiveSpaceId) {
+                    lastActiveSpaceId = state.preferences.activeSpaceId
+                    workspaceWashNonce += 1
+                }
+            }
+            val workspaceWashColor = remember(state.preferences.activeSpaceId) {
+                when (state.preferences.activeSpaceId) {
+                    "space_work" -> Color(0xFF3B82F6)
+                    "space_focus" -> Color(0xFF10B981)
+                    else -> Color(0xFF8B5CF6)
+                }
+            }
+            ContextualScreenRimOverlay(
+                isTorchOn = isTorchLiveOn,
+                isWifiSharing = state.wifiSession.isRunning,
+                copyPulseNonce = state.copyPulseNonce,
+                workspaceWashNonce = workspaceWashNonce,
+                workspaceWashColor = workspaceWashColor
+            )
         }
     }
     }
@@ -1445,6 +1480,16 @@ private fun ActiveContentArea(
     val fileSearchHighlight = remember(intent?.freeWords) {
         intent?.freeWords?.joinToString(" ").orEmpty()
     }
+    val sheetDensity = LocalDensity.current
+    val contactQuickActions = remember(state.preferences.quickActions) {
+        state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
+    }
+    val appQuickActions = remember(state.preferences.quickActions) {
+        state.preferences.enabledActionsFor(QuickActionTarget.APP)
+    }
+    val fileQuickActions = remember(state.preferences.quickActions) {
+        state.preferences.enabledActionsFor(QuickActionTarget.FILE)
+    }
 
     LazyColumn(
         state = listState,
@@ -1530,6 +1575,25 @@ private fun ActiveContentArea(
             val topMatches = state.universalMatches.take(10)
             val orderedIndices = if (thumbFirst) (topMatches.lastIndex downTo 0).toList() else (0..topMatches.lastIndex).toList()
             item(key = "universal_unified_sheet") {
+                val rowBounds = remember(topMatches.size, thumbFirst) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+                val selectedBounds = rowBounds[state.selectedIndex]
+                val useSlidingPill = visualStyle.eyecandyEnabled && selectedBounds != null
+                val animPillY by animateFloatAsState(
+                    targetValue = selectedBounds?.first ?: 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "universal_sliding_pill_y"
+                )
+                val animPillH by animateFloatAsState(
+                    targetValue = selectedBounds?.second ?: 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "universal_sliding_pill_h"
+                )
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
@@ -1537,35 +1601,69 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
-                    Column(modifier = Modifier.padding(6.dp)) {
-                        orderedIndices.forEachIndexed { pos, idx ->
-                            val match = topMatches[idx]
-                            UniversalMatchRow(
-                                match = match,
-                                isSelected = idx == state.selectedIndex,
-                                hardwareToggleStates = state.hardwareToggleStates,
-                                hapticEnabled = state.preferences.hapticFeedback,
-                                swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
-                                highlightQuery = state.inputText,
-                                highlightEnabled = state.preferences.highlightMatchText,
-                                onSelect = { viewModel.launchUniversalMatch(match) },
-                                onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
-                                onAppShortcutClick = viewModel::launchAppShortcut,
-                                onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) },
-                                onLongPressPreview = when (match) {
-                                    is UniversalMatch.AppMatch -> ({ viewModel.previewApp(match.app) })
-                                    is UniversalMatch.ContactMatch -> ({ viewModel.previewContact(match.contact) })
-                                    else -> null
-                                }
+                    Box(modifier = Modifier.padding(6.dp)) {
+                        if (useSlidingPill && animPillH > 4f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset { IntOffset(0, animPillY.roundToInt()) }
+                                    .height(with(sheetDensity) { animPillH.toDp() })
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.18f else 0.10f),
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.34f else 0.44f)
+                                            )
+                                        )
+                                    )
                             )
-                            if (pos < orderedIndices.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            orderedIndices.forEachIndexed { pos, idx ->
+                                val match = topMatches[idx]
+                                UniversalMatchRow(
+                                    match = match,
+                                    isSelected = idx == state.selectedIndex,
+                                    externalSelectionHighlight = useSlidingPill,
+                                    hardwareToggleStates = state.hardwareToggleStates,
+                                    hapticEnabled = state.preferences.hapticFeedback,
+                                    swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
+                                    highlightQuery = state.inputText,
+                                    highlightEnabled = state.preferences.highlightMatchText,
+                                    contactQuickActions = contactQuickActions,
+                                    appQuickActions = appQuickActions,
+                                    onSelect = { viewModel.launchUniversalMatch(match) },
+                                    onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
+                                    onContactCustomAction = viewModel::executeContactCustomAction,
+                                    onAppCustomAction = viewModel::executeAppCustomAction,
+                                    onAppShortcutClick = viewModel::launchAppShortcut,
+                                    onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) },
+                                    onLongPressPreview = when (match) {
+                                        is UniversalMatch.AppMatch -> ({ viewModel.previewApp(match.app) })
+                                        is UniversalMatch.ContactMatch -> ({ viewModel.previewContact(match.contact) })
+                                        else -> null
+                                    },
+                                    modifier = Modifier
+                                        .onGloballyPositioned { coords ->
+                                            val y = coords.positionInParent().y
+                                            val h = coords.size.height.toFloat()
+                                            if (rowBounds[idx]?.first != y || rowBounds[idx]?.second != h) {
+                                                rowBounds[idx] = y to h
+                                            }
+                                        }
+                                        .cascadeRevealItem(index = pos, revealKey = match.id)
                                 )
+                                if (pos < orderedIndices.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1585,6 +1683,7 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
                         .testTag("os_creatures_sheet")
@@ -1623,6 +1722,25 @@ private fun ActiveContentArea(
             val topContacts = state.contactActionMatches.take(8)
             val orderedIndices = if (thumbFirst) (topContacts.lastIndex downTo 0).toList() else (0..topContacts.lastIndex).toList()
             item(key = "contacts_unified_sheet") {
+                val contactBounds = remember(topContacts.size, thumbFirst) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+                val selContactBounds = contactBounds[state.selectedIndex]
+                val useContactSlidingPill = visualStyle.eyecandyEnabled && selContactBounds != null
+                val animContactY by animateFloatAsState(
+                    targetValue = selContactBounds?.first ?: 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "contact_sliding_pill_y"
+                )
+                val animContactH by animateFloatAsState(
+                    targetValue = selContactBounds?.second ?: 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "contact_sliding_pill_h"
+                )
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
@@ -1630,23 +1748,53 @@ private fun ActiveContentArea(
                     tonalElevation = if (visualStyle.translucentSurfaces) 0.dp else 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .frostedMicroGrain(cornerRadius = 24.dp)
                         .then(if (useSpring) Modifier.animateItem() else Modifier)
                         .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
-                    Column(modifier = Modifier.padding(6.dp)) {
-                        orderedIndices.forEach { idx ->
-                            val contact = topContacts[idx]
-                            ContactCommandRow(
-                                contact = contact,
-                                domain = activeDomain,
-                                messagePreview = msgBody,
-                                isSelected = idx == state.selectedIndex,
-                                hapticEnabled = state.preferences.hapticFeedback,
-                                swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
-                                onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
-                                onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
-                                onLongPressPreview = { viewModel.previewContact(contact) }
+                    Box(modifier = Modifier.padding(6.dp)) {
+                        if (useContactSlidingPill && animContactH > 4f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset { IntOffset(0, animContactY.roundToInt()) }
+                                    .height(with(sheetDensity) { animContactH.toDp() })
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.18f else 0.10f),
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.34f else 0.44f)
+                                            )
+                                        )
+                                    )
                             )
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            orderedIndices.forEach { idx ->
+                                val contact = topContacts[idx]
+                                ContactCommandRow(
+                                    contact = contact,
+                                    domain = activeDomain,
+                                    messagePreview = msgBody,
+                                    isSelected = idx == state.selectedIndex,
+                                    externalSelectionHighlight = useContactSlidingPill,
+                                    hapticEnabled = state.preferences.hapticFeedback,
+                                    swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
+                                    contactQuickActions = contactQuickActions,
+                                    onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
+                                    onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
+                                    onContactCustomAction = viewModel::executeContactCustomAction,
+                                    onLongPressPreview = { viewModel.previewContact(contact) },
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        val y = coords.positionInParent().y
+                                        val h = coords.size.height.toFloat()
+                                        if (contactBounds[idx]?.first != y || contactBounds[idx]?.second != h) {
+                                            contactBounds[idx] = y to h
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1743,7 +1891,10 @@ private fun ActiveContentArea(
                         showThumbnails = state.preferences.showFileThumbnails,
                         highlightQuery = fileSearchHighlight,
                         highlightEnabled = state.preferences.highlightMatchText,
+                        fileQuickActions = fileQuickActions,
+                        onFileCustomAction = viewModel::executeFileCustomAction,
                         onTapPreview = { viewModel.openFilePreview(file) },
+                        onTapPreviewWithOrigin = { originY -> viewModel.openFilePreview(file, originY) },
                         onDoubleTapOpen = { viewModel.openFileExternal(file) },
                         onLongPressMenu = { viewModel.openFileHoldMenu(file) },
                         onActionShare = { viewModel.shareFile(file) },
@@ -1751,7 +1902,8 @@ private fun ActiveContentArea(
                         onActionWifiServe = { viewModel.serveSingleFileWifi(file) },
                         onActionMoveOrRename = { viewModel.openFileHoldMenu(file) },
                         onConfirmedDelete = { viewModel.deleteFileDirectly(file) },
-                        modifier = if (useSpring) Modifier.animateItem() else Modifier
+                        modifier = (if (useSpring) Modifier.animateItem() else Modifier)
+                            .cascadeRevealItem(index = idx, revealKey = file.documentUri)
                     )
                 }
 

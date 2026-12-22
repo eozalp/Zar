@@ -79,6 +79,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
+import com.example.ui.components.frostedMicroGrain
 import com.example.ui.components.rememberZarHaptics
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
@@ -186,6 +187,7 @@ fun PinnedPreviewOverlay(
                 modifier = Modifier
                     .align(if (isLeft) Alignment.TopStart else Alignment.TopEnd)
                     .offset { IntOffset(0, tabY.roundToInt()) }
+                    .frostedMicroGrain(cornerRadius = 18.dp)
                     .pointerInput(isLeft) {
                         detectDragGestures(
                             onDrag = { change, drag ->
@@ -232,9 +234,30 @@ fun PinnedPreviewOverlay(
                 }
             }
         } else {
+            val edgeTrigger = with(density) { 42.dp.toPx() }
+            var isDraggingPip by remember { mutableStateOf(false) }
+            var edgeDetentFired by remember { mutableStateOf(false) }
+
+            val leftPull = if (isDraggingPip && offsetX < marginPx) {
+                ((marginPx - offsetX) / (edgeTrigger + marginPx)).coerceIn(0f, 1.15f)
+            } else 0f
+            val rightOverflow = (offsetX + cardW) - (containerW - marginPx)
+            val rightPull = if (isDraggingPip && rightOverflow > 0f) {
+                (rightOverflow / (edgeTrigger + marginPx)).coerceIn(0f, 1.15f)
+            } else 0f
+            val edgePull = maxOf(leftPull, rightPull)
+
+            val displayTargetX = if (isDraggingPip) {
+                offsetX.coerceIn(-edgeTrigger * 1.15f, (containerW - cardW + edgeTrigger * 1.15f).coerceAtLeast(marginPx))
+            } else {
+                clampedX
+            }
             val animX by animateFloatAsState(
-                targetValue = clampedX,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                targetValue = displayTargetX,
+                animationSpec = spring(
+                    dampingRatio = if (isDraggingPip) Spring.DampingRatioNoBouncy else Spring.DampingRatioLowBouncy,
+                    stiffness = if (isDraggingPip) Spring.StiffnessHigh else Spring.StiffnessMedium
+                ),
                 label = "pinned_pip_x"
             )
             val animY by animateFloatAsState(
@@ -242,29 +265,84 @@ fun PinnedPreviewOverlay(
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
                 label = "pinned_pip_y"
             )
+            val gooeyActive = visualStyle.eyecandyEnabled
+            val gooeyScaleX by animateFloatAsState(
+                targetValue = if (gooeyActive) (1f - edgePull * 0.13f).coerceAtLeast(0.84f) else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "pip_gooey_sx"
+            )
+            val gooeyScaleY by animateFloatAsState(
+                targetValue = if (gooeyActive) (1f + edgePull * 0.055f).coerceAtMost(1.07f) else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "pip_gooey_sy"
+            )
+            val leftCornerDp by animateDpAsState(
+                targetValue = if (gooeyActive && leftPull > 0.15f) (22f - leftPull * 12f).coerceIn(8f, 22f).dp else 22.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "pip_left_corner"
+            )
+            val rightCornerDp by animateDpAsState(
+                targetValue = if (gooeyActive && rightPull > 0.15f) (22f - rightPull * 12f).coerceIn(8f, 22f).dp else 22.dp,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "pip_right_corner"
+            )
+            val pipShape = RoundedCornerShape(
+                topStart = leftCornerDp,
+                bottomStart = leftCornerDp,
+                topEnd = rightCornerDp,
+                bottomEnd = rightCornerDp
+            )
+            val pipBorder = if (gooeyActive && edgePull > 0.5f) {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = (0.55f + edgePull * 0.35f).coerceAtMost(0.95f)))
+            } else {
+                visualStyle.glassSpecularBorder()
+                    ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            }
 
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = pipShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
                     alpha = visualStyle.surfaceAlpha(0.97f, 0.90f)
                 ),
-                border = visualStyle.glassSpecularBorder()
-                    ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                shadowElevation = 10.dp,
+                border = pipBorder,
+                shadowElevation = if (isDraggingPip) 14.dp else 10.dp,
                 modifier = Modifier
                     .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
+                    .frostedMicroGrain(cornerRadius = 22.dp)
                     .width(targetWidth)
                     .height(targetHeight)
-                    .graphicsLayer { alpha = cardAlpha }
+                    .graphicsLayer {
+                        alpha = cardAlpha * (1f - edgePull * 0.12f).coerceAtLeast(0.82f)
+                        scaleX = gooeyScaleX
+                        scaleY = gooeyScaleY
+                    }
                     .pointerInput(file.documentUri, containerW, containerH, cardW, cardH) {
                         detectDragGestures(
+                            onDragStart = {
+                                isDraggingPip = true
+                                edgeDetentFired = false
+                            },
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 offsetX += dragAmount.x
                                 offsetY += dragAmount.y
+                                val pastEdge = offsetX < -edgeTrigger || offsetX + cardW > containerW + edgeTrigger
+                                if (pastEdge && !edgeDetentFired) {
+                                    edgeDetentFired = true
+                                    haptics.detent()
+                                } else if (!pastEdge) {
+                                    edgeDetentFired = false
+                                }
+                            },
+                            onDragCancel = {
+                                isDraggingPip = false
+                                edgeDetentFired = false
+                                offsetX = offsetX.coerceIn(marginPx, (containerW - cardW - marginPx).coerceAtLeast(marginPx))
+                                offsetY = offsetY.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
                             },
                             onDragEnd = {
-                                val edgeTrigger = with(density) { 42.dp.toPx() }
+                                isDraggingPip = false
+                                edgeDetentFired = false
                                 when {
                                     offsetX < -edgeTrigger -> {
                                         haptics.stage2Lock()

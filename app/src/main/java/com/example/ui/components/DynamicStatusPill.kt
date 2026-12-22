@@ -7,10 +7,12 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -174,52 +176,182 @@ fun DynamicStatusPill(
             enter = enterTransition,
             exit = exitTransition
         ) {
+            val dropletEnter = if (visualStyle.springAnimationsEnabled) {
+                scaleIn(
+                    initialScale = 0.55f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) + expandHorizontally(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) + fadeIn(tween(150))
+            } else fadeIn(tween(100))
+            val dropletExit = if (visualStyle.springAnimationsEnabled) {
+                scaleOut(targetScale = 0.6f) + shrinkHorizontally() + fadeOut(tween(120))
+            } else fadeOut(tween(100))
+
             when {
                 backgroundMedia.isActive -> {
-                    BackgroundMediaIslandCapsule(
-                        media = backgroundMedia,
-                        expanded = isMediaExpanded,
-                        onToggleExpanded = { isMediaExpanded = !isMediaExpanded },
-                        onTogglePlayPause = onToggleMediaPlayPause,
-                        onSeekBy = onMediaSeekBy,
-                        onSeekToFraction = onMediaSeekToFraction,
-                        onCycleSpeed = onMediaCycleSpeed,
-                        onNext = onMediaNext,
-                        onPrev = onMediaPrev,
-                        onOpenPreview = onOpenMediaPreview,
-                        onStop = onStopMedia
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                    ) {
+                        BackgroundMediaIslandCapsule(
+                            media = backgroundMedia,
+                            expanded = isMediaExpanded,
+                            onToggleExpanded = { isMediaExpanded = !isMediaExpanded },
+                            onTogglePlayPause = onToggleMediaPlayPause,
+                            onSeekBy = onMediaSeekBy,
+                            onSeekToFraction = onMediaSeekToFraction,
+                            onCycleSpeed = onMediaCycleSpeed,
+                            onNext = onMediaNext,
+                            onPrev = onMediaPrev,
+                            onOpenPreview = onOpenMediaPreview,
+                            onStop = onStopMedia
+                        )
+                        // Split-Merge Companion Droplet #1: Torch active alongside Background Media
+                        AnimatedVisibility(
+                            visible = isTorchOn && onTurnOffTorch != null && !isMediaExpanded,
+                            enter = dropletEnter,
+                            exit = dropletExit
+                        ) {
+                            Surface(
+                                onClick = { onTurnOffTorch?.invoke() },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(
+                                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                                ),
+                                border = visualStyle.glassSpecularBorder()
+                                    ?: BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Fener açık, kapatmak için dokunun" }
+                                    .testTag("living_island_split_torch")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.FlashlightOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                        // Split-Merge Companion Droplet #2: Wi-Fi Share active alongside Background Media
+                        AnimatedVisibility(
+                            visible = isWifiSharing && onOpenWifiShare != null && !isMediaExpanded,
+                            enter = dropletEnter,
+                            exit = dropletExit
+                        ) {
+                            Surface(
+                                onClick = { onOpenWifiShare?.invoke() },
+                                shape = CircleShape,
+                                color = zarColors.successContainer.copy(
+                                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                                ),
+                                border = visualStyle.glassSpecularBorder()
+                                    ?: BorderStroke(1.dp, zarColors.success.copy(alpha = 0.5f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Wi-Fi paylaşım aktif" }
+                                    .testTag("living_island_split_wifi")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Wifi,
+                                        contentDescription = null,
+                                        tint = zarColors.success,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 isTorchOn && onTurnOffTorch != null -> {
-                    Surface(
-                        onClick = onTurnOffTorch,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(
-                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
-                        ),
-                        border = visualStyle.glassSpecularBorder(),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = "Fener açık, kapatmak için dokunun" }
-                            .testTag("living_island_torch")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            onClick = onTurnOffTorch,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(
+                                alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                            ),
+                            border = visualStyle.glassSpecularBorder(),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .semantics { contentDescription = "Fener açık, kapatmak için dokunun" }
+                                .testTag("living_island_torch")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.FlashlightOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Fener Açık · Kapat",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FlashlightOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Fener Açık · Kapat",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                        // Split-Merge Companion Droplet: Wi-Fi Share alongside Torch
+                        AnimatedVisibility(
+                            visible = isWifiSharing && onOpenWifiShare != null,
+                            enter = dropletEnter,
+                            exit = dropletExit
+                        ) {
+                            Surface(
+                                onClick = { onOpenWifiShare?.invoke() },
+                                shape = CircleShape,
+                                color = zarColors.successContainer.copy(
+                                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                                ),
+                                border = visualStyle.glassSpecularBorder()
+                                    ?: BorderStroke(1.dp, zarColors.success.copy(alpha = 0.5f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Wi-Fi paylaşım aktif" }
+                                    .testTag("living_island_split_wifi_torch")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Wifi,
+                                        contentDescription = null,
+                                        tint = zarColors.success,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -332,6 +464,7 @@ fun DynamicStatusPill(
                 modifier = Modifier
                     .widthIn(min = 120.dp, max = 340.dp)
                     .defaultMinSize(minHeight = 48.dp)
+                    .frostedMicroGrain(cornerRadius = 24.dp)
                     .semantics { contentDescription = "Durum bildirimi: ${current.message}. Kapatmak için dokunun" }
                     .testTag("dynamic_status_pill")
             ) {
@@ -415,10 +548,11 @@ private fun BackgroundMediaIslandCapsule(
                 )
             )
             .touchSpecularGlint(cornerRadius = if (expanded) 26.dp else 28.dp)
+            .frostedMicroGrain(cornerRadius = if (expanded) 26.dp else 28.dp)
             .testTag("living_island_bg_media")
     ) {
         if (!expanded) {
-            // Compact morphic pill with 1-tap expand + direct play/pause + bottom progress hairline
+            // Compact morphic pill with 1-tap expand + organic audio wave + direct play/pause + progress hairline
             Column(
                 modifier = Modifier
                     .clickable(onClick = onToggleExpanded)
@@ -428,11 +562,9 @@ private fun BackgroundMediaIslandCapsule(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Headphones,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                    OrganicAudioWaveBars(
+                        isPlaying = media.isPlaying,
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                     Column(modifier = Modifier.weight(1f, fill = false).widthIn(max = 175.dp)) {
                         Text(
@@ -501,11 +633,9 @@ private fun BackgroundMediaIslandCapsule(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Headphones,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                        OrganicAudioWaveBars(
+                            isPlaying = media.isPlaying,
+                            accentColor = MaterialTheme.colorScheme.primary
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

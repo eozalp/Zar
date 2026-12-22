@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -412,6 +413,7 @@ private fun ZarAppRoot(
         translucentSurfaces = state.preferences.translucentSurfaces,
         frostedGlassBlurEnabled = state.preferences.frostedGlassBlurEnabled,
         springAnimationsEnabled = state.preferences.springAnimationsEnabled,
+        eyecandyEnabled = state.preferences.eyecandyEffectsEnabled,
         isWallpaperBackdrop = state.preferences.wallpaperConfig.mode != WallpaperMode.CLEAN_CANVAS
     ) {
         Box(
@@ -595,11 +597,13 @@ private fun ZarAppRoot(
             if (state.activePreviewFile != null) {
                 lastPreviewFile = state.activePreviewFile
             }
+            val previewOrigin = TransformOrigin(0.5f, state.previewOriginYFraction.coerceIn(0.08f, 0.92f))
             AnimatedVisibility(
                 visible = state.activePreviewFile != null,
                 enter = if (useSpring) {
                     scaleIn(
-                        initialScale = 0.92f,
+                        initialScale = if (state.preferences.eyecandyEffectsEnabled) 0.78f else 0.92f,
+                        transformOrigin = previewOrigin,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioLowBouncy,
                             stiffness = Spring.StiffnessMediumLow
@@ -608,7 +612,8 @@ private fun ZarAppRoot(
                 } else fadeIn(tween(90)),
                 exit = if (useSpring) {
                     scaleOut(
-                        targetScale = 0.94f,
+                        targetScale = if (state.preferences.eyecandyEffectsEnabled) 0.84f else 0.94f,
+                        transformOrigin = previewOrigin,
                         animationSpec = spring(stiffness = Spring.StiffnessMedium)
                     ) + fadeOut(tween(140))
                 } else fadeOut(tween(90))

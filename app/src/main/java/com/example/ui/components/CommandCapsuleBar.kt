@@ -4,6 +4,8 @@ import android.os.PowerManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -247,15 +249,19 @@ fun CommandCapsuleBar(
     val styledCommandText = remember(liveText, prediction.ghostSuffix, zarColors) {
         buildSyntaxAnnotatedString(liveText, prediction.ghostSuffix, zarColors)
     }
+    // Inline Hex Color Swatch & Live Glass Color Wash detector (e.g. #FF5733 or #0af)
+    val detectedHexColor = remember(liveText) { parseInlineHexColor(liveText) }
 
     // #6 Contextual color-morphing + breathing aura border (zero GPU cost when idle/unfocused)
     val targetAuraPrimary = when {
+        detectedHexColor != null && visualStyle.eyecandyEnabled -> detectedHexColor.second
         hasCalcResult -> zarColors.success
         hasBangMatch -> MaterialTheme.colorScheme.tertiary
         isCommandMode -> zarColors.domainToken
         else -> zarColors.focusRingStart
     }
     val targetAuraSecondary = when {
+        detectedHexColor != null && visualStyle.eyecandyEnabled -> detectedHexColor.second.copy(alpha = 0.72f)
         hasCalcResult -> zarColors.modifierToken
         hasBangMatch -> zarColors.pipeToken
         isCommandMode -> zarColors.focusRingMid
@@ -377,6 +383,23 @@ fun CommandCapsuleBar(
                         TokenPillRole.PIPE -> zarColors.pipeToken
                         TokenPillRole.MODIFIER -> zarColors.modifierToken
                     }
+                    val pillBirthScale = remember {
+                        Animatable(if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) 0.62f else 1f)
+                    }
+                    LaunchedEffect(pill.startIndex, pill.raw) {
+                        if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) {
+                            pillBirthScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        } else {
+                            pillBirthScale.snapTo(1f)
+                        }
+                    }
+                    val pillInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             zarHaptics.reject()
@@ -385,6 +408,7 @@ fun CommandCapsuleBar(
                             onInputChange(updated)
                             activateInput()
                         },
+                        interactionSource = pillInteraction,
                         shape = CircleShape,
                         color = accent.copy(alpha = if (visualStyle.isDark) 0.22f else 0.13f),
                         border = androidx.compose.foundation.BorderStroke(
@@ -392,7 +416,19 @@ fun CommandCapsuleBar(
                             color = accent.copy(alpha = 0.42f)
                         ),
                         modifier = Modifier
-                            .animateItem()
+                            .animateItem(
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                            .graphicsLayer {
+                                val s = pillBirthScale.value
+                                scaleX = s
+                                scaleY = s
+                                alpha = s.coerceIn(0f, 1f)
+                            }
+                            .tactilePressScale(interactionSource = pillInteraction, pressedScale = 0.91f)
                             .testTag("live_token_pill_${pill.raw}")
                     ) {
                         Row(
@@ -632,14 +668,16 @@ fun CommandCapsuleBar(
 
         // 3. Semantic Shape-Morphing Wallpaper-Adaptive Capsule with Frosted Glass Rim & Live Aura
         val targetCornerDp = when {
+            hasCalcResult -> 16.dp
             isCommandMode -> 18.dp
+            hasBangMatch -> 20.dp
             liveText.isNotEmpty() -> 22.dp
             else -> 30.dp
         }
         val animatedCornerDp by animateDpAsState(
             targetValue = targetCornerDp,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
+                dampingRatio = Spring.DampingRatioLowBouncy,
                 stiffness = Spring.StiffnessMediumLow
             ),
             label = "capsule_corner_morph"
@@ -657,16 +695,27 @@ fun CommandCapsuleBar(
         val baseCapsuleColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
             alpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.84f)
         )
-        val capsuleSurfaceColor = if (circadianTint.alpha > 0f) {
+        val hexWashTint = if (detectedHexColor != null && visualStyle.eyecandyEnabled) {
+            detectedHexColor.second.copy(alpha = if (visualStyle.isDark) 0.16f else 0.12f)
+        } else {
+            Color.Transparent
+        }
+        val activeTint = if (hexWashTint.alpha > 0f) hexWashTint else circadianTint
+        val targetCapsuleColor = if (activeTint.alpha > 0f) {
             Color(
-                red = (baseCapsuleColor.red * (1f - circadianTint.alpha) + circadianTint.red * circadianTint.alpha).coerceIn(0f, 1f),
-                green = (baseCapsuleColor.green * (1f - circadianTint.alpha) + circadianTint.green * circadianTint.alpha).coerceIn(0f, 1f),
-                blue = (baseCapsuleColor.blue * (1f - circadianTint.alpha) + circadianTint.blue * circadianTint.alpha).coerceIn(0f, 1f),
+                red = (baseCapsuleColor.red * (1f - activeTint.alpha) + activeTint.red * activeTint.alpha).coerceIn(0f, 1f),
+                green = (baseCapsuleColor.green * (1f - activeTint.alpha) + activeTint.green * activeTint.alpha).coerceIn(0f, 1f),
+                blue = (baseCapsuleColor.blue * (1f - activeTint.alpha) + activeTint.blue * activeTint.alpha).coerceIn(0f, 1f),
                 alpha = baseCapsuleColor.alpha
             )
         } else {
             baseCapsuleColor
         }
+        val capsuleSurfaceColor by animateColorAsState(
+            targetValue = targetCapsuleColor,
+            animationSpec = tween(220),
+            label = "capsule_hex_wash_surface"
+        )
         val idleSpecularBorder = visualStyle.glassSpecularBorder()
         val borderModifier = when {
             isFocused && liveText.isNotEmpty() -> Modifier.border(
@@ -683,9 +732,6 @@ fun CommandCapsuleBar(
             else -> Modifier
         }
 
-        // Inline Hex Color Swatch detector (e.g. #FF5733 or #0af)
-        val detectedHexColor = remember(liveText) { parseInlineHexColor(liveText) }
-
         val isTranslucentGlass = visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop
         Surface(
             shape = capsuleShape,
@@ -695,11 +741,23 @@ fun CommandCapsuleBar(
             shadowElevation = if (isTranslucentGlass) 0.dp else targetShadow,
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .graphicsLayer {
                     scaleX = capsulePulseScale
                     scaleY = capsulePulseScale
                 }
+                .executeShockwave(
+                    triggerNonce = executePulseNonce,
+                    waveColor = auraPrimary,
+                    cornerRadius = animatedCornerDp
+                )
                 .then(borderModifier)
+                .frostedMicroGrain(cornerRadius = animatedCornerDp)
                 .touchSpecularGlint(
                     cornerRadius = animatedCornerDp,
                     glintColor = auraPrimary,
@@ -1070,6 +1128,7 @@ fun CommandCapsuleBar(
                         Surface(
                             onClick = {
                                 zarHaptics.confirm()
+                                executePulseNonce += 1
                                 onCopyHexColor?.invoke(hexLabel)
                             },
                             shape = CircleShape,

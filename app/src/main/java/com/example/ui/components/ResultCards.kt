@@ -98,10 +98,13 @@ import com.example.system.AppShortcutAction
 import com.example.system.CapabilityAuditItem
 import com.example.system.CapabilityGrantState
 import com.example.system.ContactEntry
+import com.example.system.CustomQuickAction
 import com.example.system.FileCategory
 import com.example.system.HardwareToggleId
+import com.example.system.InstalledApp
 import com.example.system.SafFileItem
 import com.example.system.ZarCapability
+import com.example.system.quickActionIcon
 import com.example.ui.InlineFeedbackCard
 import com.example.ui.UniversalMatch
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -129,15 +132,20 @@ fun UniversalMatchRow(
     swipeActionsEnabled: Boolean = true,
     highlightQuery: String = "",
     highlightEnabled: Boolean = true,
+    externalSelectionHighlight: Boolean = false,
+    contactQuickActions: List<CustomQuickAction> = emptyList(),
+    appQuickActions: List<CustomQuickAction> = emptyList(),
     onSelect: () -> Unit,
     onQuickContactAction: (ContactEntry, CommandDomain) -> Unit,
+    onContactCustomAction: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
+    onAppCustomAction: ((InstalledApp, CustomQuickAction) -> Unit)? = null,
     onAppShortcutClick: (AppShortcutAction) -> Unit,
     onHardwareToggle: (HardwareToggleId, Boolean) -> Unit = { _, _ -> },
     onLongPressPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+        targetValue = if (isSelected && !externalSelectionHighlight) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
         animationSpec = tween(140),
         label = "match_row_bg"
     )
@@ -150,15 +158,27 @@ fun UniversalMatchRow(
     val tertiaryContainer = MaterialTheme.colorScheme.tertiaryContainer
     val onTertiaryContainer = MaterialTheme.colorScheme.onTertiaryContainer
 
+    val primaryContactQa = contactQuickActions.getOrNull(0)
+    val secondaryContactQa = contactQuickActions.getOrNull(1)
+    val primaryAppQa = appQuickActions.getOrNull(0)
+
     val startSwipe: SwipeRowAction? = when (match) {
-        is UniversalMatch.AppMatch -> onLongPressPreview?.let { preview ->
-            SwipeRowAction(
+        is UniversalMatch.AppMatch -> when {
+            primaryAppQa != null && onAppCustomAction != null -> SwipeRowAction(
+                label = primaryAppQa.label.take(12),
+                icon = quickActionIcon(primaryAppQa.iconKey),
+                containerColor = secondaryContainer,
+                contentColor = onSecondaryContainer,
+                onTrigger = { onAppCustomAction(match.app, primaryAppQa) }
+            )
+            onLongPressPreview != null -> SwipeRowAction(
                 label = "Bilgi",
                 icon = Icons.Default.Info,
                 containerColor = secondaryContainer,
                 contentColor = onSecondaryContainer,
-                onTrigger = preview
+                onTrigger = onLongPressPreview
             )
+            else -> null
         }
         is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
             SwipeRowAction(
@@ -186,15 +206,23 @@ fun UniversalMatchRow(
         else -> null
     }
     val endSwipe: SwipeRowAction? = when (match) {
-        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
-            SwipeRowAction(
-                label = "WhatsApp",
-                icon = Icons.AutoMirrored.Filled.Chat,
+        is UniversalMatch.ContactMatch -> when {
+            primaryContactQa != null && onContactCustomAction != null -> SwipeRowAction(
+                label = primaryContactQa.label.take(12),
+                icon = quickActionIcon(primaryContactQa.iconKey),
                 containerColor = tertiaryContainer,
                 contentColor = onTertiaryContainer,
-                onTrigger = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) }
+                onTrigger = { onContactCustomAction(match.contact, primaryContactQa) }
             )
-        } else null
+            match.contact.primaryPhone != null -> SwipeRowAction(
+                label = "SMS",
+                icon = Icons.Default.Sms,
+                containerColor = tertiaryContainer,
+                contentColor = onTertiaryContainer,
+                onTrigger = { onQuickContactAction(match.contact, CommandDomain.SMS) }
+            )
+            else -> null
+        }
         is UniversalMatch.AppMatch -> match.app.shortcuts.firstOrNull()?.let { sc ->
             SwipeRowAction(
                 label = sc.shortLabel.take(14),
@@ -215,25 +243,25 @@ fun UniversalMatchRow(
             contentColor = onPrimaryContainer,
             onTrigger = onSelect
         )
-        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+        is UniversalMatch.ContactMatch -> if (primaryContactQa != null && onContactCustomAction != null) {
             SwipeRowAction(
-                label = "WhatsApp",
-                icon = Icons.AutoMirrored.Filled.Chat,
+                label = primaryContactQa.label.take(12),
+                icon = quickActionIcon(primaryContactQa.iconKey),
                 containerColor = tertiaryContainer,
                 contentColor = onTertiaryContainer,
-                onTrigger = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) }
+                onTrigger = { onContactCustomAction(match.contact, primaryContactQa) }
             )
         } else null
         else -> null
     }
     val endSecondarySwipe: SwipeRowAction? = when (match) {
-        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+        is UniversalMatch.ContactMatch -> if (secondaryContactQa != null && onContactCustomAction != null) {
             SwipeRowAction(
-                label = "SMS",
-                icon = Icons.Default.Sms,
+                label = secondaryContactQa.label.take(12),
+                icon = quickActionIcon(secondaryContactQa.iconKey),
                 containerColor = secondaryContainer,
                 contentColor = onSecondaryContainer,
-                onTrigger = { onQuickContactAction(match.contact, CommandDomain.SMS) }
+                onTrigger = { onContactCustomAction(match.contact, secondaryContactQa) }
             )
         } else null
         else -> null
@@ -301,6 +329,21 @@ fun UniversalMatchRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (isSelected && onAppCustomAction != null && appQuickActions.isNotEmpty()) {
+                        appQuickActions.take(2).forEach { qa ->
+                            IconButton(
+                                onClick = { onAppCustomAction(match.app, qa) },
+                                modifier = Modifier.testTag("app_qa_${qa.id}")
+                            ) {
+                                Icon(
+                                    imageVector = quickActionIcon(qa.iconKey),
+                                    contentDescription = qa.label,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 is UniversalMatch.ContactMatch -> {
@@ -326,11 +369,24 @@ fun UniversalMatchRow(
                             )
                         }
                     }
-                    IconButton(onClick = { onQuickContactAction(match.contact, CommandDomain.CALL) }) {
-                        Icon(Icons.Default.Call, contentDescription = "Ara", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    }
-                    IconButton(onClick = { onQuickContactAction(match.contact, CommandDomain.SMS) }) {
-                        Icon(Icons.Default.Sms, contentDescription = "Mesaj", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                    if (onContactCustomAction != null && contactQuickActions.isNotEmpty()) {
+                        contactQuickActions.take(3).forEachIndexed { qaIdx, qa ->
+                            IconButton(
+                                onClick = { onContactCustomAction(match.contact, qa) },
+                                modifier = Modifier.testTag("contact_qa_${qa.id}")
+                            ) {
+                                Icon(
+                                    imageVector = quickActionIcon(qa.iconKey),
+                                    contentDescription = qa.label,
+                                    tint = if (qaIdx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { onQuickContactAction(match.contact, CommandDomain.SMS) }) {
+                            Icon(Icons.Default.Sms, contentDescription = "Mesaj", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+                        }
                     }
                 }
 
@@ -595,9 +651,13 @@ fun ContactCommandRow(
     isSelected: Boolean,
     hapticEnabled: Boolean = true,
     swipeActionsEnabled: Boolean = true,
+    externalSelectionHighlight: Boolean = false,
+    contactQuickActions: List<CustomQuickAction> = emptyList(),
     onTapContact: (ContactEntry, String?) -> Unit,
     onQuickContactAction: ((ContactEntry, CommandDomain) -> Unit)? = null,
-    onLongPressPreview: (() -> Unit)? = null
+    onContactCustomAction: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
+    onLongPressPreview: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     val actionIcon = when (domain) {
         CommandDomain.SMS -> Icons.AutoMirrored.Filled.Send
@@ -606,6 +666,8 @@ fun ContactCommandRow(
         CommandDomain.EMAIL -> Icons.Default.Email
         else -> Icons.AutoMirrored.Filled.Send
     }
+    val qa0 = contactQuickActions.getOrNull(0)
+    val qa1 = contactQuickActions.getOrNull(1)
 
     val startSwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
         SwipeRowAction(
@@ -616,32 +678,39 @@ fun ContactCommandRow(
             onTrigger = { onQuickContactAction(contact, CommandDomain.CALL) }
         )
     } else null
-    val endSwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
-        SwipeRowAction(
-            label = "WhatsApp",
-            icon = Icons.AutoMirrored.Filled.Chat,
+    val endSwipe = when {
+        qa0 != null && onContactCustomAction != null -> SwipeRowAction(
+            label = qa0.label.take(12),
+            icon = quickActionIcon(qa0.iconKey),
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            onTrigger = { onQuickContactAction(contact, CommandDomain.WHATSAPP) }
+            onTrigger = { onContactCustomAction(contact, qa0) }
         )
-    } else null
-
-    val startSecondarySwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
-        SwipeRowAction(
+        onQuickContactAction != null && contact.primaryPhone != null -> SwipeRowAction(
             label = "SMS",
             icon = Icons.Default.Sms,
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
             onTrigger = { onQuickContactAction(contact, CommandDomain.SMS) }
         )
-    } else null
-    val endSecondarySwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
+        else -> null
+    }
+    val startSecondarySwipe = if (qa0 != null && onContactCustomAction != null) {
         SwipeRowAction(
-            label = "Telegram",
-            icon = Icons.AutoMirrored.Filled.Send,
+            label = qa0.label.take(12),
+            icon = quickActionIcon(qa0.iconKey),
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            onTrigger = { onQuickContactAction(contact, CommandDomain.TELEGRAM) }
+            onTrigger = { onContactCustomAction(contact, qa0) }
+        )
+    } else null
+    val endSecondarySwipe = if (qa1 != null && onContactCustomAction != null) {
+        SwipeRowAction(
+            label = qa1.label.take(12),
+            icon = quickActionIcon(qa1.iconKey),
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            onTrigger = { onContactCustomAction(contact, qa1) }
         )
     } else null
 
@@ -651,13 +720,14 @@ fun ContactCommandRow(
         startAction = startSwipe,
         startSecondaryAction = startSecondarySwipe,
         endAction = endSwipe,
-        endSecondaryAction = endSecondarySwipe
+        endSecondaryAction = endSecondarySwipe,
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+                .background(if (isSelected && !externalSelectionHighlight) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
                 .touchSpecularGlint(cornerRadius = 18.dp, enabled = true)
                 .combinedClickable(
                     onClick = { onTapContact(contact, null) },
@@ -686,12 +756,25 @@ fun ContactCommandRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Icon(
-                imageVector = actionIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
+            if (onContactCustomAction != null && contactQuickActions.isNotEmpty()) {
+                contactQuickActions.take(2).forEach { qa ->
+                    IconButton(onClick = { onContactCustomAction(contact, qa) }) {
+                        Icon(
+                            imageVector = quickActionIcon(qa.iconKey),
+                            contentDescription = qa.label,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = actionIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         if (contact.phones.size > 1 && domain != CommandDomain.EMAIL) {
             Row(

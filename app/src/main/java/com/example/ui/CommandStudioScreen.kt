@@ -108,7 +108,9 @@ import com.example.R
 import com.example.grammar.BangEngine
 import com.example.grammar.UserGrammarEngine
 import com.example.system.HomeGestureTrigger
+import com.example.system.QuickActionTarget
 import com.example.system.ZarCapability
+import com.example.system.quickActionIcon
 import com.example.ui.components.FocusParkingNode
 import com.example.ui.components.PermissionCapabilityRow
 import com.example.ui.components.StudioLivePreviewCard
@@ -951,6 +953,12 @@ fun CommandStudioScreen(
                                 checked = state.preferences.dynamicStatusPillEnabled,
                                 onCheckedChange = viewModel::setDynamicStatusPillEnabled
                             )
+                            PreferenceToggleRow(
+                                label = "Görsel Efektler (Eyecandy Paketi)",
+                                subtitle = "Önizleme Ambilight, canlı medya dalgası, buzlu cam dokusu, kenar ışıkları, ateşleme dalgası ve şelale liste açılışı",
+                                checked = state.preferences.eyecandyEffectsEnabled,
+                                onCheckedChange = viewModel::setEyecandyEffectsEnabled
+                            )
                         }
                     }
                 }
@@ -1090,6 +1098,192 @@ fun CommandStudioScreen(
                                 checked = state.preferences.workspacesEnabled,
                                 onCheckedChange = viewModel::setWorkspacesEnabled
                             )
+                        }
+                    }
+                }
+
+                // 7b. Decoupled Pluggable Quick Card Micro-Actions (Contact · File · App)
+                item(key = "quick_actions_studio_card") {
+                    var selectedTarget by remember { mutableStateOf(QuickActionTarget.CONTACT) }
+                    var qaLabel by remember { mutableStateOf("") }
+                    var qaTemplate by remember { mutableStateOf("") }
+                    var qaIconKey by remember { mutableStateOf("bolt") }
+
+                    val filteredActions = remember(state.preferences.quickActions, selectedTarget) {
+                        state.preferences.quickActions.filter { it.target == selectedTarget }
+                    }
+                    val iconChoices = remember {
+                        listOf(
+                            "bolt" to "Hızlı",
+                            "chat" to "Sohbet",
+                            "send" to "Gönder",
+                            "sms" to "SMS",
+                            "call" to "Ara",
+                            "email" to "E-posta",
+                            "copy" to "Kopyala",
+                            "link" to "Bağlantı",
+                            "pin" to "Sabitle",
+                            "share" to "Paylaş",
+                            "qr" to "QR",
+                            "open" to "Aç"
+                        )
+                    }
+                    val templatePlaceholder = when (selectedTarget) {
+                        QuickActionTarget.CONTACT -> "Örn: https://t.me/+{phone} veya viber://chat?number={e164}"
+                        QuickActionTarget.FILE -> "Örn: zar://file/pin veya https://ornek.com/?f={file_name}"
+                        QuickActionTarget.APP -> "Örn: https://play.google.com/store/apps/details?id={pkg}"
+                    }
+                    val tokenHint = when (selectedTarget) {
+                        QuickActionTarget.CONTACT -> "Değişkenler: {phone} · {raw_phone} · {e164} · {name} · {email}"
+                        QuickActionTarget.FILE -> "Değişkenler: {file_name} · {uri} · dahili: zar://file/pin|wifi|share|copy_name"
+                        QuickActionTarget.APP -> "Değişkenler: {pkg} · {name} · dahili: zar://app/info|copy_pkg|uninstall"
+                    }
+
+                    StudioCard(title = "Hızlı Kart Aksiyonları (Kişi · Dosya · Uygulama)") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "WhatsApp, Telegram, SMS veya numara/dosya/paket kabul eden herhangi bir uygulamayı kartlara tek dokunuş ve kaydırma aksiyonu olarak bağlayın.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            // Target selector chips
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(QuickActionTarget.entries, key = { it.name }) { target ->
+                                    val activeCount = state.preferences.quickActions.count { it.target == target && it.enabled }
+                                    ThemeChip(
+                                        label = "${target.label} ($activeCount)",
+                                        selected = selectedTarget == target,
+                                        onClick = { selectedTarget = target }
+                                    )
+                                }
+                            }
+
+                            // Existing actions for selected target
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                filteredActions.forEach { action ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = quickActionIcon(action.iconKey),
+                                                contentDescription = null,
+                                                tint = if (action.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = action.label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = action.uriTemplate,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (!action.isBuiltIn) {
+                                                IconButton(
+                                                    onClick = { viewModel.deleteCustomQuickAction(action.id) },
+                                                    modifier = Modifier.testTag("delete_quick_action_${action.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.DeleteOutline,
+                                                        contentDescription = "${action.label} aksiyonunu sil",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            Switch(
+                                                checked = action.enabled,
+                                                onCheckedChange = { checked ->
+                                                    viewModel.toggleQuickAction(action.id, checked)
+                                                },
+                                                modifier = Modifier.testTag("toggle_quick_action_${action.id}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            Text(
+                                text = "Yeni Özel Aksiyon Ekle (${selectedTarget.label})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = tokenHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            ZarOutlinedTextField(
+                                value = qaLabel,
+                                onValueChange = { qaLabel = it },
+                                labelText = "Etiket (Örn: Telegram, Viber, Play Store)",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_action_label_input")
+                            )
+                            ZarOutlinedTextField(
+                                value = qaTemplate,
+                                onValueChange = { qaTemplate = it },
+                                labelText = templatePlaceholder,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_action_template_input")
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(iconChoices, key = { it.first }) { (key, title) ->
+                                    ThemeChip(
+                                        label = title,
+                                        selected = qaIconKey == key,
+                                        onClick = { qaIconKey = key }
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (qaLabel.isNotBlank() && qaTemplate.isNotBlank()) {
+                                        viewModel.addCustomQuickAction(
+                                            target = selectedTarget,
+                                            label = qaLabel,
+                                            uriTemplate = qaTemplate,
+                                            iconKey = qaIconKey
+                                        )
+                                        qaLabel = ""
+                                        qaTemplate = ""
+                                    }
+                                },
+                                enabled = qaLabel.isNotBlank() && qaTemplate.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("add_custom_quick_action_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("${selectedTarget.label} Kartına Ekle")
+                            }
                         }
                     }
                 }

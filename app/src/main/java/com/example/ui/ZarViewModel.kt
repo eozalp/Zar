@@ -55,7 +55,10 @@ import com.example.system.CapabilityGrantState
 import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
+import com.example.system.CustomQuickAction
 import com.example.system.FilePowerTools
+import com.example.system.QuickActionTarget
+import com.example.system.buildContactActionVars
 import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
 import com.example.system.GestureBinding
@@ -2791,6 +2794,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 CommandDomain.CALL -> phone?.let { callPhoneDirectly(it); launched = true }
                 CommandDomain.SMS -> phone?.let { contactsBridge.sendSms(it, ""); launched = true }
                 CommandDomain.WHATSAPP -> phone?.let { contactsBridge.openWhatsApp(it, ""); launched = true }
+                CommandDomain.TELEGRAM -> phone?.let {
+                    val digits = it.filter(Char::isDigit)
+                    launchCustomUri("https://t.me/+$digits", "Telegram")
+                    launched = true
+                }
                 CommandDomain.EMAIL -> contact.primaryEmail?.let { contactsBridge.sendEmail(it, ""); launched = true }
                 else -> Unit
             }
@@ -2798,13 +2806,142 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Completely decoupled quick-action runner for Contact cards:
+     * Executes built-in zar:// actions or any user-configured URI scheme accepting {phone}/{raw_phone}/{name}/{email}.
+     */
+    fun executeContactCustomAction(contact: ContactEntry, action: CustomQuickAction) {
+        viewModelScope.launch {
+            repository.recordUsage("contact:${contact.id}")
+            val vars = buildContactActionVars(contact)
+            val resolved = action.resolveTemplate(vars).trim()
+            when {
+                resolved.startsWith("zar://copy/") -> {
+                    val text = resolved.removePrefix("zar://copy/").trim()
+                    if (text.isNotEmpty()) copyText(text, "${contact.displayName} kopyalandı")
+                    else showStatus("Kopyalanacak bilgi bulunamadı", isError = true)
+                }
+                resolved.startsWith("zar://qr/") -> {
+                    val payload = resolved.removePrefix("zar://qr/").split("|")
+                    val qrTitle = payload.getOrNull(0)?.ifBlank { contact.displayName } ?: contact.displayName
+                    val qrVal = payload.getOrNull(1)?.ifBlank { contact.primaryPhone.orEmpty() } ?: contact.primaryPhone.orEmpty()
+                    if (qrVal.isNotBlank()) showQr(qrTitle, qrVal)
+                    else showStatus("QR için numara bulunamadı", isError = true)
+                }
+                resolved.startsWith("mailto:") && contact.primaryEmail.isNullOrBlank() -> {
+                    showStatus("${contact.displayName} için e-posta kayıtlı değil", isError = true)
+                }
+                resolved.startsWith("tel:") -> {
+                    val phone = resolved.removePrefix("tel:").trim()
+                    if (phone.isNotBlank()) {
+                        callPhoneDirectly(phone)
+                        clearInput()
+                    }
+                }
+                else -> {
+                    if (launchCustomUri(resolved, action.label)) {
+                        clearInput()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Decoupled quick-action runner for File cards (Pin PiP, Wi-Fi Serve, Share, Copy Name, or custom URI/command).
+     */
+    fun executeFileCustomAction(file: SafFileItem, action: CustomQuickAction) {
+        when (action.uriTemplate.trim()) {
+            "zar://file/pin" -> pinFileDirectly(file)
+            "zar://file/wifi" -> serveSingleFileWifi(file)
+            "zar://file/share" -> shareFile(file)
+            "zar://file/copy_name" -> copyText(file.name, "Dosya adı kopyalandı")
+            else -> {
+                val resolved = action.resolveTemplate(
+                    mapOf(
+                        "file_name" to file.name,
+                        "uri" to file.documentUri.toString(),
+                        "folder" to file.folderLabel
+                    )
+                )
+                if (resolved.startsWith(".")) executeRawCommand(resolved)
+                else launchCustomUri(resolved, action.label)
+            }
+        }
+    }
+
+    /**
+     * Decoupled quick-action runner for App cards (App Info, Copy Package, Uninstall, or custom URI).
+     */
+    fun executeAppCustomAction(app: InstalledApp, action: CustomQuickAction) {
+        when (action.uriTemplate.trim()) {
+            "zar://app/info" -> previewApp(app)
+            "zar://app/copy_pkg" -> copyText(app.packageName, "Paket adı kopyalandı")
+            "zar://app/uninstall" -> {
+                val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { getApplication<Application>().startActivity(intent) }
+                    .onFailure { showStatus("Kaldırma penceresi açılamadı", isError = true) }
+            }
+            else -> {
+                val resolved = action.resolveTemplate(
+                    mapOf("pkg" to app.packageName, "name" to app.label)
+                )
+                if (resolved.startsWith(".")) executeRawCommand(resolved)
+                else launchCustomUri(resolved, action.label)
+            }
+        }
+    }
+
+    private fun launchCustomUri(uriString: String, label: String): Boolean {
+        if (uriString.isBlank()) {
+            showStatus("$label için geçerli hedef bulunamadı", isError = true)
+            return false
+        }
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            getApplication<Application>().startActivity(intent)
+            true
+        }.getOrElse {
+            showStatus("$label açılamadı (uyumlu uygulama bulunamadı)", isError = true)
+            false
+        }
+    }
+
+    fun toggleQuickAction(id: String, enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.toggleQuickAction(id, enabled) }
+    }
+
+    fun addCustomQuickAction(
+        target: QuickActionTarget,
+        label: String,
+        uriTemplate: String,
+        iconKey: String
+    ) {
+        viewModelScope.launch {
+            repository.preferencesStore.addCustomQuickAction(target, label, uriTemplate, iconKey)
+            showStatus("Hızlı aksiyon eklendi: ${label.trim()}")
+        }
+    }
+
+    fun deleteCustomQuickAction(id: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.deleteCustomQuickAction(id)
+            showStatus("Hızlı aksiyon kaldırıldı")
+        }
+    }
+
     // --- File Preview & Gesture Actions (Scenario 2) ---
 
-    fun openFilePreview(file: SafFileItem) {
+    fun openFilePreview(file: SafFileItem, originYFraction: Float = 0.5f) {
         if (FilePowerTools.isInspectableArchive(file)) {
             openArchiveExplorer(file)
             return
         }
+        _uiState.update { it.copy(previewOriginYFraction = originYFraction.coerceIn(0.08f, 0.92f)) }
         val siblings = resolvePreviewSiblings(file)
         loadFilePreviewInternal(file = file, keepFullScreen = false, siblingsOverride = siblings)
     }
@@ -3068,6 +3205,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLeftHandedMode(enabled: Boolean) {
         viewModelScope.launch { repository.preferencesStore.setLeftHandedMode(enabled) }
+    }
+
+    fun setEyecandyEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setEyecandyEffectsEnabled(enabled) }
     }
 
     fun onTrimMemory() {
@@ -3468,6 +3609,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyText(text: String, message: String = "Panoya kopyalandı") {
         hardwareBridge.copyToClipboard("Zar", text)
+        _uiState.update { it.copy(copyPulseNonce = it.copyPulseNonce + 1) }
         if (_uiState.value.preferences.clipboardHistoryEnabled && text.isNotBlank()) {
             viewModelScope.launch {
                 repository.preferencesStore.recordClipboardText(text)

@@ -8,11 +8,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.grammar.BangEngine
 import com.example.grammar.BangEntry
+import com.example.system.CustomQuickAction
 import com.example.system.GestureBinding
 import com.example.system.HomeGestureAction
 import com.example.system.HomeGestureConfig
 import com.example.system.HomeGestureTrigger
 import com.example.system.HomeWidgetEntry
+import com.example.system.QuickActionTarget
 import com.example.system.WallpaperConfig
 import com.example.system.WallpaperMode
 import com.example.system.WallpaperPreset
@@ -51,6 +53,7 @@ data class ZarPreferences(
     val swipeRowActionsEnabled: Boolean = true,
     val autoWallpaperContrastEnabled: Boolean = true,
     val leftHandedMode: Boolean = false,
+    val eyecandyEffectsEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
@@ -63,10 +66,14 @@ data class ZarPreferences(
     val snippets: List<SnippetEntry> = emptyList(),
     val customBangs: List<BangEntry> = emptyList(),
     val workspaces: List<WorkspaceSpace> = WorkspaceSpace.defaultSpaces(),
-    val activeSpaceId: String = WorkspaceSpace.DEFAULT_HOME_ID
+    val activeSpaceId: String = WorkspaceSpace.DEFAULT_HOME_ID,
+    val quickActions: List<CustomQuickAction> = CustomQuickAction.defaultActions()
 ) {
     val activeSpace: WorkspaceSpace
         get() = workspaces.firstOrNull { it.id == activeSpaceId } ?: workspaces.first()
+
+    fun enabledActionsFor(target: QuickActionTarget): List<CustomQuickAction> =
+        quickActions.filter { it.target == target && it.enabled }
 }
 
 class ZarPreferencesStore(private val context: Context) {
@@ -99,6 +106,7 @@ class ZarPreferencesStore(private val context: Context) {
         val SWIPE_ROW_ACTIONS_ENABLED = booleanPreferencesKey("swipe_row_actions_enabled")
         val AUTO_WALLPAPER_CONTRAST_ENABLED = booleanPreferencesKey("auto_wallpaper_contrast_enabled")
         val LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
+        val EYECANDY_EFFECTS_ENABLED = booleanPreferencesKey("eyecandy_effects_enabled")
         val HAPTIC = booleanPreferencesKey("haptic_feedback")
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
@@ -115,6 +123,7 @@ class ZarPreferencesStore(private val context: Context) {
         val CUSTOM_BANGS = stringPreferencesKey("custom_bangs_v1")
         val WORKSPACES = stringPreferencesKey("workspaces_v1")
         val ACTIVE_SPACE_ID = stringPreferencesKey("active_space_id_v1")
+        val QUICK_ACTIONS = stringPreferencesKey("quick_actions_v1")
     }
 
     val preferences: Flow<ZarPreferences> = context.zarDataStore.data.map { prefs ->
@@ -171,6 +180,7 @@ class ZarPreferencesStore(private val context: Context) {
             swipeRowActionsEnabled = prefs[Keys.SWIPE_ROW_ACTIONS_ENABLED] ?: true,
             autoWallpaperContrastEnabled = prefs[Keys.AUTO_WALLPAPER_CONTRAST_ENABLED] ?: true,
             leftHandedMode = prefs[Keys.LEFT_HANDED_MODE] ?: false,
+            eyecandyEffectsEnabled = prefs[Keys.EYECANDY_EFFECTS_ENABLED] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
@@ -183,7 +193,8 @@ class ZarPreferencesStore(private val context: Context) {
             snippets = SnippetEntry.decodeList(prefs[Keys.SNIPPETS]),
             customBangs = BangEngine.decodeCustomList(prefs[Keys.CUSTOM_BANGS]),
             workspaces = spaces,
-            activeSpaceId = activeSpaceId
+            activeSpaceId = activeSpaceId,
+            quickActions = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS])
         )
     }
 
@@ -295,6 +306,10 @@ class ZarPreferencesStore(private val context: Context) {
 
     suspend fun setLeftHandedMode(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.LEFT_HANDED_MODE] = enabled }
+    }
+
+    suspend fun setEyecandyEffectsEnabled(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.EYECANDY_EFFECTS_ENABLED] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {
@@ -497,6 +512,46 @@ class ZarPreferencesStore(private val context: Context) {
 
     suspend fun markContactsPermissionAsked() {
         context.zarDataStore.edit { it[Keys.CONTACTS_ASKED] = true }
+    }
+
+    suspend fun toggleQuickAction(id: String, enabled: Boolean) {
+        context.zarDataStore.edit { prefs ->
+            val current = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS])
+            val updated = current.map { if (it.id == id) it.copy(enabled = enabled) else it }
+            prefs[Keys.QUICK_ACTIONS] = CustomQuickAction.encodeList(updated)
+        }
+    }
+
+    suspend fun addCustomQuickAction(
+        target: QuickActionTarget,
+        label: String,
+        uriTemplate: String,
+        iconKey: String
+    ) {
+        val cleanLabel = label.trim()
+        val cleanUri = uriTemplate.trim()
+        if (cleanLabel.isEmpty() || cleanUri.isEmpty()) return
+        context.zarDataStore.edit { prefs ->
+            val current = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS])
+            val next = CustomQuickAction(
+                id = "custom_${System.currentTimeMillis()}",
+                target = target,
+                label = cleanLabel,
+                iconKey = iconKey.ifBlank { "bolt" },
+                uriTemplate = cleanUri,
+                enabled = true,
+                isBuiltIn = false
+            )
+            prefs[Keys.QUICK_ACTIONS] = CustomQuickAction.encodeList(current + next)
+        }
+    }
+
+    suspend fun deleteCustomQuickAction(id: String) {
+        context.zarDataStore.edit { prefs ->
+            val current = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS])
+            val updated = current.filterNot { it.id == id && !it.isBuiltIn }
+            prefs[Keys.QUICK_ACTIONS] = CustomQuickAction.encodeList(updated)
+        }
     }
 
     suspend fun applyAll(prefs: ZarPreferences) {

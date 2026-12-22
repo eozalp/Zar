@@ -70,19 +70,24 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.grammar.SmartSearchMatcher
+import com.example.system.CustomQuickAction
 import com.example.system.FileCategory
 import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
 import com.example.system.SafFileItem
+import com.example.system.quickActionIcon
 import com.example.ui.theme.LocalZarVisualStyle
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -137,7 +142,10 @@ fun GraduatedFileRow(
     showThumbnails: Boolean = true,
     highlightQuery: String = "",
     highlightEnabled: Boolean = true,
+    fileQuickActions: List<CustomQuickAction> = emptyList(),
+    onFileCustomAction: ((SafFileItem, CustomQuickAction) -> Unit)? = null,
     onTapPreview: () -> Unit,
+    onTapPreviewWithOrigin: ((Float) -> Unit)? = null,
     onDoubleTapOpen: () -> Unit,
     onLongPressMenu: () -> Unit,
     onActionShare: () -> Unit,
@@ -148,6 +156,8 @@ fun GraduatedFileRow(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
+    var rowOriginYFraction by remember(file.documentUri) { mutableFloatStateOf(0.5f) }
     val highlightColor = MaterialTheme.colorScheme.primary
     val dateStr = remember(file.lastModified) {
         graduatedDateFormatter.get()?.format(Date(file.lastModified)).orEmpty()
@@ -169,12 +179,19 @@ fun GraduatedFileRow(
         itemKey = file.documentUri.toString(),
         isSelected = isSelected,
         hapticEnabled = hapticEnabled,
-        modifier = modifier,
+        modifier = modifier.onGloballyPositioned { coords ->
+            val rootH = hostView.height.toFloat().coerceAtLeast(1f)
+            val centerY = coords.positionInRoot().y + coords.size.height * 0.5f
+            rowOriginYFraction = (centerY / rootH).coerceIn(0.08f, 0.92f)
+        },
         stage4Label = "Taşı / Ad",
         stage4Icon = Icons.Default.DriveFileMove,
         dangerPromptLabel = "Sil?",
         rowTestTag = "file_row_${file.name}",
-        onTap = onTapPreview,
+        onTap = {
+            if (onTapPreviewWithOrigin != null) onTapPreviewWithOrigin(rowOriginYFraction)
+            else onTapPreview()
+        },
         onDoubleTap = onDoubleTapOpen,
         onLongPress = onLongPressMenu,
         onStageTrigger = { stage ->
@@ -245,6 +262,21 @@ fun GraduatedFileRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+        }
+        if (onFileCustomAction != null && fileQuickActions.isNotEmpty()) {
+            fileQuickActions.take(2).forEach { qa ->
+                IconButton(
+                    onClick = { onFileCustomAction(file, qa) },
+                    modifier = Modifier.testTag("file_qa_${qa.id}")
+                ) {
+                    Icon(
+                        imageVector = quickActionIcon(qa.iconKey),
+                        contentDescription = qa.label,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }
