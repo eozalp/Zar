@@ -66,6 +66,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.preview.PinnedPreviewOverlay
 import com.example.preview.UniversalFilePreviewOverlay
 import com.example.system.CapabilityGrantState
 import com.example.system.FileThumbnailCache
@@ -534,6 +535,7 @@ private fun ZarAppRoot(
                     fuzzyEnabled = state.preferences.fuzzySearchEnabled,
                     highlightEnabled = state.preferences.highlightMatchText,
                     hapticEnabled = state.preferences.hapticFeedback,
+                    leftHandedMode = state.preferences.leftHandedMode,
                     onLaunchApp = { app ->
                         viewModel.dismissAppDrawer()
                         viewModel.launchApp(app)
@@ -621,7 +623,15 @@ private fun ZarAppRoot(
                         content = state.previewContent,
                         isFullScreen = state.isPreviewFullScreen,
                         siblingFiles = state.previewSiblings,
+                        pinnedFile = state.pinnedPreviewFile,
+                        pinnedContent = state.pinnedPreviewContent,
+                        hapticEnabled = state.preferences.hapticFeedback,
                         onNavigateSibling = viewModel::openSiblingPreview,
+                        onPinPreview = viewModel::pinActivePreview,
+                        onSelectPinnedPdfPage = viewModel::selectPinnedPdfPage,
+                        onStartBackgroundPlay = { targetFile, posMs, speed ->
+                            viewModel.startBackgroundMedia(targetFile, posMs, speed, closePreview = true)
+                        },
                         onToggleFullScreen = viewModel::togglePreviewFullScreen,
                         onSelectPdfPage = viewModel::selectPdfPage,
                         onServeWifi = viewModel::serveSingleFileWifi,
@@ -637,6 +647,25 @@ private fun ZarAppRoot(
                         onClose = viewModel::closeFilePreview
                     )
                 }
+            }
+
+            // Floating Ghost-Glass Pinned Preview PiP (draggable + edge-dockable while using Zar)
+            val pinnedFile = state.pinnedPreviewFile
+            val pinnedContent = state.pinnedPreviewContent
+            if (pinnedFile != null &&
+                pinnedContent != null &&
+                state.activePreviewFile == null &&
+                !state.showAppDrawer &&
+                !(state.showQuickSketch && !state.isQuickSketchMinimized)
+            ) {
+                PinnedPreviewOverlay(
+                    file = pinnedFile,
+                    content = pinnedContent,
+                    hapticEnabled = state.preferences.hapticFeedback,
+                    onSelectPdfPage = viewModel::selectPinnedPdfPage,
+                    onExpand = viewModel::restorePinnedPreview,
+                    onUnpin = viewModel::unpinPreview
+                )
             }
 
             // Shared Customization Modals (reachable from both Home and Studio)

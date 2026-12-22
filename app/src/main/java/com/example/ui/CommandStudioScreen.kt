@@ -968,6 +968,12 @@ fun CommandStudioScreen(
                                 onCheckedChange = viewModel::setThumbFirstResults
                             )
                             PreferenceToggleRow(
+                                label = "Sol El Modu (Adaptif Başparmak)",
+                                subtitle = "Kapsül ana düğmesini ve A–Z kaydırma şeridini sol başparmağa göre aynalar",
+                                checked = state.preferences.leftHandedMode,
+                                onCheckedChange = viewModel::setLeftHandedMode
+                            )
+                            PreferenceToggleRow(
                                 label = "Canlı Token Kapsülleri (.d · .pdf · .sun)",
                                 subtitle = "Komut yazarken her eki tek dokunuşla çıkarılabilen renkli kapsüllere dönüştürür",
                                 checked = state.preferences.liveTokenPillsEnabled,

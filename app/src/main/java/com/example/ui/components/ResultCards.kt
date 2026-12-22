@@ -207,11 +207,45 @@ fun UniversalMatchRow(
         else -> null
     }
 
+    val startSecondarySwipe: SwipeRowAction? = when (match) {
+        is UniversalMatch.AppMatch -> SwipeRowAction(
+            label = "Aç",
+            icon = Icons.Default.Bolt,
+            containerColor = primaryContainer,
+            contentColor = onPrimaryContainer,
+            onTrigger = onSelect
+        )
+        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+            SwipeRowAction(
+                label = "WhatsApp",
+                icon = Icons.AutoMirrored.Filled.Chat,
+                containerColor = tertiaryContainer,
+                contentColor = onTertiaryContainer,
+                onTrigger = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) }
+            )
+        } else null
+        else -> null
+    }
+    val endSecondarySwipe: SwipeRowAction? = when (match) {
+        is UniversalMatch.ContactMatch -> if (match.contact.primaryPhone != null) {
+            SwipeRowAction(
+                label = "SMS",
+                icon = Icons.Default.Sms,
+                containerColor = secondaryContainer,
+                contentColor = onSecondaryContainer,
+                onTrigger = { onQuickContactAction(match.contact, CommandDomain.SMS) }
+            )
+        } else null
+        else -> null
+    }
+
     SwipeActionRow(
         enabled = swipeActionsEnabled,
         hapticEnabled = hapticEnabled,
         startAction = startSwipe,
+        startSecondaryAction = startSecondarySwipe,
         endAction = endSwipe,
+        endSecondaryAction = endSecondarySwipe,
         modifier = modifier
     ) {
         Column(
@@ -220,6 +254,7 @@ fun UniversalMatchRow(
                 .tactilePressScale(rowInteraction, pressedScale = 0.98f)
                 .clip(RoundedCornerShape(18.dp))
                 .background(bgColor)
+                .touchSpecularGlint(cornerRadius = 18.dp, enabled = true)
                 .combinedClickable(
                     interactionSource = rowInteraction,
                     indication = androidx.compose.material3.ripple(),
@@ -591,17 +626,39 @@ fun ContactCommandRow(
         )
     } else null
 
+    val startSecondarySwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
+        SwipeRowAction(
+            label = "SMS",
+            icon = Icons.Default.Sms,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            onTrigger = { onQuickContactAction(contact, CommandDomain.SMS) }
+        )
+    } else null
+    val endSecondarySwipe = if (onQuickContactAction != null && contact.primaryPhone != null) {
+        SwipeRowAction(
+            label = "Telegram",
+            icon = Icons.AutoMirrored.Filled.Send,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            onTrigger = { onQuickContactAction(contact, CommandDomain.TELEGRAM) }
+        )
+    } else null
+
     SwipeActionRow(
         enabled = swipeActionsEnabled,
         hapticEnabled = hapticEnabled,
         startAction = startSwipe,
-        endAction = endSwipe
+        startSecondaryAction = startSecondarySwipe,
+        endAction = endSwipe,
+        endSecondaryAction = endSecondarySwipe
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+                .touchSpecularGlint(cornerRadius = 18.dp, enabled = true)
                 .combinedClickable(
                     onClick = { onTapContact(contact, null) },
                     onLongClick = onLongPressPreview

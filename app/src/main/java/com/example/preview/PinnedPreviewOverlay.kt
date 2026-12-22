@@ -1,0 +1,594 @@
+package com.example.preview
+
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.system.FileCategory
+import com.example.system.SafFileItem
+import com.example.ui.components.rememberZarHaptics
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalZarVisualStyle
+import java.io.File
+import kotlin.math.roundToInt
+
+private enum class PinnedCardMode { COMPACT, READING, GHOST }
+private enum class DockedEdge { NONE, LEFT, RIGHT }
+
+/**
+ * Ghost-Glass floating PiP overlay for pinned file previews:
+ * - Drag anywhere across the launcher while typing, calculating, or calling.
+ * - Push into left/right screen edge to collapse into a slim glass Edge Tab (Kenar Kulakçığı).
+ * - Double-tap card to cycle Compact ↔ Reading ↔ Semi-Transparent Ghost mode.
+ * - Supports live PDF page stepping, text scrolling, images, and 1-tap expand back to full screen.
+ */
+@Composable
+fun PinnedPreviewOverlay(
+    file: SafFileItem,
+    content: FilePreviewContent,
+    hapticEnabled: Boolean,
+    onSelectPdfPage: (Int) -> Unit,
+    onExpand: () -> Unit,
+    onUnpin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visualStyle = LocalZarVisualStyle.current
+    val density = LocalDensity.current
+    val haptics = rememberZarHaptics(hapticEnabled)
+
+    var cardMode by remember(file.documentUri) { mutableStateOf(PinnedCardMode.COMPACT) }
+    var dockedEdge by remember(file.documentUri) { mutableStateOf(DockedEdge.NONE) }
+    var offsetX by remember(file.documentUri) { mutableFloatStateOf(Float.NaN) }
+    var offsetY by remember(file.documentUri) { mutableFloatStateOf(Float.NaN) }
+
+    val targetWidth by animateDpAsState(
+        targetValue = when (cardMode) {
+            PinnedCardMode.COMPACT -> 226.dp
+            PinnedCardMode.READING -> 308.dp
+            PinnedCardMode.GHOST -> 248.dp
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "pinned_pip_width"
+    )
+    val targetHeight by animateDpAsState(
+        targetValue = when (cardMode) {
+            PinnedCardMode.COMPACT -> 178.dp
+            PinnedCardMode.READING -> 252.dp
+            PinnedCardMode.GHOST -> 196.dp
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "pinned_pip_height"
+    )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (cardMode == PinnedCardMode.GHOST) 0.66f else 0.96f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "pinned_pip_alpha"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val containerW = with(density) { maxWidth.toPx() }
+        val containerH = with(density) { maxHeight.toPx() }
+        val cardW = with(density) { targetWidth.toPx() }
+        val cardH = with(density) { targetHeight.toPx() }
+        val marginPx = with(density) { 12.dp.toPx() }
+        val topSafePx = with(density) { 64.dp.toPx() }
+        val bottomSafePx = with(density) { 108.dp.toPx() }
+
+        if (offsetX.isNaN()) {
+            offsetX = (containerW - cardW - marginPx).coerceAtLeast(marginPx)
+        }
+        if (offsetY.isNaN()) {
+            offsetY = topSafePx
+        }
+
+        val clampedX = offsetX.coerceIn(marginPx, (containerW - cardW - marginPx).coerceAtLeast(marginPx))
+        val clampedY = offsetY.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
+
+        if (dockedEdge != DockedEdge.NONE) {
+            val isLeft = dockedEdge == DockedEdge.LEFT
+            val tabShape = if (isLeft) {
+                RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)
+            } else {
+                RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
+            }
+            val tabY = clampedY.coerceIn(topSafePx, (containerH - with(density) { 140.dp.toPx() }).coerceAtLeast(topSafePx))
+            Surface(
+                onClick = {
+                    haptics.detent()
+                    dockedEdge = DockedEdge.NONE
+                    offsetX = if (isLeft) marginPx else (containerW - cardW - marginPx).coerceAtLeast(marginPx)
+                },
+                shape = tabShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                    alpha = visualStyle.surfaceAlpha(0.95f, 0.88f)
+                ),
+                border = visualStyle.glassSpecularBorder()
+                    ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(if (isLeft) Alignment.TopStart else Alignment.TopEnd)
+                    .offset { IntOffset(0, tabY.roundToInt()) }
+                    .pointerInput(isLeft) {
+                        detectDragGestures(
+                            onDrag = { change, drag ->
+                                change.consume()
+                                offsetY = (offsetY + drag.y).coerceIn(topSafePx, containerH - bottomSafePx)
+                                val pulledInward = (isLeft && drag.x > 16f) || (!isLeft && drag.x < -16f)
+                                if (pulledInward) {
+                                    haptics.detent()
+                                    dockedEdge = DockedEdge.NONE
+                                    offsetX = if (isLeft) marginPx else (containerW - cardW - marginPx).coerceAtLeast(marginPx)
+                                }
+                            }
+                        )
+                    }
+                    .testTag("pinned_preview_edge_tab")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp)
+                ) {
+                    if (!isLeft) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Sabitli önizlemeyi aç",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = categoryIcon(file.category),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (isLeft) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Sabitli önizlemeyi aç",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            val animX by animateFloatAsState(
+                targetValue = clampedX,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                label = "pinned_pip_x"
+            )
+            val animY by animateFloatAsState(
+                targetValue = clampedY,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                label = "pinned_pip_y"
+            )
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                    alpha = visualStyle.surfaceAlpha(0.97f, 0.90f)
+                ),
+                border = visualStyle.glassSpecularBorder()
+                    ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
+                    .width(targetWidth)
+                    .height(targetHeight)
+                    .graphicsLayer { alpha = cardAlpha }
+                    .pointerInput(file.documentUri, containerW, containerH, cardW, cardH) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                offsetX += dragAmount.x
+                                offsetY += dragAmount.y
+                            },
+                            onDragEnd = {
+                                val edgeTrigger = with(density) { 42.dp.toPx() }
+                                when {
+                                    offsetX < -edgeTrigger -> {
+                                        haptics.stage2Lock()
+                                        dockedEdge = DockedEdge.LEFT
+                                    }
+                                    offsetX + cardW > containerW + edgeTrigger -> {
+                                        haptics.stage2Lock()
+                                        dockedEdge = DockedEdge.RIGHT
+                                    }
+                                    else -> {
+                                        offsetX = offsetX.coerceIn(marginPx, (containerW - cardW - marginPx).coerceAtLeast(marginPx))
+                                        offsetY = offsetY.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    .testTag("pinned_preview_pip_card")
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Compact Glass Drag Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                            .pointerInput(file.documentUri) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        haptics.tick()
+                                        cardMode = when (cardMode) {
+                                            PinnedCardMode.COMPACT -> PinnedCardMode.READING
+                                            PinnedCardMode.READING -> PinnedCardMode.GHOST
+                                            PinnedCardMode.GHOST -> PinnedCardMode.COMPACT
+                                        }
+                                    }
+                                )
+                            }
+                            .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = file.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when (cardMode) {
+                                    PinnedCardMode.COMPACT -> "Çift tık: büyüt · kenara it: gizle"
+                                    PinnedCardMode.READING -> "Okuma modu · çift tık: hayalet"
+                                    PinnedCardMode.GHOST -> "Hayalet cam · çift tık: kompakt"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onExpand,
+                            modifier = Modifier.testTag("pinned_pip_expand_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Tam ekran aç",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onUnpin,
+                            modifier = Modifier.testTag("pinned_pip_close_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Sabitlemeyi kaldır",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    // Miniature Content Body (double-tap also cycles mode)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .pointerInput(file.documentUri) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        haptics.tick()
+                                        cardMode = when (cardMode) {
+                                            PinnedCardMode.COMPACT -> PinnedCardMode.READING
+                                            PinnedCardMode.READING -> PinnedCardMode.GHOST
+                                            PinnedCardMode.GHOST -> PinnedCardMode.COMPACT
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        PinnedPreviewBody(
+                            file = file,
+                            content = content,
+                            onSelectPdfPage = onSelectPdfPage
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PinnedPreviewBody(
+    file: SafFileItem,
+    content: FilePreviewContent,
+    onSelectPdfPage: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    when (content) {
+        is FilePreviewContent.ImageContent -> {
+            val dataModel: Any = remember(file.documentUri, file.localPath) {
+                file.localPath?.let { File(it) }?.takeIf { it.exists() } ?: file.documentUri
+            }
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(dataModel)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = file.name,
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF101216))
+            )
+        }
+        is FilePreviewContent.PdfContent -> {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFF3F4F6))
+            ) {
+                Image(
+                    bitmap = content.pageBitmap,
+                    contentDescription = "PDF sayfa ${content.currentPage + 1}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (content.pageCount > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = { if (content.currentPage > 0) onSelectPdfPage(content.currentPage - 1) },
+                                enabled = content.currentPage > 0
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "Önceki sayfa",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "${content.currentPage + 1}/${content.pageCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(
+                                onClick = { if (content.currentPage < content.pageCount - 1) onSelectPdfPage(content.currentPage + 1) },
+                                enabled = content.currentPage < content.pageCount - 1
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Sonraki sayfa",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is FilePreviewContent.TextCodeContent -> {
+            val scrollState = rememberScrollState()
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = content.text.take(4000),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        is FilePreviewContent.AudioContent -> {
+            Row(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (content.albumArt != null) {
+                    Image(
+                        bitmap = content.albumArt,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = content.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (content.artist.isNotBlank()) {
+                        Text(
+                            text = content.artist,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        is FilePreviewContent.BinaryContent -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "SHA-256: ${content.sha256Short}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                content.hexRows.take(5).forEach { (hex, ascii) ->
+                    Text(
+                        text = "$hex  $ascii",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        else -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = categoryIcon(file.category),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun categoryIcon(category: FileCategory) = when (category) {
+    FileCategory.IMAGE -> Icons.Default.Image
+    FileCategory.PDF -> Icons.Default.PictureAsPdf
+    FileCategory.VIDEO -> Icons.Default.Movie
+    FileCategory.AUDIO -> Icons.Default.AudioFile
+    FileCategory.ARCHIVE -> Icons.Default.FolderZip
+    else -> Icons.Default.Description
+}

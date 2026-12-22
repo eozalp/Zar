@@ -21,9 +21,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -52,6 +54,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardTab
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
@@ -70,6 +74,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -148,6 +153,7 @@ private val QUICK_DOT_ITEMS = listOf(
 
 enum class CapsulePrimaryAction { RUN, CALL, PREVIEW, WEB }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CommandCapsuleBar(
     inputText: String,
@@ -159,6 +165,8 @@ fun CommandCapsuleBar(
     dotQuickMenuEnabled: Boolean = true,
     capsuleAuraEnabled: Boolean = true,
     liveTokenPillsEnabled: Boolean = true,
+    leftHandedMode: Boolean = false,
+    isKeyboardOpen: Boolean = false,
     hasCalcResult: Boolean = false,
     calcValueText: String? = null,
     hasBangMatch: Boolean = false,
@@ -175,6 +183,9 @@ fun CommandCapsuleBar(
     onHistoryPrev: () -> Boolean = { false },
     onHistoryNext: () -> Boolean = { false },
     onRecallLastCommand: () -> Boolean = { false },
+    onCycleWorkspace: ((Int) -> Unit)? = null,
+    onOpenAppDrawer: (() -> Unit)? = null,
+    onTriggerIslandReach: (() -> Unit)? = null,
     onDismissKeyboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -193,6 +204,8 @@ fun CommandCapsuleBar(
     var scrubCarryPx by remember { mutableFloatStateOf(0f) }
     var executePulseNonce by remember { mutableStateOf(0) }
     var executePulseActive by remember { mutableStateOf(false) }
+    var lastClearedText by remember { mutableStateOf<String?>(null) }
+    var showCommandFan by remember { mutableStateOf(false) }
 
     LaunchedEffect(executePulseNonce) {
         if (executePulseNonce > 0) {
@@ -428,8 +441,89 @@ fun CommandCapsuleBar(
             )
         }
 
+        // 2a-0. Dot-Hold Command Fan (long-pressing the capsule leading icon opens 1-tap ergonomic fan)
+        LaunchedEffect(liveText) {
+            if (liveText.isNotEmpty() && showCommandFan) showCommandFan = false
+        }
+        AnimatedVisibility(
+            visible = showCommandFan,
+            enter = springEnter,
+            exit = fadeOut(tween(110)) + slideOutVertically { it / 3 }
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.testTag("dot_hold_command_fan")
+            ) {
+                item(key = "fan_files") {
+                    CommandFanChip(
+                        token = ".d",
+                        label = "Dosya",
+                        icon = Icons.Default.Folder,
+                        onClick = {
+                            zarHaptics.tick()
+                            showCommandFan = false
+                            onQuickDotCommand(".d ", false)
+                            activateInput()
+                        }
+                    )
+                }
+                item(key = "fan_cmd") {
+                    CommandFanChip(
+                        token = ".k",
+                        label = "Komut",
+                        icon = Icons.Default.Bolt,
+                        onClick = {
+                            zarHaptics.tick()
+                            showCommandFan = false
+                            onQuickDotCommand(".k ", false)
+                            activateInput()
+                        }
+                    )
+                }
+                item(key = "fan_sketch") {
+                    CommandFanChip(
+                        token = ".çiz",
+                        label = "Çizim",
+                        icon = Icons.Default.Brush,
+                        onClick = {
+                            zarHaptics.confirm()
+                            showCommandFan = false
+                            onQuickDotCommand(".çiz", true)
+                        }
+                    )
+                }
+                if (onCycleWorkspace != null) {
+                    item(key = "fan_space") {
+                        CommandFanChip(
+                            token = ".alan",
+                            label = "Alan",
+                            icon = Icons.Default.Layers,
+                            onClick = {
+                                zarHaptics.stage2Lock()
+                                showCommandFan = false
+                                onCycleWorkspace.invoke(1)
+                            }
+                        )
+                    }
+                }
+                item(key = "fan_studio") {
+                    CommandFanChip(
+                        token = "Stüdyo",
+                        label = "",
+                        icon = Icons.Default.Tune,
+                        onClick = {
+                            zarHaptics.tick()
+                            showCommandFan = false
+                            onOpenStudio()
+                        }
+                    )
+                }
+            }
+        }
+
         // 2a. #3 Instant Dot Quick Domain Strip (ONLY when user types single `.`)
-        val showDotQuickMenu = dotQuickMenuEnabled && liveText == "."
+        val showDotQuickMenu = dotQuickMenuEnabled && liveText == "." && !showCommandFan
         AnimatedVisibility(
             visible = showDotQuickMenu,
             enter = springEnter,
@@ -606,12 +700,24 @@ fun CommandCapsuleBar(
                     scaleY = capsulePulseScale
                 }
                 .then(borderModifier)
+                .touchSpecularGlint(
+                    cornerRadius = animatedCornerDp,
+                    glintColor = auraPrimary,
+                    enabled = true
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = activateInput
                 )
-                .pointerInput(prediction.acceptCompletionText, liveText, capsuleGesturesEnabled) {
+                .pointerInput(
+                    prediction.acceptCompletionText,
+                    liveText,
+                    capsuleGesturesEnabled,
+                    isKeyboardOpen,
+                    isFocused,
+                    lastClearedText
+                ) {
                     detectDragGestures(
                         onDragStart = {
                             dragDx = 0f
@@ -625,39 +731,72 @@ fun CommandCapsuleBar(
                             val absX = kotlin.math.abs(dragDx)
                             val absY = kotlin.math.abs(dragDy)
                             if (absX >= absY) {
-                                // Horizontal gesture on capsule
+                                // Horizontal gesture on capsule: Ghost accept · 1-Step Undo · Workspace Switch · Flick-Clear
                                 when {
                                     dragDx > 56f -> {
                                         val acceptedGhost = prediction.acceptCompletionText != null && onAcceptGhost()
                                         if (acceptedGhost) {
                                             zarHaptics.confirm()
                                             activateInput()
+                                        } else if (liveText.isEmpty() && !lastClearedText.isNullOrEmpty()) {
+                                            // Kinetic 1-Step Undo after flick-clear!
+                                            val restored = lastClearedText.orEmpty()
+                                            lastClearedText = null
+                                            textFieldState.setTextAndPlaceCursorAtEnd(restored)
+                                            onInputChange(restored)
+                                            zarHaptics.confirm()
+                                            activateInput()
+                                        } else if (capsuleGesturesEnabled && liveText.isNotEmpty() && onHistoryPrev()) {
+                                            zarHaptics.tick()
+                                            activateInput()
+                                        } else if (capsuleGesturesEnabled && liveText.isEmpty() && onCycleWorkspace != null) {
+                                            zarHaptics.stage2Lock()
+                                            onCycleWorkspace.invoke(-1)
                                         } else if (capsuleGesturesEnabled && onHistoryPrev()) {
                                             zarHaptics.tick()
                                             activateInput()
                                         }
                                     }
                                     dragDx < -64f -> {
-                                        val cycledNext = capsuleGesturesEnabled && onHistoryNext()
+                                        val cycledNext = capsuleGesturesEnabled && liveText.isNotEmpty() && onHistoryNext()
                                         if (cycledNext) {
                                             zarHaptics.tick()
                                         } else if (liveText.isNotEmpty()) {
+                                            // Kinetic Flick-Clear (saved for 1-Step Undo via flick right)
+                                            lastClearedText = liveText
                                             zarHaptics.reject()
                                             onClear()
+                                        } else if (capsuleGesturesEnabled && onCycleWorkspace != null) {
+                                            zarHaptics.stage2Lock()
+                                            onCycleWorkspace.invoke(1)
                                         }
                                     }
                                 }
                             } else if (capsuleGesturesEnabled) {
-                                // Vertical terminal-like gesture on capsule
+                                // Vertical liquid-capsule gestures: Pull down -> Dismiss IME or Reach Island · Pull up -> Recall / App Drawer
                                 when {
                                     dragDy > 48f -> {
-                                        zarHaptics.tick()
-                                        onDismissKeyboard()
+                                        if (isKeyboardOpen || isFocused) {
+                                            zarHaptics.tick()
+                                            onDismissKeyboard()
+                                        } else if (onTriggerIslandReach != null) {
+                                            zarHaptics.stage2Lock()
+                                            onTriggerIslandReach.invoke()
+                                        } else {
+                                            zarHaptics.tick()
+                                            onDismissKeyboard()
+                                        }
                                     }
-                                    dragDy < -48f && liveText.isEmpty() -> {
-                                        if (onRecallLastCommand()) {
+                                    dragDy < -52f && liveText.isEmpty() -> {
+                                        if (dragDy < -120f && onOpenAppDrawer != null) {
+                                            zarHaptics.stage2Lock()
+                                            onOpenAppDrawer.invoke()
+                                        } else if (onRecallLastCommand()) {
                                             zarHaptics.confirm()
                                             activateInput()
+                                        } else if (onOpenAppDrawer != null) {
+                                            zarHaptics.stage2Lock()
+                                            onOpenAppDrawer.invoke()
                                         }
                                     }
                                 }
@@ -673,38 +812,188 @@ fun CommandCapsuleBar(
                 }
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = if (cursorScrubberEnabled && liveText.length >= 2) 0.dp else 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AnimatedContent(
-                        targetState = isCommandMode,
-                        transitionSpec = {
-                            fadeIn(tween(130)) togetherWith fadeOut(tween(90))
-                        },
-                        label = "capsule_prefix_mode"
-                    ) { cmdMode ->
-                        if (cmdMode) {
-                            Text(
-                                text = ".",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 22.sp,
-                                color = auraPrimary
+                val leadingPrefixBadge: @Composable () -> Unit = {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = activateInput,
+                                onLongClick = {
+                                    zarHaptics.stage2Lock()
+                                    showCommandFan = !showCommandFan
+                                }
                             )
-                        } else {
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .testTag("capsule_prefix_fan_trigger"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = isCommandMode,
+                            transitionSpec = {
+                                fadeIn(tween(130)) togetherWith fadeOut(tween(90))
+                            },
+                            label = "capsule_prefix_mode"
+                        ) { cmdMode ->
+                            if (cmdMode) {
+                                Text(
+                                    text = ".",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    color = auraPrimary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Ara veya basılı tutarak hızlı menüyü aç",
+                                    tint = if (showCommandFan || hasCalcResult || hasBangMatch) auraPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val primaryActionCluster: @Composable () -> Unit = {
+                    if (liveText.isEmpty()) {
+                        IconButton(
+                            onClick = onOpenStudio,
+                            modifier = Modifier.testTag("open_studio_button")
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                tint = if (hasCalcResult || hasBangMatch) auraPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = stringResource(R.string.settings_content_desc),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 modifier = Modifier.size(21.dp)
                             )
                         }
+                    } else {
+                        val clearBtn: @Composable () -> Unit = {
+                            IconButton(
+                                onClick = {
+                                    lastClearedText = liveText
+                                    zarHaptics.reject()
+                                    onClear()
+                                },
+                                modifier = Modifier.testTag("clear_input_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.clear_content_desc),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        val ctaBtn: @Composable () -> Unit = {
+                            val runInteraction = remember { MutableInteractionSource() }
+                            if (!calcValueText.isNullOrBlank() && onCopyCalcValue != null) {
+                                Surface(
+                                    onClick = {
+                                        zarHaptics.confirm()
+                                        executePulseNonce += 1
+                                        onCopyCalcValue()
+                                    },
+                                    interactionSource = runInteraction,
+                                    shape = CircleShape,
+                                    color = zarColors.success,
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .tactilePressScale(runInteraction, pressedScale = 0.94f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("run_command_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                                    ) {
+                                        RollingOdometerText(
+                                            text = "= $calcValueText",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Sonucu kopyala",
+                                            tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                val actionIcon = when {
+                                    hasBangMatch -> Icons.Default.Public
+                                    primaryActionHint == CapsulePrimaryAction.CALL -> Icons.Default.Call
+                                    primaryActionHint == CapsulePrimaryAction.PREVIEW -> Icons.Default.Visibility
+                                    primaryActionHint == CapsulePrimaryAction.WEB -> Icons.Default.Public
+                                    else -> Icons.AutoMirrored.Filled.ArrowForward
+                                }
+                                Surface(
+                                    onClick = {
+                                        zarHaptics.confirm()
+                                        executePulseNonce += 1
+                                        onExecute()
+                                    },
+                                    interactionSource = runInteraction,
+                                    shape = CircleShape,
+                                    color = if (primaryActionHint == CapsulePrimaryAction.CALL) zarColors.success else auraPrimary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .tactilePressScale(runInteraction, pressedScale = 0.92f)
+                                        .testTag("run_command_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(48.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = actionIcon,
+                                            transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
+                                            label = "capsule_cta_icon"
+                                        ) { icon ->
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = stringResource(R.string.run_content_desc),
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (leftHandedMode) {
+                            ctaBtn()
+                            clearBtn()
+                        } else {
+                            clearBtn()
+                            ctaBtn()
+                        }
                     }
+                }
 
-                    Spacer(Modifier.width(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = if (leftHandedMode) 6.dp else 10.dp,
+                            end = if (leftHandedMode) 10.dp else 6.dp,
+                            top = 5.dp,
+                            bottom = if (cursorScrubberEnabled && liveText.length >= 2) 0.dp else 5.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (leftHandedMode) {
+                        primaryActionCluster()
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        leadingPrefixBadge()
+                        Spacer(Modifier.width(6.dp))
+                    }
 
                     val sharedTextStyle = TextStyle(
                         fontFamily = if (isCommandMode) JetBrainsMonoFontFamily else MaterialTheme.typography.bodyLarge.fontFamily,
@@ -814,113 +1103,11 @@ fun CommandCapsuleBar(
                         }
                     }
 
-                    if (liveText.isEmpty()) {
-                        IconButton(
-                            onClick = onOpenStudio,
-                            modifier = Modifier.testTag("open_studio_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.settings_content_desc),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
+                    if (leftHandedMode) {
+                        Spacer(Modifier.width(6.dp))
+                        leadingPrefixBadge()
                     } else {
-                        IconButton(
-                            onClick = {
-                                zarHaptics.reject()
-                                onClear()
-                            },
-                            modifier = Modifier.testTag("clear_input_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.clear_content_desc),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        val runInteraction = remember { MutableInteractionSource() }
-                        if (!calcValueText.isNullOrBlank() && onCopyCalcValue != null) {
-                            // Morphing inline `= result` copy pill with rolling odometer digits
-                            Surface(
-                                onClick = {
-                                    zarHaptics.confirm()
-                                    executePulseNonce += 1
-                                    onCopyCalcValue()
-                                },
-                                interactionSource = runInteraction,
-                                shape = CircleShape,
-                                color = zarColors.success,
-                                modifier = Modifier
-                                    .padding(end = 2.dp)
-                                    .tactilePressScale(runInteraction, pressedScale = 0.94f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("run_command_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
-                                ) {
-                                    RollingOdometerText(
-                                        text = "= $calcValueText",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = "Sonucu kopyala",
-                                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            // Morphing Primary Action Button (Call / Preview / Web / Run)
-                            val actionIcon = when {
-                                hasBangMatch -> Icons.Default.Public
-                                primaryActionHint == CapsulePrimaryAction.CALL -> Icons.Default.Call
-                                primaryActionHint == CapsulePrimaryAction.PREVIEW -> Icons.Default.Visibility
-                                primaryActionHint == CapsulePrimaryAction.WEB -> Icons.Default.Public
-                                else -> Icons.AutoMirrored.Filled.ArrowForward
-                            }
-                            Surface(
-                                onClick = {
-                                    zarHaptics.confirm()
-                                    executePulseNonce += 1
-                                    onExecute()
-                                },
-                                interactionSource = runInteraction,
-                                shape = CircleShape,
-                                color = if (primaryActionHint == CapsulePrimaryAction.CALL) zarColors.success else auraPrimary,
-                                modifier = Modifier
-                                    .padding(end = 2.dp)
-                                    .tactilePressScale(runInteraction, pressedScale = 0.92f)
-                                    .testTag("run_command_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AnimatedContent(
-                                        targetState = actionIcon,
-                                        transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
-                                        label = "capsule_cta_icon"
-                                    ) { icon ->
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = stringResource(R.string.run_content_desc),
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        primaryActionCluster()
                     }
                 }
 
@@ -1014,6 +1201,60 @@ fun CommandCapsuleBar(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandFanChip(
+    token: String,
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    val visualStyle = LocalZarVisualStyle.current
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.86f)
+        ),
+        border = visualStyle.glassSpecularBorder(),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .tactilePressScale(interaction, pressedScale = 0.94f)
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("command_fan_$token")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = token,
+                fontFamily = if (token.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.labelLarge.fontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+            if (label.isNotEmpty()) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
         }
     }

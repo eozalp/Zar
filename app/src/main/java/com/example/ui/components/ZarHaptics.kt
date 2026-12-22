@@ -9,16 +9,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 
 /**
- * Semantic tactile feedback language for Zar:
- * Distinct haptic signatures let the user feel token locks, swipe detents, confirmations,
- * and destructive/error feedback without even looking at the screen.
+ * Semantic Micro-Haptic Grammar for Zar:
+ * Distinct tactile signatures let the user feel scrub ticks, stage-1 detents,
+ * deep stage-2 / pin locks, confirmations, and boundary bumps without looking.
  */
 @Immutable
 class ZarHapticController(
     private val view: View,
     private val enabled: Boolean
 ) {
-    /** Crisp mechanical tick for cursor scrubbing, dot menu chips, and token snaps. */
+    /** Crisp watch-gear tick for cursor scrubbing, filmstrip, A-Z wave, and dot fan chips. */
     fun tick() {
         if (!enabled) return
         val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -29,13 +29,37 @@ class ZarHapticController(
         view.performHapticFeedback(constant)
     }
 
-    /** Tactile detent when crossing a swipe-to-action threshold or snap point. */
+    /** Stage-1 tactile detent when crossing a swipe threshold or snap point. */
     fun detent() {
         if (!enabled) return
         val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.GESTURE_START
         } else {
             HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    /** Deep mechanical lock for Stage-2 progressive swipe, preview pinning, and background handoff. */
+    fun stage2Lock() {
+        if (!enabled) return
+        val constant = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                HapticFeedbackConstants.TOGGLE_ON
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                HapticFeedbackConstants.CONFIRM
+            else -> HapticFeedbackConstants.LONG_PRESS
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    /** Subtle rubber-band bump at list edges or unavailable boundary directions. */
+    fun softBump() {
+        if (!enabled) return
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.GESTURE_END
+        } else {
+            HapticFeedbackConstants.KEYBOARD_TAP
         }
         view.performHapticFeedback(constant)
     }

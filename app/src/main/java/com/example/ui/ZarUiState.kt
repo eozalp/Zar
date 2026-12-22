@@ -14,6 +14,7 @@ import com.example.grammar.CalcResult
 import com.example.grammar.CommandPlan
 import com.example.grammar.ProactivePrediction
 import com.example.grammar.SmartContextSuggestion
+import com.example.preview.BackgroundMediaState
 import com.example.preview.FilePreviewContent
 import com.example.server.LocalShareSession
 import com.example.system.AppShortcutAction
@@ -213,6 +214,10 @@ data class ZarUiState(
     val wifiSession: LocalShareSession = LocalShareSession(),
     val activePreviewFile: SafFileItem? = null,
     val previewSiblings: List<SafFileItem> = emptyList(),
+    val pinnedPreviewFile: SafFileItem? = null,
+    val pinnedPreviewContent: FilePreviewContent? = null,
+    val backgroundMedia: BackgroundMediaState = BackgroundMediaState(),
+    val isIslandReachedDown: Boolean = false,
     val activeArchiveFile: SafFileItem? = null,
     val archiveEntries: List<ArchiveEntryItem> = emptyList(),
     val isLoadingArchive: Boolean = false,

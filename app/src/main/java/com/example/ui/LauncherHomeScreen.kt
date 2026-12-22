@@ -21,6 +21,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.BorderStroke
@@ -69,7 +71,9 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
@@ -634,6 +638,8 @@ fun LauncherHomeScreen(
                                 dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
                                 capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
                                 liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
+                                leftHandedMode = state.preferences.leftHandedMode,
+                                isKeyboardOpen = isHomeImeOpen,
                                 hasCalcResult = state.calcResult != null,
                                 calcValueText = state.calcResult?.formattedValue,
                                 hasBangMatch = state.bangMatch != null,
@@ -652,6 +658,9 @@ fun LauncherHomeScreen(
                                 onHistoryPrev = viewModel::cycleCommandHistoryPrev,
                                 onHistoryNext = viewModel::cycleCommandHistoryNext,
                                 onRecallLastCommand = viewModel::recallLastCommand,
+                                onCycleWorkspace = { dir -> viewModel.cycleWorkspace(dir) },
+                                onOpenAppDrawer = viewModel::openAppDrawer,
+                                onTriggerIslandReach = viewModel::triggerIslandReach,
                                 onDismissKeyboard = dismissKeyboard,
                                 onExecute = viewModel::executePrimary,
                                 onClear = viewModel::clearInput,
@@ -692,6 +701,8 @@ fun LauncherHomeScreen(
                             dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
                             capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
                             liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
+                            leftHandedMode = state.preferences.leftHandedMode,
+                            isKeyboardOpen = isHomeImeOpen,
                             hasCalcResult = state.calcResult != null,
                             calcValueText = state.calcResult?.formattedValue,
                             hasBangMatch = state.bangMatch != null,
@@ -710,6 +721,9 @@ fun LauncherHomeScreen(
                             onHistoryPrev = viewModel::cycleCommandHistoryPrev,
                             onHistoryNext = viewModel::cycleCommandHistoryNext,
                             onRecallLastCommand = viewModel::recallLastCommand,
+                            onCycleWorkspace = { dir -> viewModel.cycleWorkspace(dir) },
+                            onOpenAppDrawer = viewModel::openAppDrawer,
+                            onTriggerIslandReach = viewModel::triggerIslandReach,
                             onDismissKeyboard = dismissKeyboard,
                             onExecute = viewModel::executePrimary,
                             onClear = viewModel::clearInput,
@@ -719,9 +733,9 @@ fun LauncherHomeScreen(
                 }
             }
 
-            // #8 Living Dynamic Status Island (Torch 1-tap off, Wi-Fi Share live pill, Compact Clock+Battery, Status Toast)
-            if (state.preferences.dynamicStatusPillEnabled) {
-                val pillActivity = LocalContext.current as? Activity
+            // #8 Living Dynamic Status Island (Background Media Player, Torch 1-tap off, Wi-Fi Share, Compact Clock+Battery, Status Toast)
+            val pillActivity = LocalContext.current as? Activity
+            if ((state.preferences.dynamicStatusPillEnabled || state.backgroundMedia.isActive) && !state.isIslandReachedDown) {
                 DynamicStatusPill(
                     banner = floatingStatusBanner,
                     onDismiss = viewModel::dismissFeedbackCard,
@@ -731,10 +745,122 @@ fun LauncherHomeScreen(
                     onOpenWifiShare = { viewModel.clearInput() },
                     compactClockText = if (isZeroState && isHomeImeOpen) compactClockText else null,
                     batteryPercent = batteryPercent,
+                    backgroundMedia = state.backgroundMedia,
+                    onToggleMediaPlayPause = viewModel::toggleBackgroundMediaPlayPause,
+                    onMediaSeekBy = viewModel::seekBackgroundMediaBy,
+                    onMediaSeekToFraction = viewModel::seekBackgroundMediaToFraction,
+                    onMediaCycleSpeed = viewModel::cycleBackgroundMediaSpeed,
+                    onMediaNext = viewModel::nextBackgroundMedia,
+                    onMediaPrev = viewModel::prevBackgroundMedia,
+                    onOpenMediaPreview = viewModel::openBackgroundMediaInPreview,
+                    onStopMedia = viewModel::stopBackgroundMedia,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 10.dp, start = 16.dp, end = 16.dp)
                 )
+            }
+
+            // One-Hand Island Reach Overlay (pulling down on empty capsule drops the top island straight to thumb reach)
+            if (state.isIslandReachedDown) {
+                BackHandler(enabled = true) { viewModel.dismissIslandReach() }
+            }
+            AnimatedVisibility(
+                visible = state.isIslandReachedDown,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(110)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { viewModel.dismissIslandReach() })
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .widthIn(max = 560.dp)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 104.dp)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DynamicStatusPill(
+                            banner = floatingStatusBanner,
+                            onDismiss = {
+                                viewModel.dismissFeedbackCard()
+                                viewModel.dismissIslandReach()
+                            },
+                            isTorchOn = isTorchLiveOn,
+                            onTurnOffTorch = { viewModel.toggleHardwareAction(HardwareToggleId.TORCH, false, pillActivity) },
+                            isWifiSharing = state.wifiSession.isRunning,
+                            onOpenWifiShare = {
+                                viewModel.dismissIslandReach()
+                                viewModel.clearInput()
+                            },
+                            compactClockText = compactClockText,
+                            batteryPercent = batteryPercent,
+                            backgroundMedia = state.backgroundMedia,
+                            forceExpandedMedia = true,
+                            onToggleMediaPlayPause = viewModel::toggleBackgroundMediaPlayPause,
+                            onMediaSeekBy = viewModel::seekBackgroundMediaBy,
+                            onMediaSeekToFraction = viewModel::seekBackgroundMediaToFraction,
+                            onMediaCycleSpeed = viewModel::cycleBackgroundMediaSpeed,
+                            onMediaNext = viewModel::nextBackgroundMedia,
+                            onMediaPrev = viewModel::prevBackgroundMedia,
+                            onOpenMediaPreview = {
+                                viewModel.dismissIslandReach()
+                                viewModel.openBackgroundMediaInPreview()
+                            },
+                            onStopMedia = {
+                                viewModel.stopBackgroundMedia()
+                                viewModel.dismissIslandReach()
+                            }
+                        )
+                        // Quick thumb-level utility strip inside the reached island
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            shadowElevation = 6.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        viewModel.toggleHardwareAction(HardwareToggleId.TORCH, !isTorchLiveOn, pillActivity)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.FlashlightOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (isTorchLiveOn) "Feneri Kapat" else "Fener")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        viewModel.cycleWorkspace(1)
+                                        viewModel.dismissIslandReach()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Alan")
+                                }
+                                IconButton(onClick = viewModel::dismissIslandReach) {
+                                    Icon(Icons.Default.Close, contentDescription = "Adayı kapat")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1128,11 +1254,12 @@ private fun ActiveContentArea(
                                 val navBottom = navBarInsets.getBottom(this).toFloat()
                                 val effectiveIme = (imeBottom - navBottom).coerceAtLeast(0f)
                                 val progress = (effectiveIme / 260.dp.toPx()).coerceIn(0f, 1f)
-                                val scale = 1f - 0.04f * progress
+                                // Shared-Element Clock Glide: smoothly shrinks & glides upward into the top DynamicStatusPill
+                                val scale = 1f - 0.30f * progress
                                 scaleX = scale
                                 scaleY = scale
-                                alpha = 1f - 0.16f * progress
-                                translationY = -8.dp.toPx() * progress
+                                alpha = (1f - 0.84f * progress).coerceIn(0f, 1f)
+                                translationY = -54.dp.toPx() * progress
                             }
                         }
                         .verticalScroll(rememberScrollState())

@@ -17,6 +17,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -28,15 +30,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -208,4 +217,77 @@ fun rememberCircadianGlassTint(isDarkTheme: Boolean): Color {
         isNightHours && !isDarkTheme -> Color(0xFFFF9800).copy(alpha = 0.03f)
         else -> Color.Transparent
     }
+}
+
+/**
+ * Refractive Glass Touch Specular Glint:
+ * Passively tracks local touch coordinates (without consuming gestures) and illuminates
+ * a soft radial light reflection along the card/capsule rim right under the user's thumb.
+ * Zero idle CPU/GPU cost — draws only while pressed or fading out (~220ms).
+ */
+fun Modifier.touchSpecularGlint(
+    cornerRadius: Dp = 24.dp,
+    glintColor: Color = Color.White,
+    enabled: Boolean = true
+): Modifier = composed {
+    if (!enabled) return@composed this
+    var touchPos by remember { mutableStateOf<Offset?>(null) }
+    var isTouching by remember { mutableStateOf(false) }
+    val glintAlpha by animateFloatAsState(
+        targetValue = if (isTouching) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isTouching) 70 else 240),
+        label = "touch_specular_glint_alpha"
+    )
+
+    this
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touchPos = down.position
+                isTouching = true
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val active = event.changes.firstOrNull { it.pressed }
+                    if (active == null) {
+                        isTouching = false
+                        break
+                    }
+                    touchPos = active.position
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            val pos = touchPos
+            if (glintAlpha > 0.01f && pos != null && size.width > 0f && size.height > 0f) {
+                val radiusPx = (size.minDimension * 1.45f).coerceAtLeast(120f)
+                val cr = cornerRadius.toPx()
+                // Soft inner glass sheen under thumb
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glintColor.copy(alpha = 0.14f * glintAlpha),
+                            Color.Transparent
+                        ),
+                        center = pos,
+                        radius = radiusPx
+                    ),
+                    cornerRadius = CornerRadius(cr, cr)
+                )
+                // Crisp specular rim illumination along the glass edge nearest the thumb
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glintColor.copy(alpha = 0.55f * glintAlpha),
+                            glintColor.copy(alpha = 0.12f * glintAlpha),
+                            Color.Transparent
+                        ),
+                        center = pos,
+                        radius = radiusPx * 0.85f
+                    ),
+                    cornerRadius = CornerRadius(cr, cr),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
+        }
 }

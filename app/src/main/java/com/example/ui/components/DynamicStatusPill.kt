@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -12,29 +13,45 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,19 +70,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.preview.BackgroundMediaState
 import com.example.ui.InlineFeedbackCard
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.LocalZarVisualStyle
 
 /**
- * Floating spring-animated Dynamic Status Pill pinned to the top safe area.
- * Replaces jarring inline status banners so transient feedback (copied, torch toggled,
- * workspace switched, archive extracted, errors) never shifts the Home layout or widgets.
+ * Living Interactive Dynamic Status Island pinned to the top safe area (and reachable to thumb height):
+ * 1. Expandable Background Media Player Capsule (1-tap morph into Prev / -10s / Play-Pause / +10s / Next / Speed / Fullscreen).
+ * 2. Live Torch 1-tap off & Wi-Fi Share live indicator pills.
+ * 3. Shared-Element Compact Clock + Battery pill when Home keyboard is open.
+ * 4. Transient auto-dismissing status banners.
  */
 @Composable
 fun DynamicStatusPill(
     banner: InlineFeedbackCard.StatusBanner?,
     onDismiss: () -> Unit,
+    backgroundMedia: BackgroundMediaState = BackgroundMediaState(),
+    onToggleMediaPlayPause: () -> Unit = {},
+    onMediaSeekBy: (Int) -> Unit = {},
+    onMediaSeekToFraction: (Float) -> Unit = {},
+    onMediaCycleSpeed: () -> Unit = {},
+    onMediaNext: () -> Unit = {},
+    onMediaPrev: () -> Unit = {},
+    onOpenMediaPreview: () -> Unit = {},
+    onStopMedia: () -> Unit = {},
+    forceExpandedMedia: Boolean = false,
     isTorchOn: Boolean = false,
     onTurnOffTorch: (() -> Unit)? = null,
     isWifiSharing: Boolean = false,
@@ -77,10 +108,16 @@ fun DynamicStatusPill(
     val visualStyle = LocalZarVisualStyle.current
     val zarColors = LocalZarColors.current
 
-    // Keep last non-null banner content during exit animation so it never flashes blank
     var renderedBanner by remember { mutableStateOf(banner) }
     if (banner != null) {
         renderedBanner = banner
+    }
+
+    var isMediaExpanded by remember(backgroundMedia.isActive) { mutableStateOf(forceExpandedMedia) }
+    LaunchedEffect(forceExpandedMedia) {
+        if (forceExpandedMedia && backgroundMedia.isActive) {
+            isMediaExpanded = true
+        }
     }
 
     val progress = remember { Animatable(1f) }
@@ -123,19 +160,36 @@ fun DynamicStatusPill(
         fadeOut(tween(120))
     }
 
-    val hasLiveMicroIsland = banner == null && (isTorchOn || isWifiSharing || !compactClockText.isNullOrBlank())
+    val hasLiveMicroIsland = banner == null && (
+        backgroundMedia.isActive || isTorchOn || isWifiSharing || !compactClockText.isNullOrBlank()
+    )
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.TopCenter
     ) {
-        // 1. Living Micro-Island (Torch active / Wi-Fi Share live / Compact Clock+Battery when keyboard open)
+        // 1. Living Micro-Island (Background Media Player / Torch / Wi-Fi Share / Compact Clock+Battery)
         AnimatedVisibility(
             visible = hasLiveMicroIsland,
             enter = enterTransition,
             exit = exitTransition
         ) {
             when {
+                backgroundMedia.isActive -> {
+                    BackgroundMediaIslandCapsule(
+                        media = backgroundMedia,
+                        expanded = isMediaExpanded,
+                        onToggleExpanded = { isMediaExpanded = !isMediaExpanded },
+                        onTogglePlayPause = onToggleMediaPlayPause,
+                        onSeekBy = onMediaSeekBy,
+                        onSeekToFraction = onMediaSeekToFraction,
+                        onCycleSpeed = onMediaCycleSpeed,
+                        onNext = onMediaNext,
+                        onPrev = onMediaPrev,
+                        onOpenPreview = onOpenMediaPreview,
+                        onStop = onStopMedia
+                    )
+                }
                 isTorchOn && onTurnOffTorch != null -> {
                     Surface(
                         onClick = onTurnOffTorch,
@@ -305,7 +359,6 @@ fun DynamicStatusPill(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    // Whisper-thin animated auto-dismiss progress hairline
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.75f)
@@ -327,16 +380,299 @@ fun DynamicStatusPill(
     }
 }
 
+@Composable
+private fun BackgroundMediaIslandCapsule(
+    media: BackgroundMediaState,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekBy: (Int) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onCycleSpeed: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onOpenPreview: () -> Unit,
+    onStop: () -> Unit
+) {
+    val visualStyle = LocalZarVisualStyle.current
+    val title = media.file?.name?.substringBeforeLast('.') ?: "Medya"
+    val speedLabel = "${if (media.playbackSpeed == media.playbackSpeed.toInt().toFloat()) media.playbackSpeed.toInt() else media.playbackSpeed}×"
+
+    Surface(
+        shape = RoundedCornerShape(if (expanded) 26.dp else 28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.97f, glassAlpha = 0.90f)
+        ),
+        border = visualStyle.glassSpecularBorder()
+            ?: BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .widthIn(min = 210.dp, max = 356.dp)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .touchSpecularGlint(cornerRadius = if (expanded) 26.dp else 28.dp)
+            .testTag("living_island_bg_media")
+    ) {
+        if (!expanded) {
+            // Compact morphic pill with 1-tap expand + direct play/pause + bottom progress hairline
+            Column(
+                modifier = Modifier
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f, fill = false).widthIn(max = 175.dp)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${formatIslandTime(media.positionMs)} / ${formatIslandTime(media.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.testTag("bg_media_mini_play_pause")
+                    ) {
+                        Icon(
+                            imageVector = if (media.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (media.isPlaying) "Duraklat" else "Oynat",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(media.progress.coerceIn(0.02f, 1f))
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+        } else {
+            // Expanded Dynamic Media Island Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleExpanded)
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Headphones,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(if (media.isPlaying) "Arka planda çalıyor" else "Duraklatıldı")
+                                    if (media.playableSiblings.size > 1 && media.currentIndex >= 0) {
+                                        append(" · ${media.currentIndex + 1}/${media.playableSiblings.size}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onCycleSpeed,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("bg_media_speed_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(
+                                text = speedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenPreview,
+                        modifier = Modifier.testTag("bg_media_open_preview_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInFull,
+                            contentDescription = "Önizleyiciyi aç",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onStop,
+                        modifier = Modifier.testTag("bg_media_stop_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Durdur ve kapat",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                // Interactive Scrub Slider
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Slider(
+                        value = media.progress,
+                        onValueChange = onSeekToFraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = formatIslandTime(media.positionMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = formatIslandTime(media.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Transport Controls Row (all 48dp touch targets)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onPrev,
+                        enabled = media.hasPrev || media.positionMs > 4000,
+                        modifier = Modifier.testTag("bg_media_prev_btn")
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki parça", modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(
+                        onClick = { onSeekBy(-10_000) },
+                        modifier = Modifier.testTag("bg_media_rew_btn")
+                    ) {
+                        Icon(Icons.Default.Replay10, contentDescription = "10 saniye geri", modifier = Modifier.size(22.dp))
+                    }
+                    Surface(
+                        onClick = onTogglePlayPause,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 52.dp, minHeight = 52.dp)
+                            .testTag("bg_media_expanded_play_pause")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
+                            Icon(
+                                imageVector = if (media.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (media.isPlaying) "Duraklat" else "Oynat",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onSeekBy(10_000) },
+                        modifier = Modifier.testTag("bg_media_fwd_btn")
+                    ) {
+                        Icon(Icons.Default.Forward10, contentDescription = "10 saniye ileri", modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(
+                        onClick = onNext,
+                        enabled = media.hasNext,
+                        modifier = Modifier.testTag("bg_media_next_btn")
+                    ) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Sonraki parça", modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatIslandTime(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val mins = totalSec / 60
+    val secs = totalSec % 60
+    return "%d:%02d".format(mins, secs)
+}
+
 private fun resolvePillIcon(message: String, isError: Boolean): ImageVector {
     if (isError) return Icons.Default.ErrorOutline
     val lower = message.lowercase()
     return when {
+        "arka plan" in lower || "oynatma hızı" in lower -> Icons.Default.Headphones
         "fener" in lower -> Icons.Default.FlashlightOn
         "kopya" in lower || "pano" in lower -> Icons.Default.ContentCopy
         "çalışma alanı" in lower || "alan:" in lower -> Icons.Default.Layers
         "wi-fi" in lower || "ping" in lower || "ağ" in lower -> Icons.Default.Wifi
         "zip" in lower || "arşiv" in lower || "apk" in lower -> Icons.Default.FolderZip
-        "kaydedildi" in lower || "oluşturuldu" in lower || "taşındı" in lower -> Icons.Default.CheckCircle
+        "kaydedildi" in lower || "oluşturuldu" in lower || "taşındı" in lower || "sabitlendi" in lower -> Icons.Default.CheckCircle
         else -> Icons.Default.Bolt
     }
 }

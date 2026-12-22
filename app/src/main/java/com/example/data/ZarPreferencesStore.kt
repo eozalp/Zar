@@ -50,6 +50,7 @@ data class ZarPreferences(
     val liveTokenPillsEnabled: Boolean = true,
     val swipeRowActionsEnabled: Boolean = true,
     val autoWallpaperContrastEnabled: Boolean = true,
+    val leftHandedMode: Boolean = false,
     val hapticFeedback: Boolean = true,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
@@ -97,6 +98,7 @@ class ZarPreferencesStore(private val context: Context) {
         val LIVE_TOKEN_PILLS_ENABLED = booleanPreferencesKey("live_token_pills_enabled")
         val SWIPE_ROW_ACTIONS_ENABLED = booleanPreferencesKey("swipe_row_actions_enabled")
         val AUTO_WALLPAPER_CONTRAST_ENABLED = booleanPreferencesKey("auto_wallpaper_contrast_enabled")
+        val LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
         val HAPTIC = booleanPreferencesKey("haptic_feedback")
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
@@ -168,6 +170,7 @@ class ZarPreferencesStore(private val context: Context) {
             liveTokenPillsEnabled = prefs[Keys.LIVE_TOKEN_PILLS_ENABLED] ?: true,
             swipeRowActionsEnabled = prefs[Keys.SWIPE_ROW_ACTIONS_ENABLED] ?: true,
             autoWallpaperContrastEnabled = prefs[Keys.AUTO_WALLPAPER_CONTRAST_ENABLED] ?: true,
+            leftHandedMode = prefs[Keys.LEFT_HANDED_MODE] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
@@ -288,6 +291,10 @@ class ZarPreferencesStore(private val context: Context) {
 
     suspend fun setAutoWallpaperContrastEnabled(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.AUTO_WALLPAPER_CONTRAST_ENABLED] = enabled }
+    }
+
+    suspend fun setLeftHandedMode(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.LEFT_HANDED_MODE] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {

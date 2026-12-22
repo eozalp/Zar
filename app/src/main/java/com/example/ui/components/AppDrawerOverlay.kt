@@ -96,6 +96,7 @@ fun AppDrawerOverlay(
     fuzzyEnabled: Boolean,
     highlightEnabled: Boolean,
     hapticEnabled: Boolean,
+    leftHandedMode: Boolean = false,
     onLaunchApp: (InstalledApp) -> Unit,
     onPreviewApp: (InstalledApp) -> Unit,
     onDismiss: () -> Unit
@@ -190,13 +191,17 @@ fun AppDrawerOverlay(
                     .fillMaxWidth()
             ) {
                 val dismissImeScroll = rememberDismissImeOnScrollConnection()
+                val hasScrubber = letters.size > 4 && query.isBlank()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .nestedScroll(dismissImeScroll)
                         .fadingVerticalEdges(topFadeHeight = 18.dp, bottomFadeHeight = 14.dp)
-                        .padding(start = 14.dp, end = if (letters.size > 4 && query.isBlank()) 46.dp else 14.dp),
+                        .padding(
+                            start = if (hasScrubber && leftHandedMode) 46.dp else 14.dp,
+                            end = if (hasScrubber && !leftHandedMode) 46.dp else 14.dp
+                        ),
                     contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -264,10 +269,13 @@ fun AppDrawerOverlay(
                     val maxBulgePx = with(density) { 20.dp.toPx() }
                     Column(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
+                            .align(if (leftHandedMode) Alignment.CenterStart else Alignment.CenterEnd)
                             .fillMaxHeight(0.86f)
                             .width(40.dp)
-                            .padding(end = 4.dp)
+                            .padding(
+                                start = if (leftHandedMode) 4.dp else 0.dp,
+                                end = if (leftHandedMode) 0.dp else 4.dp
+                            )
                             .onSizeChanged { railHeightPx = it.height.coerceAtLeast(1) }
                             .pointerInput(letters, sectionHeaders) {
                                 fun updateScrub(yPos: Float) {
@@ -329,7 +337,7 @@ fun AppDrawerOverlay(
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f + wave * 0.28f)
                                 },
                                 modifier = Modifier.graphicsLayer {
-                                    translationX = -wave * maxBulgePx
+                                    translationX = if (leftHandedMode) wave * maxBulgePx else -wave * maxBulgePx
                                     val scale = 1f + wave * 0.52f
                                     scaleX = scale
                                     scaleY = scale

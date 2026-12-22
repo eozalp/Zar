@@ -253,6 +253,12 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(wifiSession = session) }
             }
         }
+        viewModelScope.launch {
+            com.example.preview.BackgroundMediaEngine.init(getApplication())
+            com.example.preview.BackgroundMediaEngine.state.collect { mediaState ->
+                _uiState.update { it.copy(backgroundMedia = mediaState) }
+            }
+        }
     }
 
     fun refreshSystemData() {
@@ -2909,6 +2915,159 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 isPreviewFullScreen = false
             )
         }
+    }
+
+    fun pinActivePreview() {
+        val file = _uiState.value.activePreviewFile ?: return
+        val content = _uiState.value.previewContent
+        previewLoadJob?.cancel()
+        pdfPrefetchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                pinnedPreviewFile = file,
+                pinnedPreviewContent = if (content is FilePreviewContent.Loading) null else content,
+                activePreviewFile = null,
+                previewSiblings = emptyList(),
+                previewContent = FilePreviewContent.Loading,
+                isPreviewFullScreen = false,
+                feedbackCard = InlineFeedbackCard.StatusBanner("Sabitlendi: ${file.name}")
+            )
+        }
+        if (content is FilePreviewContent.Loading) {
+            viewModelScope.launch {
+                val loaded = previewLoader.load(file, pdfPage = 0)
+                if (_uiState.value.pinnedPreviewFile?.documentUri == file.documentUri) {
+                    _uiState.update { it.copy(pinnedPreviewContent = loaded) }
+                }
+            }
+        }
+    }
+
+    fun pinFileDirectly(file: SafFileItem) {
+        _uiState.update {
+            it.copy(
+                pinnedPreviewFile = file,
+                pinnedPreviewContent = FilePreviewContent.Loading,
+                feedbackCard = InlineFeedbackCard.StatusBanner("Sabitlendi: ${file.name}")
+            )
+        }
+        viewModelScope.launch {
+            val loaded = previewLoader.load(file, pdfPage = 0)
+            if (_uiState.value.pinnedPreviewFile?.documentUri == file.documentUri) {
+                _uiState.update { it.copy(pinnedPreviewContent = loaded) }
+            }
+        }
+    }
+
+    fun selectPinnedPdfPage(pageIndex: Int) {
+        val file = _uiState.value.pinnedPreviewFile ?: return
+        viewModelScope.launch {
+            val loaded = previewLoader.load(file, pdfPage = pageIndex)
+            if (_uiState.value.pinnedPreviewFile?.documentUri == file.documentUri) {
+                _uiState.update { it.copy(pinnedPreviewContent = loaded) }
+            }
+        }
+    }
+
+    fun unpinPreview() {
+        _uiState.update { it.copy(pinnedPreviewFile = null, pinnedPreviewContent = null) }
+    }
+
+    fun restorePinnedPreview() {
+        val file = _uiState.value.pinnedPreviewFile ?: return
+        val existingContent = _uiState.value.pinnedPreviewContent
+        val siblings = resolvePreviewSiblings(file)
+        _uiState.update {
+            it.copy(
+                pinnedPreviewFile = null,
+                pinnedPreviewContent = null,
+                activePreviewFile = file,
+                previewSiblings = siblings,
+                previewContent = existingContent ?: FilePreviewContent.Loading,
+                isPreviewFullScreen = false
+            )
+        }
+        if (existingContent == null || existingContent is FilePreviewContent.Loading) {
+            loadFilePreviewInternal(file, keepFullScreen = false, siblingsOverride = siblings)
+        }
+    }
+
+    fun startBackgroundMedia(
+        file: SafFileItem,
+        startPositionMs: Int = 0,
+        speed: Float = 1.0f,
+        closePreview: Boolean = true
+    ) {
+        val siblings = _uiState.value.previewSiblings.takeIf { it.isNotEmpty() } ?: resolvePreviewSiblings(file)
+        com.example.preview.BackgroundMediaEngine.play(
+            context = getApplication(),
+            file = file,
+            siblings = siblings,
+            startPositionMs = startPositionMs,
+            speed = speed
+        )
+        if (closePreview) {
+            closeFilePreview()
+        }
+        _uiState.update {
+            it.copy(feedbackCard = InlineFeedbackCard.StatusBanner("Arka planda çalıyor: ${file.name.substringBeforeLast('.')}"))
+        }
+    }
+
+    fun toggleBackgroundMediaPlayPause() {
+        com.example.preview.BackgroundMediaEngine.togglePlayPause()
+    }
+
+    fun seekBackgroundMediaBy(deltaMs: Int) {
+        com.example.preview.BackgroundMediaEngine.seekBy(deltaMs)
+    }
+
+    fun seekBackgroundMediaToFraction(fraction: Float) {
+        com.example.preview.BackgroundMediaEngine.seekToFraction(fraction)
+    }
+
+    fun cycleBackgroundMediaSpeed() {
+        val next = com.example.preview.BackgroundMediaEngine.cycleSpeed()
+        _uiState.update {
+            it.copy(feedbackCard = InlineFeedbackCard.StatusBanner("Oynatma hızı: ${next}x"))
+        }
+    }
+
+    fun nextBackgroundMedia() {
+        com.example.preview.BackgroundMediaEngine.playNextSibling()
+    }
+
+    fun prevBackgroundMedia() {
+        com.example.preview.BackgroundMediaEngine.playPrevSibling()
+    }
+
+    fun stopBackgroundMedia() {
+        com.example.preview.BackgroundMediaEngine.stop()
+        _uiState.update { it.copy(isIslandReachedDown = false) }
+    }
+
+    fun openBackgroundMediaInPreview() {
+        val mediaFile = _uiState.value.backgroundMedia.file ?: return
+        _uiState.update { it.copy(isIslandReachedDown = false) }
+        openFilePreview(mediaFile)
+    }
+
+    fun triggerIslandReach() {
+        val s = _uiState.value
+        val hasSomethingInIsland = s.backgroundMedia.isActive ||
+            (s.hardwareToggleStates[HardwareToggleId.TORCH] == true) ||
+            s.wifiSession.isRunning
+        if (hasSomethingInIsland) {
+            _uiState.update { it.copy(isIslandReachedDown = true) }
+        }
+    }
+
+    fun dismissIslandReach() {
+        _uiState.update { it.copy(isIslandReachedDown = false) }
+    }
+
+    fun setLeftHandedMode(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setLeftHandedMode(enabled) }
     }
 
     fun onTrimMemory() {

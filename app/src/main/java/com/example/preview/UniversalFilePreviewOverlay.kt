@@ -1,8 +1,10 @@
 package com.example.preview
 
+import android.app.Activity
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.Build
+import android.view.WindowManager
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -22,6 +24,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -76,12 +80,14 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Replay10
@@ -90,6 +96,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -123,6 +130,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -144,6 +152,7 @@ import com.example.system.FileCategory
 import com.example.system.SafFileItem
 import com.example.ui.components.MorphicShimmerHairline
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.components.rememberZarHaptics
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
 import com.example.ui.theme.LocalZarVisualStyle
@@ -173,7 +182,13 @@ fun UniversalFilePreviewOverlay(
     content: FilePreviewContent,
     isFullScreen: Boolean,
     siblingFiles: List<SafFileItem> = emptyList(),
+    pinnedFile: SafFileItem? = null,
+    pinnedContent: FilePreviewContent? = null,
+    hapticEnabled: Boolean = true,
     onNavigateSibling: (SafFileItem) -> Unit = {},
+    onPinPreview: () -> Unit = {},
+    onSelectPinnedPdfPage: (Int) -> Unit = {},
+    onStartBackgroundPlay: ((SafFileItem, Int, Float) -> Unit)? = null,
     onToggleFullScreen: () -> Unit,
     onSelectPdfPage: (Int) -> Unit,
     onServeWifi: (SafFileItem) -> Unit,
@@ -187,11 +202,53 @@ fun UniversalFilePreviewOverlay(
 ) {
     BackHandler(onBack = onClose)
 
+    val context = LocalContext.current
+    val activity = context as? Activity
     val haptics = LocalHapticFeedback.current
+    val zarHaptics = rememberZarHaptics(hapticEnabled)
     val visualStyle = LocalZarVisualStyle.current
     val density = LocalDensity.current
     val swipeThresholdPx = remember(density) { with(density) { 74.dp.toPx() } }
     val dismissThresholdPx = remember(density) { with(density) { 118.dp.toPx() } }
+
+    // QR / Ticket Brightness Boost (auto-restores system brightness on exit)
+    var isBrightnessBoosted by remember { mutableStateOf(false) }
+    DisposableEffect(isBrightnessBoosted, activity) {
+        val win = activity?.window
+        if (win != null && isBrightnessBoosted) {
+            val lp = win.attributes
+            lp.screenBrightness = 1.0f
+            win.attributes = lp
+        }
+        onDispose {
+            if (win != null && isBrightnessBoosted) {
+                val lp = win.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                win.attributes = lp
+            }
+        }
+    }
+
+    // Split-Peek Compare Mode when another file is already pinned
+    val canSplitCompare = pinnedFile != null &&
+        pinnedContent != null &&
+        pinnedFile.documentUri != file.documentUri
+    var isSplitCompare by remember(canSplitCompare) { mutableStateOf(false) }
+
+    // Live audio/video playback handoff snapshot
+    var liveMediaPositionMs by remember(file.documentUri) { mutableIntStateOf(0) }
+    var liveMediaSpeed by remember(file.documentUri) { mutableFloatStateOf(1f) }
+    var liveMediaPlaying by remember(file.documentUri) { mutableStateOf(false) }
+    val isPlayableMedia = file.category == FileCategory.AUDIO || file.category == FileCategory.VIDEO
+
+    fun handleSmartDismiss() {
+        if (isPlayableMedia && liveMediaPlaying && onStartBackgroundPlay != null) {
+            zarHaptics.stage2Lock()
+            onStartBackgroundPlay(file, liveMediaPositionMs, liveMediaSpeed)
+        } else {
+            onClose()
+        }
+    }
 
     val siblingIndex = remember(siblingFiles, file.documentUri) {
         siblingFiles.indexOfFirst { it.documentUri == file.documentUri }
@@ -205,17 +262,24 @@ fun UniversalFilePreviewOverlay(
     var swipeDetentFired by remember(file.documentUri) { mutableStateOf(false) }
     var pullDismissY by remember(file.documentUri) { mutableFloatStateOf(0f) }
 
+    fun navigateToSibling(target: SafFileItem) {
+        val targetIdx = siblingFiles.indexOfFirst { it.documentUri == target.documentUri }
+        navDirection = if (targetIdx >= siblingIndex) 1 else -1
+        zarHaptics.tick()
+        onNavigateSibling(target)
+    }
+
     fun navigatePrev() {
         val target = prevSibling ?: return
         navDirection = -1
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        zarHaptics.tick()
         onNavigateSibling(target)
     }
 
     fun navigateNext() {
         val target = nextSibling ?: return
         navDirection = 1
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        zarHaptics.tick()
         onNavigateSibling(target)
     }
 
@@ -294,8 +358,7 @@ fun UniversalFilePreviewOverlay(
                                     },
                                     onDragEnd = {
                                         if (pullDismissY > dismissThresholdPx) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onClose()
+                                            handleSmartDismiss()
                                         }
                                         pullDismissY = 0f
                                     },
@@ -357,6 +420,56 @@ fun UniversalFilePreviewOverlay(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Split-Peek Top Pane: Compare pinned file side-by-side (vertically stacked) with active preview
+                if (isSplitCompare && canSplitCompare && pinnedFile != null && pinnedContent != null && !isFullScreen) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("preview_split_compare_pane")
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Sabitli · ${pinnedFile.name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { isSplitCompare = false }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Karşılaştırmayı kapat", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                PinnedPreviewBody(
+                                    file = pinnedFile,
+                                    content = pinnedContent,
+                                    onSelectPdfPage = onSelectPinnedPdfPage
+                                )
                             }
                         }
                     }
@@ -506,12 +619,24 @@ fun UniversalFilePreviewOverlay(
                                 is FilePreviewContent.VideoContent -> {
                                     VideoPreviewPlayer(
                                         content = content,
-                                        onSingleTap = onToggleFullScreen
+                                        onSingleTap = onToggleFullScreen,
+                                        onPlaybackProgress = { pos, speed, playing ->
+                                            liveMediaPositionMs = pos
+                                            liveMediaSpeed = speed
+                                            liveMediaPlaying = playing
+                                        }
                                     )
                                 }
 
                                 is FilePreviewContent.AudioContent -> {
-                                    AudioPreviewPlayer(content = content)
+                                    AudioPreviewPlayer(
+                                        content = content,
+                                        onPlaybackProgress = { pos, speed, playing ->
+                                            liveMediaPositionMs = pos
+                                            liveMediaSpeed = speed
+                                            liveMediaPlaying = playing
+                                        }
+                                    )
                                 }
 
                                 is FilePreviewContent.TextCodeContent -> {
@@ -637,14 +762,22 @@ fun UniversalFilePreviewOverlay(
                     }
                 }
 
-                // Bottom ergonomic thumb-zone action bar (Back + Sibling Prev/Next + Fullscreen + File Actions)
+                // Bottom ergonomic thumb-zone dock (Filmstrip Scrub Strip + Pin + Background Play + Brightness Boost + File Actions)
                 AnimatedVisibility(
                     visible = !isFullScreen,
                     enter = fadeIn() + slideInVertically { it / 2 },
                     exit = fadeOut() + slideOutVertically { it / 2 }
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (siblingFiles.size > 1 && siblingIndex >= 0) {
+                            PreviewFilmstripScrubber(
+                                siblings = siblingFiles,
+                                currentIndex = siblingIndex,
+                                hapticEnabled = hapticEnabled,
+                                onSelectSibling = ::navigateToSibling
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -658,26 +791,56 @@ fun UniversalFilePreviewOverlay(
                                 label = "Geri",
                                 tag = "preview_close_button",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                onClick = onClose
+                                onClick = ::handleSmartDismiss
                             )
-                            if (prevSibling != null) {
+                            PreviewActionChip(
+                                icon = Icons.Default.PushPin,
+                                label = "Sabitle",
+                                tag = "preview_pin_btn",
+                                tint = MaterialTheme.colorScheme.primary,
+                                highlighted = pinnedFile?.documentUri == file.documentUri,
+                                onClick = {
+                                    zarHaptics.stage2Lock()
+                                    onPinPreview()
+                                }
+                            )
+                            if (isPlayableMedia && onStartBackgroundPlay != null) {
                                 PreviewActionChip(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    label = "Önceki",
-                                    tag = "preview_prev_sibling_btn",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    onClick = ::navigatePrev
+                                    icon = Icons.Default.Headphones,
+                                    label = "Arka Plan",
+                                    tag = "preview_bg_play_btn",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    highlighted = true,
+                                    onClick = {
+                                        zarHaptics.stage2Lock()
+                                        onStartBackgroundPlay(file, liveMediaPositionMs, liveMediaSpeed)
+                                    }
                                 )
                             }
-                            if (nextSibling != null) {
+                            if (canSplitCompare) {
                                 PreviewActionChip(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    label = "Sonraki",
-                                    tag = "preview_next_sibling_btn",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    onClick = ::navigateNext
+                                    icon = Icons.Default.VerticalSplit,
+                                    label = if (isSplitCompare) "Tek Ekran" else "Karşılaştır",
+                                    tag = "preview_split_compare_btn",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    highlighted = isSplitCompare,
+                                    onClick = {
+                                        zarHaptics.detent()
+                                        isSplitCompare = !isSplitCompare
+                                    }
                                 )
                             }
+                            PreviewActionChip(
+                                icon = Icons.Default.LightMode,
+                                label = if (isBrightnessBoosted) "Max Işık" else "Parlaklık",
+                                tag = "preview_brightness_boost_btn",
+                                tint = if (isBrightnessBoosted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                highlighted = isBrightnessBoosted,
+                                onClick = {
+                                    zarHaptics.tick()
+                                    isBrightnessBoosted = !isBrightnessBoosted
+                                }
+                            )
                             PreviewActionChip(
                                 icon = Icons.Default.Fullscreen,
                                 label = "Tam Ekran",
@@ -725,17 +888,116 @@ fun UniversalFilePreviewOverlay(
 }
 
 @Composable
+private fun PreviewFilmstripScrubber(
+    siblings: List<SafFileItem>,
+    currentIndex: Int,
+    hapticEnabled: Boolean,
+    onSelectSibling: (SafFileItem) -> Unit
+) {
+    val haptics = rememberZarHaptics(hapticEnabled)
+    var stripWidthPx by remember { mutableIntStateOf(1) }
+    var scrubbingIndex by remember { mutableIntStateOf(-1) }
+    val activeIdx = if (scrubbingIndex in siblings.indices) scrubbingIndex else currentIndex
+    val activeFile = siblings.getOrNull(activeIdx)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimatedVisibility(
+            visible = scrubbingIndex in siblings.indices && activeFile != null,
+            enter = fadeIn(tween(80)),
+            exit = fadeOut(tween(110))
+        ) {
+            activeFile?.let { f ->
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                ) {
+                    Text(
+                        text = "${activeIdx + 1}/${siblings.size} · ${f.name}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .onSizeChanged { stripWidthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(siblings) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            val frac = (start.x / stripWidthPx.toFloat()).coerceIn(0f, 0.999f)
+                            val idx = (frac * siblings.size).toInt().coerceIn(0, siblings.lastIndex)
+                            scrubbingIndex = idx
+                            if (idx != currentIndex) {
+                                haptics.tick()
+                                onSelectSibling(siblings[idx])
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val frac = (change.position.x / stripWidthPx.toFloat()).coerceIn(0f, 0.999f)
+                            val idx = (frac * siblings.size).toInt().coerceIn(0, siblings.lastIndex)
+                            if (idx != scrubbingIndex) {
+                                scrubbingIndex = idx
+                                haptics.tick()
+                                onSelectSibling(siblings[idx])
+                            }
+                        },
+                        onDragEnd = { scrubbingIndex = -1 },
+                        onDragCancel = { scrubbingIndex = -1 }
+                    )
+                }
+                .testTag("preview_filmstrip_scrubber"),
+            contentAlignment = Alignment.Center
+        ) {
+            val fraction = if (siblings.size > 1) {
+                activeIdx.toFloat() / siblings.lastIndex.toFloat()
+            } else 0f
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction.coerceIn(0.03f, 1f))
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreviewActionChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tag: String,
     tint: Color = MaterialTheme.colorScheme.primary,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
             .testTag(tag)
@@ -745,9 +1007,18 @@ private fun PreviewActionChip(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else tint,
+                modifier = Modifier.size(20.dp)
+            )
             Spacer(Modifier.height(2.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -857,6 +1128,47 @@ private fun ZoomableImagePreview(
                         onPullDismissChanged(0f)
                     }
                 )
+            }
+            .pointerInput(content.file.documentUri) {
+                // One-Thumb Zoom: double-tap & hold then drag up/down to smoothly zoom 1x..4.5x!
+                var lastTapUpTimeMs = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val now = System.currentTimeMillis()
+                    val isSecondTap = (now - lastTapUpTimeMs) in 40L..340L
+                    if (isSecondTap) {
+                        var movedForOneThumbZoom = false
+                        var lastY = down.position.y
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dy = change.position.y - lastY
+                            lastY = change.position.y
+                            if (abs(dy) > 3f || movedForOneThumbZoom) {
+                                movedForOneThumbZoom = true
+                                change.consume()
+                                val nextScale = (targetScale + dy * 0.011f).coerceIn(1f, 4.5f)
+                                targetScale = nextScale
+                                if (nextScale <= 1.02f) offset = Offset.Zero
+                            }
+                        }
+                        if (movedForOneThumbZoom) {
+                            lastTapUpTimeMs = 0L
+                        } else {
+                            lastTapUpTimeMs = System.currentTimeMillis()
+                        }
+                    } else {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                lastTapUpTimeMs = System.currentTimeMillis()
+                                break
+                            }
+                        }
+                    }
+                }
             }
             .pointerInput(content.file.documentUri) {
                 detectTapGestures(
@@ -1158,7 +1470,8 @@ private fun ZoomablePdfPreview(
 @Composable
 private fun VideoPreviewPlayer(
     content: FilePreviewContent.VideoContent,
-    onSingleTap: () -> Unit
+    onSingleTap: () -> Unit,
+    onPlaybackProgress: (Int, Float, Boolean) -> Unit = { _, _, _ -> }
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
@@ -1169,6 +1482,10 @@ private fun VideoPreviewPlayer(
     var playbackSpeed by remember(content.file.documentUri) { mutableFloatStateOf(1f) }
     var positionMs by remember(content.file.documentUri) { mutableIntStateOf(0) }
     var durationMs by remember(content.file.documentUri) { mutableIntStateOf(content.durationMs.toInt().coerceAtLeast(1)) }
+
+    LaunchedEffect(positionMs, playbackSpeed, isPlaying) {
+        onPlaybackProgress(positionMs, playbackSpeed, isPlaying)
+    }
 
     DisposableEffect(lifecycleOwner, videoViewRef) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1407,7 +1724,10 @@ private fun VideoPreviewPlayer(
 }
 
 @Composable
-private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
+private fun AudioPreviewPlayer(
+    content: FilePreviewContent.AudioContent,
+    onPlaybackProgress: (Int, Float, Boolean) -> Unit = { _, _, _ -> }
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isPrepared by remember(content.file.documentUri) { mutableStateOf(false) }
@@ -1417,6 +1737,10 @@ private fun AudioPreviewPlayer(content: FilePreviewContent.AudioContent) {
     var positionMs by remember(content.file.documentUri) { mutableIntStateOf(0) }
     var durationMs by remember(content.file.documentUri) { mutableIntStateOf(content.durationMs.toInt().coerceAtLeast(1)) }
     var mediaPlayer by remember(content.file.documentUri) { mutableStateOf<MediaPlayer?>(null) }
+
+    LaunchedEffect(positionMs, playbackSpeed, isPlaying) {
+        onPlaybackProgress(positionMs, playbackSpeed, isPlaying)
+    }
 
     DisposableEffect(content.file.documentUri, lifecycleOwner) {
         val mp = runCatching {
