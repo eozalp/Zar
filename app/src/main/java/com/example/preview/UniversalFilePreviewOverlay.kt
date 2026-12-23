@@ -63,21 +63,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
@@ -93,7 +94,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
@@ -518,7 +518,7 @@ fun UniversalFilePreviewOverlay(
                 }
 
                 // Split-Peek Top Pane: Compare pinned file side-by-side (vertically stacked) with active preview
-                if (isSplitCompare && canSplitCompare && pinnedFile != null && pinnedContent != null && !isFullScreen) {
+                if (isSplitCompare && canSplitCompare && !isFullScreen) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -984,7 +984,7 @@ fun UniversalFilePreviewOverlay(
                                 onClick = { onShare(file) }
                             )
                             PreviewActionChip(
-                                icon = Icons.Default.DriveFileMove,
+                                icon = Icons.AutoMirrored.Filled.DriveFileMove,
                                 label = "Taşı",
                                 tag = "preview_move_btn",
                                 onClick = { onRequestMove(file) }
@@ -1397,7 +1397,7 @@ private fun ZoomableImagePreview(
                     },
                     modifier = Modifier.testTag("preview_rotate_image_btn")
                 ) {
-                    Icon(Icons.Default.RotateRight, contentDescription = "90 derece döndür", modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "90 derece döndür", modifier = Modifier.size(20.dp))
                 }
                 Text(
                     text = buildString {
@@ -2314,7 +2314,7 @@ private fun ZoomableTextCodePreview(
                     modifier = Modifier.testTag("preview_toggle_markdown_btn")
                 ) {
                     Icon(
-                        if (renderMarkdown) Icons.Default.Code else Icons.Default.Article,
+                        if (renderMarkdown) Icons.Default.Code else Icons.AutoMirrored.Filled.Article,
                         contentDescription = if (renderMarkdown) "Ham kaynak" else "Markdown görünümü",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)

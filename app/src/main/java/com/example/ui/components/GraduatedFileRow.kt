@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AudioFile
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
@@ -188,7 +188,7 @@ fun GraduatedFileRow(
             rowOriginYFraction = (centerY / rootH).coerceIn(0.08f, 0.92f)
         },
         stage4Label = "Taşı / Ad",
-        stage4Icon = Icons.Default.DriveFileMove,
+        stage4Icon = Icons.AutoMirrored.Filled.DriveFileMove,
         dangerPromptLabel = "Sil?",
         rowTestTag = "file_row_${file.name}",
         onTap = {

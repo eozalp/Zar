@@ -65,12 +65,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FolderZip
@@ -2221,7 +2221,7 @@ private fun FileHoldActionSheet(
             HoldActionRow(Icons.Default.DeleteOutline, "Sil", tint = MaterialTheme.colorScheme.error, onClick = onDelete)
             HoldActionRow(Icons.Default.Edit, "Yeniden Adlandır", onClick = onRename)
             if (hasMountedFolders) {
-                HoldActionRow(Icons.Default.DriveFileMove, "Taşı", onClick = onMove)
+                HoldActionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Taşı", onClick = onMove)
             }
             HoldActionRow(Icons.Default.ContentCopy, "Kopyala", onClick = onCopy)
             HoldActionRow(Icons.Default.FolderZip, "ZIP Olarak Paylaş", onClick = onZipShare)

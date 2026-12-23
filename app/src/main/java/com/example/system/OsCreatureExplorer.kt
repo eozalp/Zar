@@ -491,7 +491,7 @@ object OsCreatureExplorer {
                 @Suppress("DEPRECATION")
                 pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
             }
-            list.mapNotNull { it.loadLabel(pm)?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+            list.mapNotNull { it.loadLabel(pm).toString().trim().takeIf { s -> s.isNotBlank() } }
                 .distinct()
                 .take(4)
         }.getOrDefault(emptyList())

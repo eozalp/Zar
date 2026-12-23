@@ -50,6 +50,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardTab
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Brush
@@ -60,7 +61,6 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.KeyboardTab
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
@@ -1115,7 +1115,7 @@ fun CommandCapsuleBar(
                             modifier = Modifier.testTag("complete_ghost_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.KeyboardTab,
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardTab,
                                 contentDescription = stringResource(R.string.complete_content_desc),
                                 tint = auraPrimary,
                                 modifier = Modifier.size(19.dp)

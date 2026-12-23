@@ -64,7 +64,7 @@ class AppBridge(private val context: Context) {
             .distinctBy { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
             .map { info ->
                 val pkg = info.activityInfo.packageName
-                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty().ifBlank { pkg }
+                val label = info.loadLabel(pm).toString().trim().ifBlank { pkg }
                 val pkgInfo = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))

@@ -41,9 +41,9 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -258,7 +258,7 @@ private fun entityKindIcon(kind: SmartEntityKind): ImageVector = when (kind) {
     SmartEntityKind.ANDROID_PACKAGE -> Icons.Default.Apps
     SmartEntityKind.TRANSLATE_INTENT -> Icons.Default.Translate
     SmartEntityKind.MAP_NAVIGATION -> Icons.Default.Directions
-    SmartEntityKind.QUICK_NOTE -> Icons.Default.StickyNote2
+    SmartEntityKind.QUICK_NOTE -> Icons.AutoMirrored.Filled.StickyNote2
 }
 
 private fun actionIconVector(icon: SmartActionIcon): ImageVector = when (icon) {

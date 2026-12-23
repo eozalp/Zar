@@ -345,7 +345,7 @@ class HomeWidgetController(private val context: Context) {
                 pm.getApplicationLabel(appInfo).toString()
             }.getOrDefault(provider.packageName)
             val widgetLabel = runCatching {
-                info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
+                info.loadLabel(pm)?.takeIf { it.isNotBlank() }
             }.getOrNull() ?: appLabel
             val heightDp = info.minHeight.coerceIn(HomeWidgetEntry.MIN_HEIGHT_DP, 320)
             AvailableWidgetInfo(
