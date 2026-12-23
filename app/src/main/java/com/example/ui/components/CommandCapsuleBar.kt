@@ -178,6 +178,7 @@ fun CommandCapsuleBar(
     onOpenAppDrawer: (() -> Unit)? = null,
     onTriggerIslandReach: (() -> Unit)? = null,
     onDismissKeyboard: () -> Unit = {},
+    onTunerScrubbingChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val zarColors = LocalZarColors.current
@@ -1158,7 +1159,8 @@ fun CommandCapsuleBar(
                         onExecuteSelected = {
                             executePulseNonce += 1
                             onExecute()
-                        }
+                        },
+                        onScrubbingChanged = onTunerScrubbingChanged
                     )
                 }
 

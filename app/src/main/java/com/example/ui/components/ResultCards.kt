@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,9 +71,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -135,11 +139,14 @@ fun UniversalMatchRow(
     highlightQuery: String = "",
     highlightEnabled: Boolean = true,
     externalSelectionHighlight: Boolean = false,
+    expandSecondaryTray: Boolean = isSelected,
     contactQuickActions: List<CustomQuickAction> = emptyList(),
     appQuickActions: List<CustomQuickAction> = emptyList(),
+    contactDefaultChannels: Map<String, String> = emptyMap(),
     onSelect: () -> Unit,
     onQuickContactAction: (ContactEntry, CommandDomain) -> Unit,
     onContactCustomAction: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
+    onLockContactDefaultChannel: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
     onAppCustomAction: ((InstalledApp, CustomQuickAction) -> Unit)? = null,
     onAppShortcutClick: (AppShortcutAction) -> Unit,
     onHardwareToggle: (HardwareToggleId, Boolean) -> Unit = { _, _ -> },
@@ -294,24 +301,30 @@ fun UniversalMatchRow(
                 )
                 .testTag("match_row_${match.id}")
         ) {
-            // Swiss-grid focus rail pinned strictly to the left edge — NEVER shifts the vertical icon axis!
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Swiss-grid focus rail pinned strictly to the main icon row — NEVER drifts downward when trays open!
             if (isSelected) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = 3.dp)
+                        .offset(x = (-9).dp)
                         .width(3.dp)
                         .height(22.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
                 )
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-            ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+        ) {
             when (match) {
                 is UniversalMatch.AppMatch -> {
                     if (match.app.icon != null) {
@@ -583,36 +596,97 @@ fun UniversalMatchRow(
                 }
             }
         }
+        }
 
         AnimatedVisibility(
-            visible = match is UniversalMatch.AppMatch && match.app.shortcuts.isNotEmpty() && isSelected,
-            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(110)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
+            visible = match is UniversalMatch.AppMatch && (match.app.shortcuts.isNotEmpty() || onLongPressPreview != null) && expandSecondaryTray,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(110)),
+            exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)) + fadeOut(tween(75))
         ) {
             if (match is UniversalMatch.AppMatch) {
-                Column {
-                    Spacer(Modifier.height(7.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        modifier = Modifier.padding(start = 48.dp)
-                    ) {
-                        items(match.app.shortcuts) { sc ->
-                            Surface(
-                                onClick = { onAppShortcutClick(sc) },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                val appHaptics = rememberZarHaptics(hapticEnabled)
+                val pillFill = if (visualStyle.isDark) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)
+                }
+                val pillBorder = MaterialTheme.colorScheme.outlineVariant.copy(
+                    alpha = if (visualStyle.isDark) 0.50f else 0.55f
+                )
+                val patchbayOrange = braunSignalOrange()
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 48.dp, top = 2.dp, bottom = 2.dp)
+                ) {
+                    if (onLongPressPreview != null) {
+                        item(key = "app_patchbay_${match.app.packageName}") {
+                            val pbInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(
+                                        interactionSource = pbInteraction,
+                                        indication = null,
+                                        onClick = {
+                                            appHaptics.tapeKey()
+                                            onLongPressPreview()
+                                        }
+                                    )
+                                    .testTag("app_patchbay_chip_${match.app.packageName}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .tapeDeckPress(pbInteraction, travelDp = 1.5.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(patchbayOrange.copy(alpha = if (visualStyle.isDark) 0.16f else 0.10f))
+                                        .border(0.85.dp, patchbayOrange.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    BraunIndicatorLed(isOn = true, size = 5.5.dp)
+                                    Text(
+                                        text = "Patchbay",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    items(match.app.shortcuts) { sc ->
+                        val scInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(
+                                    interactionSource = scInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        appHaptics.tapeKey()
+                                        onAppShortcutClick(sc)
+                                    }
                                 ),
-                                border = visualStyle.glassSpecularBorder()
-                                    ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
-                                modifier = Modifier.glassGlossSheen(cornerRadius = 16.dp, intensity = 0.60f)
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .tapeDeckPress(scInteraction, travelDp = 1.5.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillFill)
+                                    .border(0.85.dp, pillBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = sc.shortLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -621,68 +695,75 @@ fun UniversalMatchRow(
             }
         }
 
-        // Decoupled Custom Quick-Action Accordion for selected Contact match (uses ALL user-configured contact actions!)
+        // Braun Tape-Deck Channel Selector + A/B Multi-Line Switch for selected Contact match
         AnimatedVisibility(
             visible = match is UniversalMatch.ContactMatch &&
                 (contactQuickActions.isNotEmpty() || onLongPressPreview != null) &&
-                isSelected,
-            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(110)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
+                expandSecondaryTray,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(110)),
+            exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)) + fadeOut(tween(75))
         ) {
             if (match is UniversalMatch.ContactMatch) {
-                Column {
-                    Spacer(Modifier.height(7.dp))
+                val lockedActionId = contactDefaultChannels[match.contact.id]
+                var selectedPhoneIdx by remember(match.contact.id) { mutableIntStateOf(0) }
+                val activeContact = remember(match.contact, selectedPhoneIdx) {
+                    val chosen = match.contact.phones.getOrNull(selectedPhoneIdx)
+                    if (chosen != null && selectedPhoneIdx > 0) {
+                        val reordered = listOf(chosen) + match.contact.phones.filterIndexed { i, _ -> i != selectedPhoneIdx }
+                        match.contact.copy(phones = reordered)
+                    } else match.contact
+                }
+                Column(
+                    modifier = Modifier.padding(start = 46.dp, top = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // A/B Multi-Line Mechanical Selector when contact has 2+ numbers
+                    if (match.contact.phones.size > 1) {
+                        val lineLabels = remember(match.contact.phones) {
+                            match.contact.phones.take(4).mapIndexed { i, p ->
+                                p.typeLabel.ifBlank { "HAT ${i + 1}" }.uppercase().take(6)
+                            }
+                        }
+                        BraunBandSelector(
+                            labels = lineLabels,
+                            selectedIndex = selectedPhoneIdx.coerceIn(0, lineLabels.lastIndex),
+                            hapticEnabled = hapticEnabled,
+                            onSelectIndex = { selectedPhoneIdx = it },
+                            testTag = "contact_line_switch_${match.contact.id}",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        modifier = Modifier.padding(start = 48.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         if (onContactCustomAction != null) {
                             items(contactQuickActions, key = { "uqa_${match.contact.id}_${it.id}" }) { qa ->
                                 val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
-                                Surface(
-                                    onClick = { onContactCustomAction(match.contact, qa) },
-                                    shape = CircleShape,
-                                    color = accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.11f),
-                                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.40f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = quickActionIcon(qa.iconKey),
-                                            contentDescription = null,
-                                            tint = accent,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = qa.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
+                                val isLocked = lockedActionId == qa.id
+                                BraunTapeActionKey(
+                                    icon = quickActionIcon(qa.iconKey),
+                                    label = qa.label,
+                                    accentColor = accent,
+                                    isLedOn = isLocked,
+                                    ledColor = accent,
+                                    hapticEnabled = hapticEnabled,
+                                    onClick = { onContactCustomAction(activeContact, qa) },
+                                    onLongClick = onLockContactDefaultChannel?.let { lockFn ->
+                                        { lockFn(match.contact, qa) }
+                                    },
+                                    testTag = "contact_tape_channel_${qa.id}"
+                                )
                             }
                         }
                         if (onLongPressPreview != null) {
                             item(key = "contact_card_${match.contact.id}") {
-                                Surface(
-                                    onClick = onLongPressPreview,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                                        alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
-                                    ),
-                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
-                                ) {
-                                    Text(
-                                        text = "Kart",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                    )
-                                }
+                                BraunTapeActionKey(
+                                    icon = Icons.Default.Info,
+                                    label = "Kart",
+                                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    hapticEnabled = hapticEnabled,
+                                    onClick = onLongPressPreview
+                                )
                             }
                         }
                     }
@@ -704,10 +785,13 @@ fun ContactCommandRow(
     hapticEnabled: Boolean = true,
     swipeActionsEnabled: Boolean = true,
     externalSelectionHighlight: Boolean = false,
+    expandSecondaryTray: Boolean = isSelected,
     contactQuickActions: List<CustomQuickAction> = emptyList(),
+    contactDefaultChannels: Map<String, String> = emptyMap(),
     onTapContact: (ContactEntry, String?) -> Unit,
     onQuickContactAction: ((ContactEntry, CommandDomain) -> Unit)? = null,
     onContactCustomAction: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
+    onLockContactDefaultChannel: ((ContactEntry, CustomQuickAction) -> Unit)? = null,
     onLongPressPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -788,24 +872,30 @@ fun ContactCommandRow(
                 )
                 .testTag("contact_action_row_${contact.id}")
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             if (isSelected) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = 3.dp)
+                        .offset(x = (-9).dp)
                         .width(3.dp)
                         .height(22.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
                 )
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+        ) {
             InitialAvatar(contact.displayName.take(1).uppercase(), MaterialTheme.colorScheme.primaryContainer)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -856,11 +946,54 @@ fun ContactCommandRow(
                 )
             }
         }
-        // Selected Contact Command Accordion: exposes ALL enabled custom actions (even beyond top 3 icons) + Kart
+        }
+        // Selected Contact Command Tape-Deck Channel Rail + A/B Multi-Line Switch
+        var selectedLineIdx by remember(contact.id) { mutableIntStateOf(0) }
+        val activeLinePhone = contact.phones.getOrNull(selectedLineIdx)?.number
+        val activeContactForLine = remember(contact, selectedLineIdx) {
+            val chosen = contact.phones.getOrNull(selectedLineIdx)
+            if (chosen != null && selectedLineIdx > 0) {
+                val reordered = listOf(chosen) + contact.phones.filterIndexed { i, _ -> i != selectedLineIdx }
+                contact.copy(phones = reordered)
+            } else contact
+        }
+        val lockedChannelId = contactDefaultChannels[contact.id]
+
+        if (contact.phones.size > 1 && domain != CommandDomain.EMAIL) {
+            val lineLabels = remember(contact.phones) {
+                contact.phones.take(4).mapIndexed { i, p ->
+                    p.typeLabel.ifBlank { "HAT ${i + 1}" }.uppercase().take(6)
+                }
+            }
+            Column(
+                modifier = Modifier.padding(start = 46.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BraunBandSelector(
+                    labels = lineLabels,
+                    selectedIndex = selectedLineIdx.coerceIn(0, lineLabels.lastIndex),
+                    hapticEnabled = hapticEnabled,
+                    onSelectIndex = { idx ->
+                        selectedLineIdx = idx
+                    },
+                    testTag = "contact_cmd_line_switch_${contact.id}",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (activeLinePhone != null) {
+                    Text(
+                        text = activeLinePhone,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+        }
         AnimatedVisibility(
-            visible = isSelected && onContactCustomAction != null && contactQuickActions.isNotEmpty(),
-            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(100)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
+            visible = expandSecondaryTray && onContactCustomAction != null && contactQuickActions.isNotEmpty(),
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(100)),
+            exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)) + fadeOut(tween(75))
         ) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -868,68 +1001,27 @@ fun ContactCommandRow(
             ) {
                 items(contactQuickActions, key = { "cqa_${contact.id}_${it.id}" }) { qa ->
                     val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
-                    Surface(
-                        onClick = { onContactCustomAction?.invoke(contact, qa) },
-                        shape = CircleShape,
-                        color = accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.11f),
-                        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.40f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = quickActionIcon(qa.iconKey),
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = qa.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                    BraunTapeActionKey(
+                        icon = quickActionIcon(qa.iconKey),
+                        label = qa.label,
+                        accentColor = accent,
+                        isLedOn = lockedChannelId == qa.id,
+                        ledColor = accent,
+                        hapticEnabled = hapticEnabled,
+                        onClick = { onContactCustomAction?.invoke(activeContactForLine, qa) },
+                        onLongClick = onLockContactDefaultChannel?.let { lockFn ->
+                            { lockFn(contact, qa) }
                         }
-                    }
+                    )
                 }
                 if (onLongPressPreview != null) {
                     item(key = "cqa_card_${contact.id}") {
-                        Surface(
-                            onClick = onLongPressPreview,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                                alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
-                            ),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
-                        ) {
-                            Text(
-                                text = "Kart",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (contact.phones.size > 1 && domain != CommandDomain.EMAIL) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 46.dp)
-            ) {
-                contact.phones.forEach { p ->
-                    Surface(
-                        onClick = { onTapContact(contact, p.number) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer
-                    ) {
-                        Text(
-                            text = "${p.typeLabel} · ${p.number}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        BraunTapeActionKey(
+                            icon = Icons.Default.Info,
+                            label = "Kart",
+                            accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            hapticEnabled = hapticEnabled,
+                            onClick = onLongPressPreview
                         )
                     }
                 }

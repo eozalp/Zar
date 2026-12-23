@@ -30,6 +30,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -91,6 +92,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -133,6 +135,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.R
 import com.example.grammar.CommandDomain
@@ -147,7 +150,13 @@ import com.example.system.QuickActionTarget
 import com.example.system.SafFileItem
 import com.example.system.WallpaperMode
 import com.example.system.ZarCapability
+import com.example.ui.components.AnalogSlidingSelectorCanvas
+import com.example.ui.components.AnalogSystemConsoleCard
 import com.example.ui.components.BangLiveCard
+import com.example.ui.components.BraunBandSelector
+import com.example.ui.components.BraunIndicatorLed
+import com.example.ui.components.BraunSafetySlideToDelete
+import com.example.ui.components.BraunTapeActionKey
 import com.example.ui.components.CalculatorLiveCard
 import com.example.ui.components.CapsulePrimaryAction
 import com.example.ui.components.ClipboardVaultCardView
@@ -177,7 +186,10 @@ import com.example.ui.components.glassGlossSheen
 import com.example.ui.components.ZarOutlinedTextField
 import com.example.ui.components.fadingVerticalEdges
 import com.example.ui.components.isSoftKeyboardOpen
+import com.example.ui.components.LocalZarTactileSoundEnabled
+import com.example.ui.components.braunSignalOrange
 import com.example.ui.components.rememberDismissImeOnScrollConnection
+import com.example.ui.components.rememberZarHaptics
 import com.example.ui.components.rememberZarSmartKeyboardController
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
@@ -465,7 +477,10 @@ fun LauncherHomeScreen(
     }
     val isTorchLiveOn = state.hardwareToggleStates[HardwareToggleId.TORCH] == true
 
-    CompositionLocalProvider(LocalZarVisualStyle provides chromaticVisualStyle) {
+    CompositionLocalProvider(
+        LocalZarVisualStyle provides chromaticVisualStyle,
+        LocalZarTactileSoundEnabled provides state.preferences.tactileSoundEnabled
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Optional Wallpaper Layer with smooth Workspace crossfade, dynamic frosted blur,
         // and 3-layer GPU optical depth zoom (1.0f -> 1.035f) tied directly to IME height
@@ -588,6 +603,7 @@ fun LauncherHomeScreen(
                 val contactQuickActions = remember(state.preferences.quickActions) {
                     state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
                 }
+                var isTunerScrubbing by remember { mutableStateOf(false) }
                 val bottomCapsuleOrNumpad: @Composable () -> Unit = {
                     AnimatedContent(
                         targetState = state.isNumpadOpen,
@@ -685,6 +701,7 @@ fun LauncherHomeScreen(
                                 onOpenAppDrawer = viewModel::openAppDrawer,
                                 onTriggerIslandReach = viewModel::triggerIslandReach,
                                 onDismissKeyboard = dismissKeyboard,
+                                onTunerScrubbingChanged = { isTunerScrubbing = it },
                                 onExecute = viewModel::executePrimary,
                                 onClear = viewModel::clearInput,
                                 onOpenStudio = viewModel::openStudio,
@@ -759,6 +776,7 @@ fun LauncherHomeScreen(
                                     isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
                                     showWidgetsInline = false,
                                     hasLiveTopIsland = hasLiveTopIsland,
+                                    isTunerScrubbing = isTunerScrubbing,
                                     imeInsets = imeInsets,
                                     navBarInsets = navBarInsets,
                                     onOpenKeyboard = openKeyboard,
@@ -796,6 +814,7 @@ fun LauncherHomeScreen(
                                 isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
                                 showWidgetsInline = true,
                                 hasLiveTopIsland = hasLiveTopIsland,
+                                isTunerScrubbing = isTunerScrubbing,
                                 imeInsets = imeInsets,
                                 navBarInsets = navBarInsets,
                                 onOpenKeyboard = openKeyboard,
@@ -990,15 +1009,24 @@ fun LauncherHomeScreen(
         )
     }
 
-    // OS Creature Preview Sheet (Intents, System Settings, App Packages, Contacts)
+    // OS Creature Preview Sheet / Cassette-Futurism App Patchbay
     state.activeCreaturePreview?.let { creature ->
         val previewContactActions = remember(state.preferences.quickActions) {
             state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
         }
+        val previewAppShortcuts = remember(creature.id, state.allInstalledApps) {
+            if (creature.kind == com.example.system.OsCreatureKind.APP_PACKAGE) {
+                state.allInstalledApps.firstOrNull { it.packageName == creature.subtitle }?.shortcuts.orEmpty()
+            } else emptyList()
+        }
         OsCreaturePreviewSheet(
             item = creature,
             contactQuickActions = previewContactActions,
+            appShortcuts = previewAppShortcuts,
+            hapticEnabled = state.preferences.hapticFeedback,
             onContactCustomAction = { qa -> viewModel.executeContactPreviewCustomAction(creature.id, qa) },
+            onLaunchAppShortcut = viewModel::launchAppShortcut,
+            onStatusFeedback = { msg -> viewModel.showStatusMessage(msg) },
             onDismiss = viewModel::dismissCreaturePreview,
             onExecute = { viewModel.executeCreature(creature) },
             onSecondaryCommand = { cmd ->
@@ -1018,12 +1046,13 @@ fun LauncherHomeScreen(
         )
     }
 
-    // Hold (Long-Press) Ergonomic Bottom Sheet for Files (most frequent actions closest to thumb)
+    // Hold (Long-Press) Cassette-Futurism Tape-Deck Action Sheet for Files
     state.fileActionMenuTarget?.let { file ->
         FileHoldActionSheet(
             file = file,
             hasMountedFolders = state.mountedFolders.isNotEmpty(),
             isInspectableArchive = FilePowerTools.isInspectableArchive(file),
+            hapticEnabled = state.preferences.hapticFeedback,
             onDismiss = viewModel::dismissFileHoldMenu,
             onPreview = { viewModel.openFilePreview(file) },
             onInspectArchive = { viewModel.openArchiveExplorer(file) },
@@ -1034,7 +1063,10 @@ fun LauncherHomeScreen(
             onRename = { viewModel.openRenameFileDialog(file) },
             onMove = { viewModel.requestMoveFile(file) },
             onOpenExternal = { viewModel.dismissFileHoldMenu(); viewModel.openFileExternal(file) },
-            onDelete = { viewModel.requestDeleteFile(file) }
+            onDeleteConfirmed = {
+                viewModel.dismissFileHoldMenu()
+                viewModel.deleteFileDirectly(file)
+            }
         )
     }
 
@@ -1184,6 +1216,7 @@ private fun ActiveContentArea(
     isDarkWallpaperBackdrop: Boolean,
     showWidgetsInline: Boolean,
     hasLiveTopIsland: Boolean,
+    isTunerScrubbing: Boolean,
     imeInsets: WindowInsets,
     navBarInsets: WindowInsets,
     onOpenKeyboard: () -> Unit,
@@ -1543,7 +1576,28 @@ private fun ActiveContentArea(
         }
     }
 
-    // Thumb-Never-Lifts Radio Tuner sync: smoothly glide the tuned item down toward the thumb
+    // Analog Radio Calmness: while actively rolling the tuner wheel, hold secondary row trays tucked
+    // so zero rows bounce or resize mid-scrub; once thumb lifts, settle open smoothly after 110ms.
+    var expandSelectedTray by remember { mutableStateOf(true) }
+    LaunchedEffect(isTunerScrubbing) {
+        if (isTunerScrubbing) {
+            expandSelectedTray = false
+        } else {
+            delay(110L)
+            expandSelectedTray = true
+        }
+    }
+
+    // Track measured row vertical spans inside unified sheets so viewport-aware scrolling only moves
+    // when a tuned row actually nears the viewport edge (never jumping when all rows already fit!).
+    val universalRowBounds = remember(state.universalMatches.take(10).size, thumbFirst) {
+        mutableStateMapOf<Int, Pair<Float, Float>>()
+    }
+    val contactRowBounds = remember(state.contactActionMatches.take(8).size, thumbFirst) {
+        mutableStateMapOf<Int, Pair<Float, Float>>()
+    }
+
+    // Thumb-Never-Lifts Radio Tuner sync: keep the tuned station serenely inside the visible window
     val scrollDensity = LocalDensity.current
     LaunchedEffect(
         state.selectedIndex,
@@ -1557,35 +1611,109 @@ private fun ActiveContentArea(
         val sel = state.selectedIndex
         val hasContactsPermBanner = !state.hasContactsPermission &&
             intent?.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
+        val hasAnalogConsole = intent != null && (
+            intent.domain == CommandDomain.VOLUME ||
+                intent.domain == CommandDomain.CONNECTIVITY ||
+                (intent.domain == CommandDomain.SYSTEM && (
+                    state.inputText.trim().lowercase().startsWith(".sys") ||
+                        state.inputText.trim().lowercase().startsWith(".sistem")
+                    ))
+            )
         val headerPrefix = (if (hasContactsPermBanner) 1 else 0) +
             (if (state.calcResult != null) 1 else 0) +
             (if (state.bangMatch != null) 1 else 0) +
-            (if (state.smartContext != null) 1 else 0)
+            (if (state.smartContext != null) 1 else 0) +
+            (if (hasAnalogConsole) 1 else 0)
 
-        val hasUnifiedSheet = (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) ||
-            state.osCreatureMatches.isNotEmpty() ||
-            (state.contactActionMatches.isNotEmpty() && intent != null)
+        val hasUniversal = state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()
+        val hasCreatures = state.osCreatureMatches.isNotEmpty()
+        val hasContacts = state.contactActionMatches.isNotEmpty() && intent != null
 
         when {
             state.fileMatches.isNotEmpty() && intent?.domain == CommandDomain.FILES -> {
                 val beforeFiles = headerPrefix +
-                    (if (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) 1 else 0) +
-                    (if (state.osCreatureMatches.isNotEmpty()) 1 else 0) +
+                    (if (hasUniversal) 1 else 0) +
+                    (if (hasCreatures) 1 else 0) +
                     (if (state.contactActionMatches.isNotEmpty()) 1 else 0) +
+                    1 + // file_band_selector
                     (if (state.folderStack.isNotEmpty()) 1 else 0) +
                     state.folderMatches.size
                 val targetIndex = (beforeFiles + sel).coerceAtLeast(0)
-                if (sel > 0 || listState.firstVisibleItemIndex > beforeFiles) {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val targetInfo = visible.firstOrNull { it.index == targetIndex }
+                val vpStart = listState.layoutInfo.viewportStartOffset
+                val vpEnd = listState.layoutInfo.viewportEndOffset
+                val marginPx = with(scrollDensity) { 20.dp.toPx() }
+                if (targetInfo == null) {
                     listState.animateScrollToItem(index = targetIndex, scrollOffset = 0)
+                } else {
+                    val itemTop = targetInfo.offset
+                    val itemBottom = targetInfo.offset + targetInfo.size
+                    if (itemTop < vpStart + marginPx || itemBottom > vpEnd - marginPx) {
+                        listState.animateScrollToItem(index = targetIndex, scrollOffset = 0)
+                    }
                 }
             }
-            hasUnifiedSheet && sel >= 0 -> {
-                // For unified single-sheet lists (Universal, OS Creatures, Contacts), scroll cleanly inside the sheet
-                // when tuning into upper rows so the focused row never stays clipped above the viewport.
-                if (sel > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                    val rowHeightPx = with(scrollDensity) { 64.dp.toPx() }
-                    val targetOffset = ((sel - 1).coerceAtLeast(0) * rowHeightPx).roundToInt()
-                    listState.animateScrollToItem(index = headerPrefix, scrollOffset = targetOffset)
+            (hasUniversal || hasCreatures || hasContacts) && sel >= 0 -> {
+                val layoutInfo = listState.layoutInfo
+                val vpHeight = layoutInfo.viewportSize.height.toFloat()
+                val sheetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == headerPrefix }
+                if (sheetItem != null && vpHeight > 0f) {
+                    // If the entire sheet already fits inside the viewport, stay 100% still — zero jump!
+                    if (sheetItem.size <= vpHeight - with(scrollDensity) { 8.dp.toPx() }) {
+                        if (listState.firstVisibleItemScrollOffset > 0) {
+                            listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat())
+                        }
+                    } else {
+                        // Sheet overflows viewport: compute exact row position in reverseLayout coordinates
+                        val boundsMap = when {
+                            hasUniversal -> universalRowBounds
+                            hasContacts -> contactRowBounds
+                            else -> null
+                        }
+                        val rowBounds = boundsMap?.get(sel)
+                        val padPx = with(scrollDensity) { 6.dp.toPx() }
+                        val marginPx = with(scrollDensity) { 28.dp.toPx() }
+                        val fallbackVisualIdx = if (thumbFirst) {
+                            val total = when {
+                                hasUniversal -> state.universalMatches.take(10).size
+                                hasCreatures -> state.osCreatureMatches.take(10).size
+                                else -> state.contactActionMatches.take(8).size
+                            }
+                            (total - 1 - sel).coerceAtLeast(0)
+                        } else sel
+                        val rowTopInSheet = (rowBounds?.first ?: (fallbackVisualIdx * with(scrollDensity) { 56.dp.toPx() })) + padPx
+                        val rowHeight = rowBounds?.second ?: with(scrollDensity) { 56.dp.toPx() }
+                        val rowBottomInSheet = rowTopInSheet + rowHeight
+
+                        // In reverseLayout = true, item's visual bottom sits at (vpHeight - sheetItem.offset)
+                        // and visual top sits at (vpHeight - sheetItem.offset - sheetItem.size).
+                        val sheetVisualTop = if (thumbFirst) {
+                            vpHeight - sheetItem.offset - sheetItem.size
+                        } else {
+                            sheetItem.offset.toFloat()
+                        }
+                        val rowScreenTop = sheetVisualTop + rowTopInSheet
+                        val rowScreenBottom = sheetVisualTop + rowBottomInSheet
+
+                        val scrollDelta = when {
+                            rowScreenTop < marginPx -> {
+                                val needed = marginPx - rowScreenTop
+                                if (thumbFirst) needed else -needed
+                            }
+                            rowScreenBottom > vpHeight - marginPx -> {
+                                val needed = rowScreenBottom - (vpHeight - marginPx)
+                                if (thumbFirst) -needed else needed
+                            }
+                            else -> 0f
+                        }
+                        if (kotlin.math.abs(scrollDelta) > 4f) {
+                            listState.animateScrollBy(
+                                value = scrollDelta,
+                                animationSpec = tween(durationMillis = 160)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1596,20 +1724,9 @@ private fun ActiveContentArea(
         ?: if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
         } else null
-    val sheetSizeAnimSpec = remember(useSpring) {
-        if (useSpring) {
-            spring<androidx.compose.ui.unit.IntSize>(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessHigh
-            )
-        } else {
-            snap()
-        }
-    }
     val fileSearchHighlight = remember(intent?.freeWords) {
         intent?.freeWords?.joinToString(" ").orEmpty()
     }
-    val sheetDensity = LocalDensity.current
     val contactQuickActions = remember(state.preferences.quickActions) {
         state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
     }
@@ -1699,30 +1816,32 @@ private fun ActiveContentArea(
             }
         }
 
+        // 2c. Analog System Console Card (real audio/brightness faders + Braun relay switchboard for .ses / .vol / .b / .sys)
+        val showAnalogSystemConsole = intent != null && (
+            intent.domain == CommandDomain.VOLUME ||
+                intent.domain == CommandDomain.CONNECTIVITY ||
+                (intent.domain == CommandDomain.SYSTEM && (
+                    state.inputText.trim().lowercase().startsWith(".sys") ||
+                        state.inputText.trim().lowercase().startsWith(".sistem")
+                    ))
+            )
+        if (showAnalogSystemConsole) {
+            item(key = "analog_system_console_card") {
+                AnalogSystemConsoleCard(
+                    hardwareToggleStates = state.hardwareToggleStates,
+                    hapticEnabled = state.preferences.hapticFeedback,
+                    onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) }
+                )
+            }
+        }
+
         // 3. Scenario 1: Universal search — #1 best match sits closest to thumb when thumbFirst = true
         if (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) {
             val topMatches = state.universalMatches.take(10)
             val orderedIndices = if (thumbFirst) (topMatches.lastIndex downTo 0).toList() else (0..topMatches.lastIndex).toList()
             item(key = "universal_unified_sheet") {
-                val rowBounds = remember(topMatches.size, thumbFirst) { mutableStateMapOf<Int, Pair<Float, Float>>() }
-                val selectedBounds = rowBounds[state.selectedIndex]
+                val selectedBounds = universalRowBounds[state.selectedIndex]
                 val useSlidingPill = visualStyle.eyecandyEnabled && selectedBounds != null
-                val animPillY by animateFloatAsState(
-                    targetValue = selectedBounds?.first ?: 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = Spring.StiffnessHigh
-                    ),
-                    label = "universal_sliding_pill_y"
-                )
-                val animPillH by animateFloatAsState(
-                    targetValue = selectedBounds?.second ?: 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessHigh
-                    ),
-                    label = "universal_sliding_pill_h"
-                )
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
@@ -1732,32 +1851,14 @@ private fun ActiveContentArea(
                         .fillMaxWidth()
                         .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
-                        .then(if (useSpring) Modifier.animateItem() else Modifier)
-                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
                     Box(modifier = Modifier.padding(6.dp)) {
-                        if (useSlidingPill && animPillH > 4f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset { IntOffset(0, animPillY.roundToInt()) }
-                                    .height(with(sheetDensity) { animPillH.toDp() })
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.14f else 0.07f),
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.24f else 0.30f)
-                                            )
-                                        )
-                                    )
-                                    .glassGlossSheen(
-                                        cornerRadius = 18.dp,
-                                        intensity = 0.72f,
-                                        accentTint = MaterialTheme.colorScheme.primary
-                                    )
-                            )
-                        }
+                        AnalogSlidingSelectorCanvas(
+                            targetY = selectedBounds?.first ?: 0f,
+                            targetHeight = selectedBounds?.second ?: 0f,
+                            visible = useSlidingPill,
+                            modifier = Modifier.matchParentSize()
+                        )
                         Column(modifier = Modifier.fillMaxWidth()) {
                             orderedIndices.forEachIndexed { pos, idx ->
                                 val match = topMatches[idx]
@@ -1766,6 +1867,7 @@ private fun ActiveContentArea(
                                     match = match,
                                     isSelected = idx == state.selectedIndex,
                                     externalSelectionHighlight = useSlidingPill,
+                                    expandSecondaryTray = idx == state.selectedIndex && expandSelectedTray,
                                     hardwareToggleStates = state.hardwareToggleStates,
                                     hapticEnabled = state.preferences.hapticFeedback,
                                     swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
@@ -1773,9 +1875,11 @@ private fun ActiveContentArea(
                                     highlightEnabled = state.preferences.highlightMatchText,
                                     contactQuickActions = contactQuickActions,
                                     appQuickActions = appQuickActions,
+                                    contactDefaultChannels = state.preferences.contactDefaultChannels,
                                     onSelect = { viewModel.launchUniversalMatch(match) },
                                     onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
                                     onContactCustomAction = viewModel::executeContactCustomAction,
+                                    onLockContactDefaultChannel = viewModel::toggleContactDefaultChannel,
                                     onAppCustomAction = viewModel::executeAppCustomAction,
                                     onAppShortcutClick = viewModel::launchAppShortcut,
                                     onHardwareToggle = { id, next -> viewModel.toggleHardwareAction(id, next, activity) },
@@ -1788,15 +1892,18 @@ private fun ActiveContentArea(
                                         .onGloballyPositioned { coords ->
                                             val y = coords.positionInParent().y
                                             val h = coords.size.height.toFloat()
-                                            if (rowBounds[idx]?.first != y || rowBounds[idx]?.second != h) {
-                                                rowBounds[idx] = y to h
+                                            val prev = universalRowBounds[idx]
+                                            if (prev == null || kotlin.math.abs(prev.first - y) > 0.5f || kotlin.math.abs(prev.second - h) > 0.5f) {
+                                                universalRowBounds[idx] = y to h
                                             }
                                         }
-                                        .cascadeRevealItem(index = pos, revealKey = match.id)
                                 )
-                                if (pos < orderedIndices.lastIndex && idx != state.selectedIndex && nextIdx != state.selectedIndex) {
+                                if (pos < orderedIndices.lastIndex) {
+                                    val hideDivider = idx == state.selectedIndex || nextIdx == state.selectedIndex
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                            alpha = if (hideDivider) 0f else 0.28f
+                                        ),
                                         modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
@@ -1821,8 +1928,6 @@ private fun ActiveContentArea(
                         .fillMaxWidth()
                         .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
-                        .then(if (useSpring) Modifier.animateItem() else Modifier)
-                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                         .testTag("os_creatures_sheet")
                 ) {
                     Column(modifier = Modifier.padding(6.dp)) {
@@ -1859,25 +1964,8 @@ private fun ActiveContentArea(
             val topContacts = state.contactActionMatches.take(8)
             val orderedIndices = if (thumbFirst) (topContacts.lastIndex downTo 0).toList() else (0..topContacts.lastIndex).toList()
             item(key = "contacts_unified_sheet") {
-                val contactBounds = remember(topContacts.size, thumbFirst) { mutableStateMapOf<Int, Pair<Float, Float>>() }
-                val selContactBounds = contactBounds[state.selectedIndex]
+                val selContactBounds = contactRowBounds[state.selectedIndex]
                 val useContactSlidingPill = visualStyle.eyecandyEnabled && selContactBounds != null
-                val animContactY by animateFloatAsState(
-                    targetValue = selContactBounds?.first ?: 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = Spring.StiffnessHigh
-                    ),
-                    label = "contact_sliding_pill_y"
-                )
-                val animContactH by animateFloatAsState(
-                    targetValue = selContactBounds?.second ?: 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessHigh
-                    ),
-                    label = "contact_sliding_pill_h"
-                )
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = sheetAlpha),
@@ -1887,32 +1975,14 @@ private fun ActiveContentArea(
                         .fillMaxWidth()
                         .glassGlossSheen(cornerRadius = 24.dp, intensity = 0.68f)
                         .frostedMicroGrain(cornerRadius = 24.dp)
-                        .then(if (useSpring) Modifier.animateItem() else Modifier)
-                        .animateContentSize(animationSpec = sheetSizeAnimSpec)
                 ) {
                     Box(modifier = Modifier.padding(6.dp)) {
-                        if (useContactSlidingPill && animContactH > 4f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset { IntOffset(0, animContactY.roundToInt()) }
-                                    .height(with(sheetDensity) { animContactH.toDp() })
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.primary.copy(alpha = if (visualStyle.isDark) 0.14f else 0.07f),
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (visualStyle.isDark) 0.24f else 0.30f)
-                                            )
-                                        )
-                                    )
-                                    .glassGlossSheen(
-                                        cornerRadius = 18.dp,
-                                        intensity = 0.72f,
-                                        accentTint = MaterialTheme.colorScheme.primary
-                                    )
-                            )
-                        }
+                        AnalogSlidingSelectorCanvas(
+                            targetY = selContactBounds?.first ?: 0f,
+                            targetHeight = selContactBounds?.second ?: 0f,
+                            visible = useContactSlidingPill,
+                            modifier = Modifier.matchParentSize()
+                        )
                         Column(modifier = Modifier.fillMaxWidth()) {
                             orderedIndices.forEach { idx ->
                                 val contact = topContacts[idx]
@@ -1922,18 +1992,22 @@ private fun ActiveContentArea(
                                     messagePreview = msgBody,
                                     isSelected = idx == state.selectedIndex,
                                     externalSelectionHighlight = useContactSlidingPill,
+                                    expandSecondaryTray = idx == state.selectedIndex && expandSelectedTray,
                                     hapticEnabled = state.preferences.hapticFeedback,
                                     swipeActionsEnabled = state.preferences.swipeRowActionsEnabled,
                                     contactQuickActions = contactQuickActions,
+                                    contactDefaultChannels = state.preferences.contactDefaultChannels,
                                     onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
                                     onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
                                     onContactCustomAction = { c, qa -> viewModel.executeContactCustomAction(c, qa, msgBody) },
+                                    onLockContactDefaultChannel = viewModel::toggleContactDefaultChannel,
                                     onLongPressPreview = { viewModel.previewContact(contact) },
                                     modifier = Modifier.onGloballyPositioned { coords ->
                                         val y = coords.positionInParent().y
                                         val h = coords.size.height.toFloat()
-                                        if (contactBounds[idx]?.first != y || contactBounds[idx]?.second != h) {
-                                            contactBounds[idx] = y to h
+                                        val prev = contactRowBounds[idx]
+                                        if (prev == null || kotlin.math.abs(prev.first - y) > 0.5f || kotlin.math.abs(prev.second - h) > 0.5f) {
+                                            contactRowBounds[idx] = y to h
                                         }
                                     }
                                 )
@@ -1987,6 +2061,96 @@ private fun ActiveContentArea(
                     }
                 }
             } else {
+                // Vintage Radio Mechanical Band Selector for Files (TÜM · IMG · VID · DOC · KOD) + Sort Toggle (right at thumb edge)
+                item(key = "file_band_selector") {
+                    val fileBands = remember { listOf("TÜM", "IMG", "VID", "DOC", "KOD") }
+                    val bandTokens = remember { listOf("", ".img", ".vid", ".doc", ".code") }
+                    val activeBandIdx = when {
+                        com.example.grammar.FileFilterFacet.IMAGE in intent.fileFilters -> 1
+                        com.example.grammar.FileFilterFacet.VIDEO in intent.fileFilters -> 2
+                        com.example.grammar.FileFilterFacet.DOCUMENT in intent.fileFilters -> 3
+                        com.example.grammar.FileFilterFacet.CODE in intent.fileFilters -> 4
+                        else -> 0
+                    }
+                    val isSizeSort = intent.sort == com.example.grammar.SortFacet.SIZE_DESC
+                    val fileSortHaptics = rememberZarHaptics(state.preferences.hapticFeedback)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BraunBandSelector(
+                            labels = fileBands,
+                            selectedIndex = activeBandIdx,
+                            hapticEnabled = state.preferences.hapticFeedback,
+                            onSelectIndex = { idx ->
+                                val baseParts = state.inputText
+                                    .trim()
+                                    .split(Regex("\\s+"))
+                                    .filterNot { tok ->
+                                        val lower = tok.lowercase()
+                                        lower in setOf(".img", ".vid", ".doc", ".code", ".aud", ".resim", ".video", ".belge", ".kod")
+                                    }
+                                    .toMutableList()
+                                if (baseParts.isEmpty() || !baseParts.first().startsWith(".")) {
+                                    baseParts.add(0, ".d")
+                                }
+                                val chosenToken = bandTokens[idx]
+                                if (chosenToken.isNotEmpty()) {
+                                    baseParts.add(1, chosenToken)
+                                }
+                                viewModel.onInputChanged(baseParts.joinToString(" ") + " ")
+                            },
+                            testTag = "file_filter_band_selector",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = {
+                                if (!isSizeSort) fileSortHaptics.switchOn() else fileSortHaptics.switchOff()
+                                val parts = state.inputText
+                                    .trim()
+                                    .split(Regex("\\s+"))
+                                    .filterNot { it.lowercase() in setOf(".big", ".size", ".boyut", ".new", ".yeni") }
+                                    .toMutableList()
+                                if (parts.isEmpty() || !parts.first().startsWith(".")) {
+                                    parts.add(0, ".d")
+                                }
+                                if (!isSizeSort) parts.add(".size")
+                                viewModel.onInputChanged(parts.joinToString(" ") + " ")
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (isSizeSort) braunSignalOrange().copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.84f),
+                            border = BorderStroke(
+                                0.85.dp,
+                                if (isSizeSort) braunSignalOrange().copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(34.dp)
+                                .testTag("file_sort_toggle_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                BraunIndicatorLed(isOn = isSizeSort, size = 5.5.dp)
+                                Text(
+                                    text = if (isSizeSort) "BOYUT" else "YENİ",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Thumb-zone Folder Navigation Bar (Back + Breadcrumbs + New Folder + ZIP + Wi-Fi + Paste)
                 if (state.folderStack.isNotEmpty()) {
                     item(key = "folder_nav_bar_item") {
@@ -2238,6 +2402,7 @@ private fun FileHoldActionSheet(
     file: SafFileItem,
     hasMountedFolders: Boolean,
     isInspectableArchive: Boolean = false,
+    hapticEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onPreview: () -> Unit,
     onInspectArchive: () -> Unit = {},
@@ -2248,7 +2413,7 @@ private fun FileHoldActionSheet(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onOpenExternal: () -> Unit,
-    onDelete: () -> Unit
+    onDeleteConfirmed: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -2259,62 +2424,110 @@ private fun FileHoldActionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .testTag("file_tape_action_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = file.name,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${file.formattedSize} · ${file.folderLabel}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            // Destructive & secondary actions higher up (prevent accidental taps),
-            // primary frequent actions at the BOTTOM closest to thumb!
-            HoldActionRow(Icons.Default.DeleteOutline, "Sil", tint = MaterialTheme.colorScheme.error, onClick = onDelete)
-            HoldActionRow(Icons.Default.Edit, "Yeniden Adlandır", onClick = onRename)
-            if (hasMountedFolders) {
-                HoldActionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Taşı", onClick = onMove)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${file.formattedSize} · ${file.folderLabel}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            HoldActionRow(Icons.Default.ContentCopy, "Kopyala", onClick = onCopy)
-            HoldActionRow(Icons.Default.FolderZip, "ZIP Olarak Paylaş", onClick = onZipShare)
-            if (isInspectableArchive) {
-                HoldActionRow(Icons.Default.Unarchive, "Arşiv İçini İncele", tint = MaterialTheme.colorScheme.primary, onClick = onInspectArchive)
-            }
-            HoldActionRow(Icons.AutoMirrored.Filled.OpenInNew, "Dış Uygulamada Aç", onClick = onOpenExternal)
-            HoldActionRow(Icons.Default.Share, "Paylaş", onClick = onShare)
-            HoldActionRow(Icons.Default.WifiTethering, "Wi-Fi HTTPS ile Paylaş (QR)", tint = MaterialTheme.colorScheme.primary, onClick = onWifiServe)
-            HoldActionRow(Icons.Default.Preview, "Önizle", tint = MaterialTheme.colorScheme.primary, onClick = onPreview)
-            Spacer(Modifier.height(10.dp))
-        }
-    }
-}
 
-@Composable
-private fun HoldActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+            // Red-Hooded Safety Slide-to-Delete Latch (zero accidental taps)
+            BraunSafetySlideToDelete(
+                label = "SİLMEK İÇİN KAYDIR",
+                hapticEnabled = hapticEnabled,
+                onConfirmedDelete = onDeleteConfirmed
+            )
+
+            // Secondary Tape-Deck Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BraunTapeActionKey(
+                    icon = Icons.Default.Edit,
+                    label = "Ad",
+                    hapticEnabled = hapticEnabled,
+                    onClick = onRename,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasMountedFolders) {
+                    BraunTapeActionKey(
+                        icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                        label = "Taşı",
+                        hapticEnabled = hapticEnabled,
+                        onClick = onMove,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                BraunTapeActionKey(
+                    icon = Icons.Default.ContentCopy,
+                    label = "Kopyala",
+                    hapticEnabled = hapticEnabled,
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f)
+                )
+                BraunTapeActionKey(
+                    icon = if (isInspectableArchive) Icons.Default.Unarchive else Icons.Default.FolderZip,
+                    label = if (isInspectableArchive) "Arşiv" else "ZIP",
+                    accentColor = if (isInspectableArchive) braunSignalOrange() else MaterialTheme.colorScheme.onSurface,
+                    hapticEnabled = hapticEnabled,
+                    onClick = if (isInspectableArchive) onInspectArchive else onZipShare,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Primary Thumb-Zone Tape-Deck Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BraunTapeActionKey(
+                    icon = Icons.Default.Preview,
+                    label = "Önizle",
+                    accentColor = braunSignalOrange(),
+                    isLedOn = true,
+                    hapticEnabled = hapticEnabled,
+                    onClick = onPreview,
+                    testTag = "file_tape_preview_btn",
+                    modifier = Modifier.weight(1.15f)
+                )
+                BraunTapeActionKey(
+                    icon = Icons.Default.WifiTethering,
+                    label = "Wi-Fi",
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    hapticEnabled = hapticEnabled,
+                    onClick = onWifiServe,
+                    modifier = Modifier.weight(1f)
+                )
+                BraunTapeActionKey(
+                    icon = Icons.Default.Share,
+                    label = "Paylaş",
+                    hapticEnabled = hapticEnabled,
+                    onClick = onShare,
+                    modifier = Modifier.weight(1f)
+                )
+                BraunTapeActionKey(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = "Dış Aç",
+                    hapticEnabled = hapticEnabled,
+                    onClick = onOpenExternal,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
         }
     }
 }

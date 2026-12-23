@@ -1058,6 +1058,12 @@ fun CommandStudioScreen(
                                 onCheckedChange = viewModel::setHapticFeedback
                             )
                             PreferenceToggleRow(
+                                label = "Mekanik Sesler (Tık-Tık)",
+                                subtitle = "Radyo tekeri, şalter ve teyp tuşlarında akustik ses (Sessiz modda çalmaz)",
+                                checked = state.preferences.tactileSoundEnabled,
+                                onCheckedChange = viewModel::setTactileSoundEnabled
+                            )
+                            PreferenceToggleRow(
                                 label = "Çift Dokunuşla Ekran Kilidi",
                                 subtitle = "Ana ekranda boş alana çift dokununca ekranı kilitler (Device Admin)",
                                 checked = state.preferences.doubleTapToLock,

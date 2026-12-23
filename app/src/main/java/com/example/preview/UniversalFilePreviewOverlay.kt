@@ -159,8 +159,11 @@ import com.example.R
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
 import com.example.ui.components.AmbientColorExtractor
+import com.example.ui.components.AnalogFrequencyScrubBar
+import com.example.ui.components.BraunIndicatorLed
 import com.example.ui.components.MorphicShimmerHairline
 import com.example.ui.components.ZarOutlinedTextField
+import com.example.ui.components.braunSignalOrange
 import com.example.ui.components.rememberZarHaptics
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarColors
@@ -173,6 +176,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val previewHeaderDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault())
@@ -1525,9 +1529,10 @@ private fun ZoomablePdfPreview(
             )
         }
 
-        // Thumb-zone PDF Page Scrubber + Night Reading Invert Pill
+        // Braun Analog Red-Needle PDF Page Scrubber + Night Reading Pill
+        val zarHaptics = rememberZarHaptics(enabled = true)
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
             tonalElevation = 3.dp,
             modifier = Modifier
@@ -1535,51 +1540,76 @@ private fun ZoomablePdfPreview(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (content.pageCount >= 4) {
-                    Slider(
-                        value = content.currentPage.toFloat(),
-                        onValueChange = { onSelectPage(it.toInt().coerceIn(0, content.pageCount - 1)) },
-                        valueRange = 0f..(content.pageCount - 1).toFloat(),
+                if (content.pageCount >= 2) {
+                    val pageProgress = if (content.pageCount > 1) {
+                        content.currentPage.toFloat() / (content.pageCount - 1).toFloat()
+                    } else 0f
+                    AnalogFrequencyScrubBar(
+                        progress = pageProgress,
+                        onSeekToFraction = { frac ->
+                            val targetPage = (frac * (content.pageCount - 1)).roundToInt()
+                                .coerceIn(0, content.pageCount - 1)
+                            if (targetPage != content.currentPage) {
+                                zarHaptics.tick()
+                                onSelectPage(targetPage)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp)
-                            .padding(horizontal = 6.dp)
                             .testTag("pdf_page_scrubber")
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
-                        onClick = { nightInvert = !nightInvert },
+                        onClick = {
+                            if (!nightInvert) zarHaptics.switchOn() else zarHaptics.switchOff()
+                            nightInvert = !nightInvert
+                        },
                         modifier = Modifier.testTag("pdf_night_mode_btn")
                     ) {
-                        Icon(
-                            imageVector = if (nightInvert) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Gece okuma modu",
-                            tint = if (nightInvert) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (nightInvert) {
+                                BraunIndicatorLed(isOn = true, activeColor = braunSignalOrange(), size = 5.5.dp)
+                            }
+                            Icon(
+                                imageVector = if (nightInvert) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Gece okuma modu",
+                                tint = if (nightInvert) braunSignalOrange() else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                     if (content.pageCount > 1) {
                         IconButton(
-                            onClick = { onSelectPage(content.currentPage - 1) },
+                            onClick = {
+                                zarHaptics.tick()
+                                onSelectPage(content.currentPage - 1)
+                            },
                             enabled = content.currentPage > 0
                         ) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Önceki sayfa")
                         }
                         Text(
-                            text = "${content.currentPage + 1} / ${content.pageCount}",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "%03d / %03d".format(content.currentPage + 1, content.pageCount),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 6.dp)
                         )
                         IconButton(
-                            onClick = { onSelectPage(content.currentPage + 1) },
+                            onClick = {
+                                zarHaptics.tick()
+                                onSelectPage(content.currentPage + 1)
+                            },
                             enabled = content.currentPage < content.pageCount - 1
                         ) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Sonraki sayfa")

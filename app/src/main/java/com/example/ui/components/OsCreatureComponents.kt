@@ -9,19 +9,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
@@ -39,15 +46,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.system.AppPatchbayExplorer
+import com.example.system.AppPatchbaySnapshot
+import com.example.system.AppShortcutAction
 import com.example.system.CustomQuickAction
 import com.example.system.HardwareToggleId
 import com.example.system.OsCreatureItem
@@ -191,7 +204,11 @@ fun OsCreatureRow(
 fun OsCreaturePreviewSheet(
     item: OsCreatureItem,
     contactQuickActions: List<CustomQuickAction> = emptyList(),
+    appShortcuts: List<AppShortcutAction> = emptyList(),
+    hapticEnabled: Boolean = true,
     onContactCustomAction: ((CustomQuickAction) -> Unit)? = null,
+    onLaunchAppShortcut: ((AppShortcutAction) -> Unit)? = null,
+    onStatusFeedback: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onExecute: () -> Unit,
     onSecondaryCommand: (String) -> Unit,
@@ -199,8 +216,16 @@ fun OsCreaturePreviewSheet(
     onCopy: (String) -> Unit,
     onShowQr: (String, String) -> Unit
 ) {
+    val context = LocalContext.current
     val visualStyle = LocalZarVisualStyle.current
+    val zarHaptics = rememberZarHaptics(hapticEnabled)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val patchbay by produceState<AppPatchbaySnapshot?>(initialValue = null, item.id, item.kind) {
+        value = if (item.kind == OsCreatureKind.APP_PACKAGE) {
+            AppPatchbayExplorer.inspectPackageAsync(context, item.subtitle)
+        } else null
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -208,6 +233,7 @@ fun OsCreaturePreviewSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp)
                 .testTag("os_creature_preview_sheet"),
@@ -359,15 +385,229 @@ fun OsCreaturePreviewSheet(
             }
 
             if (item.kind == OsCreatureKind.APP_PACKAGE) {
-                FilledTonalButton(
-                    onClick = { onSecondaryCommand(".apk ${item.subtitle}") },
+                val pkg = item.subtitle
+                val snap = patchbay
+
+                // 1. Cassette Spec Telemetry Strip
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                    border = BorderStroke(0.85.dp, braunSignalOrange().copy(alpha = 0.34f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("os_creature_export_apk_btn")
+                        .testTag("app_patchbay_panel")
                 ) {
-                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("APK Yedekle & Paylaş (.apk)")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            BraunIndicatorLed(isOn = true, activeColor = braunSignalOrange(), size = 6.dp)
+                            Text(
+                                text = if (snap != null) {
+                                    "v${snap.versionName} · ${snap.apkSizeLabel} · SDK ${snap.targetSdk}"
+                                } else {
+                                    "PATCHBAY TARANIYOR..."
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (snap != null) {
+                            Text(
+                                text = "${snap.exposedActivities.size} EKRAN",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = braunSignalOrange()
+                            )
+                        }
+                    }
+                }
+
+                // 2. Direct Android System Levers (Tape-Deck Keys)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BraunTapeActionKey(
+                        icon = Icons.Default.Info,
+                        label = "Bilgi",
+                        hapticEnabled = hapticEnabled,
+                        onClick = {
+                            AppPatchbayExplorer.openAppInfo(context, pkg)
+                            onDismiss()
+                        },
+                        testTag = "patchbay_app_info_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BraunTapeActionKey(
+                        icon = Icons.Default.Notifications,
+                        label = "Bildirim",
+                        hapticEnabled = hapticEnabled,
+                        onClick = {
+                            AppPatchbayExplorer.openAppNotifications(context, pkg)
+                            onDismiss()
+                        },
+                        testTag = "patchbay_app_notif_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BraunTapeActionKey(
+                        icon = Icons.Default.Link,
+                        label = "Varsayılan",
+                        hapticEnabled = hapticEnabled,
+                        onClick = {
+                            AppPatchbayExplorer.openAppDefaults(context, pkg)
+                            onDismiss()
+                        },
+                        testTag = "patchbay_app_defaults_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BraunTapeActionKey(
+                        icon = Icons.Default.Archive,
+                        label = "APK",
+                        accentColor = braunSignalOrange(),
+                        hapticEnabled = hapticEnabled,
+                        onClick = { onSecondaryCommand(".apk $pkg") },
+                        testTag = "os_creature_export_apk_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 3. Exposed App Shortcuts (Mechanical Tape Keys)
+                if (appShortcuts.isNotEmpty() && onLaunchAppShortcut != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "KISAYOL KANALLARI (${appShortcuts.size})",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.testTag("patchbay_shortcuts_row")
+                        ) {
+                            items(appShortcuts, key = { it.id }) { sc ->
+                                BraunTapeActionKey(
+                                    icon = Icons.Default.Bolt,
+                                    label = sc.shortLabel,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    isLedOn = true,
+                                    ledColor = MaterialTheme.colorScheme.primary,
+                                    hapticEnabled = hapticEnabled,
+                                    onClick = {
+                                        onDismiss()
+                                        onLaunchAppShortcut(sc)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Real Exported Activities Patchbay (jump directly into internal Android screens!)
+                if (snap != null && snap.exposedActivities.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "DIŞA AÇIK EKRANLAR (EXPORTED ACTIVITIES)",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .testTag("patchbay_activities_list")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                snap.exposedActivities.forEachIndexed { idx, act ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                zarHaptics.tapeKey()
+                                                val ok = AppPatchbayExplorer.launchExportedActivity(context, act)
+                                                if (ok) {
+                                                    onDismiss()
+                                                } else {
+                                                    zarHaptics.reject()
+                                                    onStatusFeedback?.invoke("Bu ekran özel izin gerektiriyor: ${act.simpleName}")
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        BraunIndicatorLed(
+                                            isOn = !act.requiresPermission,
+                                            activeColor = braunSignalOrange(),
+                                            size = 6.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = act.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = ".${act.simpleName}",
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Launch,
+                                            contentDescription = "Ekranı aç",
+                                            tint = if (act.requiresPermission) MaterialTheme.colorScheme.outline else braunSignalOrange(),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    if (idx < snap.exposedActivities.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. Red Safety Slide-to-Uninstall Latch (for user-installed apps)
+                if (snap != null && !snap.isSystemApp) {
+                    BraunSafetySlideToDelete(
+                        label = "KALDIRMAK İÇİN KAYDIR",
+                        hapticEnabled = hapticEnabled,
+                        onConfirmedDelete = {
+                            AppPatchbayExplorer.requestUninstall(context, pkg)
+                            onDismiss()
+                        }
+                    )
                 }
             }
 

@@ -55,6 +55,7 @@ data class ZarPreferences(
     val leftHandedMode: Boolean = false,
     val eyecandyEffectsEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
+    val tactileSoundEnabled: Boolean = true,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
     val contactsPermissionAskedBefore: Boolean = false,
@@ -67,7 +68,8 @@ data class ZarPreferences(
     val customBangs: List<BangEntry> = emptyList(),
     val workspaces: List<WorkspaceSpace> = WorkspaceSpace.defaultSpaces(),
     val activeSpaceId: String = WorkspaceSpace.DEFAULT_HOME_ID,
-    val quickActions: List<CustomQuickAction> = CustomQuickAction.defaultActions()
+    val quickActions: List<CustomQuickAction> = CustomQuickAction.defaultActions(),
+    val contactDefaultChannels: Map<String, String> = emptyMap()
 ) {
     val activeSpace: WorkspaceSpace
         get() = workspaces.firstOrNull { it.id == activeSpaceId } ?: workspaces.first()
@@ -108,6 +110,8 @@ class ZarPreferencesStore(private val context: Context) {
         val LEFT_HANDED_MODE = booleanPreferencesKey("left_handed_mode")
         val EYECANDY_EFFECTS_ENABLED = booleanPreferencesKey("eyecandy_effects_enabled")
         val HAPTIC = booleanPreferencesKey("haptic_feedback")
+        val TACTILE_SOUND = booleanPreferencesKey("tactile_sound_enabled")
+        val CONTACT_DEFAULT_CHANNELS = stringPreferencesKey("contact_default_channels_v1")
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
         val CONTACTS_ASKED = booleanPreferencesKey("contacts_permission_asked")
@@ -182,6 +186,7 @@ class ZarPreferencesStore(private val context: Context) {
             leftHandedMode = prefs[Keys.LEFT_HANDED_MODE] ?: false,
             eyecandyEffectsEnabled = prefs[Keys.EYECANDY_EFFECTS_ENABLED] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
+            tactileSoundEnabled = prefs[Keys.TACTILE_SOUND] ?: true,
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
             contactsPermissionAskedBefore = prefs[Keys.CONTACTS_ASKED] ?: false,
@@ -194,7 +199,8 @@ class ZarPreferencesStore(private val context: Context) {
             customBangs = BangEngine.decodeCustomList(prefs[Keys.CUSTOM_BANGS]),
             workspaces = spaces,
             activeSpaceId = activeSpaceId,
-            quickActions = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS])
+            quickActions = CustomQuickAction.decodeList(prefs[Keys.QUICK_ACTIONS]),
+            contactDefaultChannels = decodeStringMap(prefs[Keys.CONTACT_DEFAULT_CHANNELS])
         )
     }
 
@@ -315,6 +321,32 @@ class ZarPreferencesStore(private val context: Context) {
     suspend fun setHapticFeedback(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.HAPTIC] = enabled }
     }
+
+    suspend fun setTactileSoundEnabled(enabled: Boolean) {
+        context.zarDataStore.edit { it[Keys.TACTILE_SOUND] = enabled }
+    }
+
+    suspend fun setContactDefaultChannel(contactId: String, actionId: String?) {
+        context.zarDataStore.edit { prefs ->
+            val current = decodeStringMap(prefs[Keys.CONTACT_DEFAULT_CHANNELS]).toMutableMap()
+            if (actionId.isNullOrBlank()) current.remove(contactId) else current[contactId] = actionId
+            prefs[Keys.CONTACT_DEFAULT_CHANNELS] = encodeStringMap(current)
+        }
+    }
+
+    private fun decodeStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split("\n")
+            .mapNotNull { line ->
+                val idx = line.indexOf('=')
+                if (idx <= 0 || idx >= line.lastIndex) null
+                else line.substring(0, idx) to line.substring(idx + 1)
+            }
+            .toMap()
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String =
+        map.entries.joinToString("\n") { (k, v) -> "${k.replace("\n", "")}=${v.replace("\n", "")}" }
 
     suspend fun setWifiPreferHttps(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.WIFI_HTTPS] = enabled }

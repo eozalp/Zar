@@ -23,7 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -135,6 +139,7 @@ fun RadioTunerScrollWheel(
     hapticEnabled: Boolean,
     onStepSelection: (Int) -> Unit,
     onExecuteSelected: (() -> Unit)? = null,
+    onScrubbingChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (totalCount < 2) return
@@ -148,12 +153,20 @@ fun RadioTunerScrollWheel(
     val latestTotal by rememberUpdatedState(totalCount)
     val latestOnStep by rememberUpdatedState(onStepSelection)
     val latestOnExecute by rememberUpdatedState(onExecuteSelected)
+    val latestOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
 
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var drumPhasePx by remember { mutableFloatStateOf(0f) }
     var carryPx by remember { mutableFloatStateOf(0f) }
     var autoCruiseDir by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isDragging) {
+        latestOnScrubbingChanged(isDragging)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnScrubbingChanged(false) }
+    }
 
     val stepPx = remember(density) { with(density) { 20.dp.toPx() } }
 
@@ -485,7 +498,7 @@ fun BraunSlideSwitch(
                 detectTapGestures(
                     onTap = {
                         val next = !latestChecked
-                        if (next) zarHaptics.confirm() else zarHaptics.tick()
+                        if (next) zarHaptics.switchOn() else zarHaptics.switchOff()
                         latestOnChange(next)
                     }
                 )
@@ -505,7 +518,7 @@ fun BraunSlideSwitch(
                         val next = dragFraction >= 0.5f
                         isDragging = false
                         if (next != latestChecked) {
-                            if (next) zarHaptics.confirm() else zarHaptics.tick()
+                            if (next) zarHaptics.switchOn() else zarHaptics.switchOff()
                             latestOnChange(next)
                         }
                     },
@@ -820,3 +833,93 @@ fun Modifier.tapeDeckPress(
         scaleY = s
     }
 }
+
+/**
+ * Draw-Phase-Isolated Analog Sliding Selector Band.
+ *
+ * Reads animated Y/Height exclusively inside Canvas DrawScope so gliding across 10+ list rows
+ * triggers ZERO sibling row recompositions, ZERO layout passes, and ZERO flicker — feeling like
+ * a damped analog radio tuning indicator gliding smoothly across silkscreened glass stations.
+ */
+@Composable
+fun AnalogSlidingSelectorCanvas(
+    targetY: Float,
+    targetHeight: Float,
+    visible: Boolean,
+    cornerRadius: Dp = 18.dp,
+    modifier: Modifier = Modifier
+) {
+    if (!visible || targetHeight <= 4f) return
+    val visualStyle = LocalZarVisualStyle.current
+    val primary = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val isDark = visualStyle.isDark
+
+    // Track first valid measurement so initial appearance snaps solidly without expanding from y=0
+    val animY = remember { androidx.compose.animation.core.Animatable(targetY) }
+    val animH = remember { androidx.compose.animation.core.Animatable(targetHeight) }
+    var hasInitialized by remember { mutableStateOf(false) }
+
+    LaunchedEffect(targetY, targetHeight) {
+        if (!hasInitialized) {
+            animY.snapTo(targetY)
+            animH.snapTo(targetHeight)
+            hasInitialized = true
+        } else {
+            // Smooth oiled-flywheel analog glide — critically damped, zero bounce, zero overshoot
+            val glideSpec = spring<Float>(
+                dampingRatio = 0.94f,
+                stiffness = 560f
+            )
+            coroutineScope {
+                launch { animY.animateTo(targetY, glideSpec) }
+                launch { animH.animateTo(targetHeight, glideSpec) }
+            }
+        }
+    }
+
+    val startFill = primary.copy(alpha = if (isDark) 0.14f else 0.08f)
+    val endFill = primaryContainer.copy(alpha = if (isDark) 0.25f else 0.30f)
+    val topLip = Color.White.copy(alpha = if (isDark) 0.20f else 0.52f)
+    val bottomLip = if (isDark) Color.Black.copy(alpha = 0.22f) else primary.copy(alpha = 0.10f)
+
+    Canvas(modifier = modifier) {
+        val y = animY.value
+        val h = animH.value
+        if (h <= 4f || size.width <= 0f) return@Canvas
+        val cr = cornerRadius.toPx().coerceAtMost(h * 0.5f)
+        val corner = CornerRadius(cr, cr)
+
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(startFill, endFill),
+                startX = 0f,
+                endX = size.width
+            ),
+            topLeft = Offset(0f, y),
+            size = Size(size.width, h),
+            cornerRadius = corner
+        )
+
+        // Subtle crisp optical top-lip rim (drawn cleanly inside the same single pass)
+        val strokeW = 0.85.dp.toPx()
+        val inset = strokeW * 0.5f
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to topLip,
+                    0.35f to Color.Transparent,
+                    0.82f to Color.Transparent,
+                    1.0f to bottomLip
+                ),
+                startY = y,
+                endY = y + h
+            ),
+            topLeft = Offset(inset, y + inset),
+            size = Size((size.width - strokeW).coerceAtLeast(0f), (h - strokeW).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius((cr - inset).coerceAtLeast(0f), (cr - inset).coerceAtLeast(0f)),
+            style = Stroke(width = strokeW)
+        )
+    }
+}
+

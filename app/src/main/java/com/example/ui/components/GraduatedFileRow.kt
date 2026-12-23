@@ -709,6 +709,7 @@ fun FolderNavigationBar(
     modifier: Modifier = Modifier
 ) {
     if (folderStack.isEmpty()) return
+    val zarHaptics = rememberZarHaptics(enabled = true)
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -724,13 +725,16 @@ fun FolderNavigationBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onNavigateBack,
+                    onClick = {
+                        zarHaptics.eject()
+                        onNavigateBack()
+                    },
                     modifier = Modifier.testTag("folder_back_btn")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Üst klasöre dön",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = braunSignalOrange(),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -742,7 +746,10 @@ fun FolderNavigationBar(
                 ) {
                     item(key = "crumb_root") {
                         Surface(
-                            onClick = onExitToRoot,
+                            onClick = {
+                                zarHaptics.eject()
+                                onExitToRoot()
+                            },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainer
                         ) {

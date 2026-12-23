@@ -2727,13 +2727,22 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 is UniversalMatch.AppMatch -> launchApp(match.app)
                 is UniversalMatch.ContactMatch -> {
                     repository.recordUsage("contact:${match.contact.id}")
-                    val phone = match.contact.primaryPhone
-                    if (phone != null) {
-                        callPhoneDirectly(phone)
-                    } else {
-                        contactsBridge.viewContactCard(match.contact)
+                    val lockedActionId = _uiState.value.preferences.contactDefaultChannels[match.contact.id]
+                    val lockedAction = lockedActionId?.let { id ->
+                        _uiState.value.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
+                            .firstOrNull { it.id == id }
                     }
-                    clearInput()
+                    if (lockedAction != null) {
+                        executeContactCustomAction(match.contact, lockedAction)
+                    } else {
+                        val phone = match.contact.primaryPhone
+                        if (phone != null) {
+                            callPhoneDirectly(phone)
+                        } else {
+                            contactsBridge.viewContactCard(match.contact)
+                        }
+                        clearInput()
+                    }
                 }
                 is UniversalMatch.MacroMatch -> {
                     executeRawCommand(match.command.expansion, recordTriggerKey = "macro:${match.command.trigger}")
@@ -3910,6 +3919,24 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.preferencesStore.setHapticFeedback(enabled) }
     }
 
+    fun setTactileSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.preferencesStore.setTactileSoundEnabled(enabled) }
+    }
+
+    fun toggleContactDefaultChannel(contact: ContactEntry, action: CustomQuickAction) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.contactDefaultChannels[contact.id]
+            val next = if (current == action.id) null else action.id
+            repository.preferencesStore.setContactDefaultChannel(contact.id, next)
+            val msg = if (next != null) {
+                "${contact.displayName} varsayılan kanalı: ${action.label}"
+            } else {
+                "${contact.displayName} kanal kilidi kaldırıldı"
+            }
+            showStatus(msg)
+        }
+    }
+
     fun setWifiPreferHttps(enabled: Boolean) {
         viewModelScope.launch { repository.preferencesStore.setWifiPreferHttps(enabled) }
     }
@@ -4885,6 +4912,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissImportPreview() {
         _uiState.update { it.copy(backupImportPreview = null) }
+    }
+
+    fun showStatusMessage(msg: String, isError: Boolean = false) {
+        showStatus(msg, isError)
     }
 
     private fun showStatus(msg: String, isError: Boolean = false) {
