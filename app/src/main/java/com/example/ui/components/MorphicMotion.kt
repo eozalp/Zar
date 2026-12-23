@@ -842,15 +842,20 @@ fun PhysicalKeycapBadge(
         border = BorderStroke(0.75.dp, borderBrush),
         modifier = modifier
     ) {
-        Text(
-            text = label,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1
+            )
+        }
     }
 }
 

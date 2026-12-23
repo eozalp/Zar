@@ -248,7 +248,7 @@ fun GraduatedFileRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        val displayFileName = remember(file.name) { middleEllipsizeFilename(file.name, maxChars = 28) }
+        val displayFileName = remember(file.name) { middleEllipsizeFilename(file.name, maxChars = 23) }
         val extBadge = remember(file.name) {
             file.name.substringAfterLast('.', "").uppercase(Locale.US).takeIf { it.length in 1..5 }
         }

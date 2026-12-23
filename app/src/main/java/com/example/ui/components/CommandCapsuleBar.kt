@@ -308,7 +308,7 @@ fun CommandCapsuleBar(
             .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Live Morphing Token Pills (Lego-style removable command facets when composing .tokens)
+        // 1. Unified Single-Row Frosted Command Shelf (replaces 3 stacked bubble rows with ONE calm Apple/Raycast bar)
         val composedDotTokens = remember(liveText, liveTokenPillsEnabled) {
             if (!liveTokenPillsEnabled || !liveText.startsWith(".") || liveText.length <= 2) {
                 emptyList()
@@ -316,366 +316,272 @@ fun CommandCapsuleBar(
                 extractLiveTokenPills(liveText)
             }
         }
-        val showLiveTokenPills = composedDotTokens.size >= 2 ||
-            (composedDotTokens.size == 1 && (liveText.contains(' ') || liveText.endsWith('.')))
-
-        AnimatedVisibility(
-            visible = showLiveTokenPills,
-            enter = springEnter,
-            exit = fadeOut(tween(120))
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("live_token_pills_strip")
-            ) {
-                items(
-                    items = composedDotTokens,
-                    key = { "${it.startIndex}_${it.raw}" }
-                ) { pill ->
-                    val accent = when (pill.role) {
-                        TokenPillRole.DOMAIN -> zarColors.domainToken
-                        TokenPillRole.PIPE -> zarColors.pipeToken
-                        TokenPillRole.MODIFIER -> zarColors.modifierToken
-                    }
-                    val pillBirthScale = remember {
-                        Animatable(if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) 0.68f else 1f)
-                    }
-                    LaunchedEffect(pill.startIndex, pill.raw) {
-                        if (visualStyle.eyecandyEnabled && visualStyle.springAnimationsEnabled) {
-                            pillBirthScale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.78f,
-                                    stiffness = Spring.StiffnessHigh
-                                )
-                            )
-                        } else {
-                            pillBirthScale.snapTo(1f)
-                        }
-                    }
-                    val pillInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = {
-                            zarHaptics.reject()
-                            val updated = removeTokenRange(liveText, pill.startIndex, pill.endIndex)
-                            textFieldState.setTextAndPlaceCursorAtEnd(updated)
-                            onInputChange(updated)
-                            activateInput()
-                        },
-                        interactionSource = pillInteraction,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.97f, glassAlpha = 0.92f)
-                        ),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = accent.copy(alpha = if (visualStyle.isDark) 0.62f else 0.50f)
-                        ),
-                        modifier = Modifier
-                            .animateItem(
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            )
-                            .graphicsLayer {
-                                val s = pillBirthScale.value
-                                scaleX = s
-                                scaleY = s
-                                alpha = s.coerceIn(0f, 1f)
-                            }
-                            .glassGlossSheen(
-                                cornerRadius = 20.dp,
-                                intensity = 0.85f,
-                                accentTint = accent
-                            )
-                            .tactilePressScale(interactionSource = pillInteraction, pressedScale = 0.92f)
-                            .testTag("live_token_pill_${pill.raw}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                            Text(
-                                text = pill.raw,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accent,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "${pill.raw} kaldır",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 1b. Frosted Precision Instrument Intent & Fish-Shell Syntax Whisper Badge
-        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size) {
-            if (prediction.intentBadges.size >= 2 || !liveText.startsWith(".") || liveText.length < 2) null
-            else resolveDotSyntaxWhisper(liveText)
-        }
-        val showIntentBadge = prediction.intentBadges.size >= 2 || dotSyntaxWhisper != null
-        AnimatedVisibility(
-            visible = showIntentBadge,
-            enter = springEnter,
-            exit = fadeOut(tween(120))
-        ) {
-            val isSyntaxMode = prediction.intentBadges.size < 2 && dotSyntaxWhisper != null
-            val summary = remember(prediction.intentBadges, dotSyntaxWhisper) {
-                if (prediction.intentBadges.size >= 2) {
-                    prediction.intentBadges.joinToString("  ·  ") { it.label }
-                } else {
-                    dotSyntaxWhisper.orEmpty()
-                }
-            }
-            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                        alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.90f)
-                    ),
-                    border = visualStyle.glassSpecularBorder()
-                        ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f)),
-                    modifier = Modifier
-                        .glassGlossSheen(cornerRadius = 16.dp, intensity = 0.70f, accentTint = auraPrimary)
-                        .testTag("live_intent_mirror")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(auraPrimary)
-                        )
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = if (isSyntaxMode) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isSyntaxMode) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2a-0. Dot-Hold Command Fan (long-pressing the capsule leading icon opens 1-tap ergonomic fan)
         LaunchedEffect(liveText) {
             if (liveText.isNotEmpty() && showCommandFan) showCommandFan = false
         }
-        AnimatedVisibility(
-            visible = showCommandFan,
-            enter = springEnter,
-            exit = fadeOut(tween(110)) + slideOutVertically { it / 3 }
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dot_hold_command_fan")
-            ) {
-                item(key = "fan_files") {
-                    CommandFanChip(
-                        token = ".d",
-                        label = "Dosya",
-                        icon = Icons.Default.Folder,
-                        onClick = {
-                            zarHaptics.tick()
-                            showCommandFan = false
-                            onQuickDotCommand(".d ", false)
-                            activateInput()
-                        }
-                    )
-                }
-                item(key = "fan_cmd") {
-                    CommandFanChip(
-                        token = ".k",
-                        label = "Komut",
-                        icon = Icons.Default.Bolt,
-                        onClick = {
-                            zarHaptics.tick()
-                            showCommandFan = false
-                            onQuickDotCommand(".k ", false)
-                            activateInput()
-                        }
-                    )
-                }
-                item(key = "fan_sketch") {
-                    CommandFanChip(
-                        token = ".çiz",
-                        label = "Çizim",
-                        icon = Icons.Default.Brush,
-                        onClick = {
-                            zarHaptics.confirm()
-                            showCommandFan = false
-                            onQuickDotCommand(".çiz", true)
-                        }
-                    )
-                }
-                if (onCycleWorkspace != null) {
-                    item(key = "fan_space") {
-                        CommandFanChip(
-                            token = ".alan",
-                            label = "Alan",
-                            icon = Icons.Default.Layers,
-                            onClick = {
-                                zarHaptics.stage2Lock()
-                                showCommandFan = false
-                                onCycleWorkspace.invoke(1)
-                            }
-                        )
-                    }
-                }
-                item(key = "fan_studio") {
-                    CommandFanChip(
-                        token = "Stüdyo",
-                        label = "",
-                        icon = Icons.Default.Tune,
-                        onClick = {
-                            zarHaptics.tick()
-                            showCommandFan = false
-                            onOpenStudio()
-                        }
-                    )
-                }
-            }
-        }
-
-        // 2a. #3 Instant Dot Quick Domain Strip (ONLY when user types single `.`)
         val showDotQuickMenu = dotQuickMenuEnabled && liveText == "." && !showCommandFan
-        AnimatedVisibility(
-            visible = showDotQuickMenu,
-            enter = springEnter,
-            exit = fadeOut(tween(110)) + slideOutVertically { it / 3 }
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dot_quick_domain_strip")
-            ) {
-                items(QUICK_DOT_ITEMS, key = { it.token }) { item ->
-                    Surface(
-                        onClick = {
-                            zarHaptics.tick()
-                            onQuickDotCommand(item.fillText, item.executeImmediately)
-                            if (!item.executeImmediately) {
-                                activateInput()
-                            }
-                        },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.84f)
-                        ),
-                        border = visualStyle.glassSpecularBorder(),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("dot_quick_${item.token}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = item.token,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
+        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size, prediction.nextTokenChips.size) {
+            if (prediction.intentBadges.size >= 2 || prediction.nextTokenChips.isNotEmpty() || !liveText.startsWith(".") || liveText.length < 2) null
+            else resolveDotSyntaxWhisper(liveText)
         }
+        val contextSummary = remember(prediction.intentBadges) {
+            if (prediction.intentBadges.size >= 2) {
+                prediction.intentBadges.joinToString(" · ") { it.label }
+            } else null
+        }
+        val showUnifiedShelf = showCommandFan ||
+            showDotQuickMenu ||
+            prediction.nextTokenChips.isNotEmpty() ||
+            contextSummary != null ||
+            dotSyntaxWhisper != null
 
-        // 2b. Calm Proactive Next-Token Strip (when typing a command/pipe beyond single `.`)
         AnimatedVisibility(
-            visible = !showDotQuickMenu && prediction.nextTokenChips.isNotEmpty(),
+            visible = showUnifiedShelf,
             enter = springEnter,
-            exit = fadeOut(tween(120))
+            exit = fadeOut(tween(100))
         ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
+            val isShelfTranslucent = visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                ),
+                border = visualStyle.glassSpecularBorder()
+                    ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)),
+                shadowElevation = if (isShelfTranslucent) 0.dp else 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("proactive_token_ribbon")
+                    .padding(horizontal = 16.dp)
+                    .glassGlossSheen(
+                        cornerRadius = 18.dp,
+                        intensity = 0.72f,
+                        accentTint = if (isCommandMode) auraPrimary else null
+                    )
+                    .frostedMicroGrain(cornerRadius = 18.dp)
+                    .testTag("unified_command_shelf")
             ) {
-                items(prediction.nextTokenChips, key = { "${it.insertText}_${it.displayLabel}" }) { chip ->
-                    val containerColor = if (chip.isPipe) {
-                        zarColors.pipeChipContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    }
-                    val labelColor = if (chip.isPipe) {
-                        zarColors.pipeChipContent
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                    Surface(
-                        onClick = {
-                            zarHaptics.tick()
-                            onChipClick(chip)
-                            activateInput()
-                        },
-                        shape = CircleShape,
-                        color = containerColor.copy(
-                            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.91f)
-                        ),
-                        border = visualStyle.glassSpecularBorder(),
-                        modifier = Modifier
-                            .glassGlossSheen(cornerRadius = 20.dp, intensity = 0.78f)
-                            .testTag("token_chip_${chip.displayLabel}")
-                    ) {
-                        Text(
-                            text = chip.displayLabel,
-                            fontFamily = if (chip.displayLabel.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.labelLarge.fontFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = labelColor,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
+                LazyRow(
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                ) {
+                    when {
+                        showCommandFan -> {
+                            item(key = "fan_files") {
+                                UnifiedShelfSegment(
+                                    text = ".d",
+                                    subLabel = "Dosya",
+                                    icon = Icons.Default.Folder,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        zarHaptics.tick()
+                                        showCommandFan = false
+                                        onQuickDotCommand(".d ", false)
+                                        activateInput()
+                                    },
+                                    testTag = "command_fan_.d"
+                                )
+                            }
+                            item(key = "fan_cmd") {
+                                UnifiedShelfSegment(
+                                    text = ".k",
+                                    subLabel = "Komut",
+                                    icon = Icons.Default.Bolt,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        zarHaptics.tick()
+                                        showCommandFan = false
+                                        onQuickDotCommand(".k ", false)
+                                        activateInput()
+                                    },
+                                    testTag = "command_fan_.k"
+                                )
+                            }
+                            item(key = "fan_sketch") {
+                                UnifiedShelfSegment(
+                                    text = ".çiz",
+                                    subLabel = "Çizim",
+                                    icon = Icons.Default.Brush,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        zarHaptics.confirm()
+                                        showCommandFan = false
+                                        onQuickDotCommand(".çiz", true)
+                                    },
+                                    testTag = "command_fan_.çiz"
+                                )
+                            }
+                            if (onCycleWorkspace != null) {
+                                item(key = "fan_space") {
+                                    UnifiedShelfSegment(
+                                        text = ".alan",
+                                        subLabel = "Alan",
+                                        icon = Icons.Default.Layers,
+                                        accent = MaterialTheme.colorScheme.primary,
+                                        onClick = {
+                                            zarHaptics.stage2Lock()
+                                            showCommandFan = false
+                                            onCycleWorkspace.invoke(1)
+                                        },
+                                        testTag = "command_fan_.alan"
+                                    )
+                                }
+                            }
+                            item(key = "fan_studio") {
+                                UnifiedShelfSegment(
+                                    text = "Stüdyo",
+                                    subLabel = null,
+                                    icon = Icons.Default.Tune,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        zarHaptics.tick()
+                                        showCommandFan = false
+                                        onOpenStudio()
+                                    },
+                                    testTag = "command_fan_Stüdyo"
+                                )
+                            }
+                        }
+
+                        showDotQuickMenu -> {
+                            items(QUICK_DOT_ITEMS, key = { it.token }) { item ->
+                                UnifiedShelfSegment(
+                                    text = item.token,
+                                    subLabel = item.label,
+                                    icon = item.icon,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onClick = {
+                                        zarHaptics.tick()
+                                        onQuickDotCommand(item.fillText, item.executeImmediately)
+                                        if (!item.executeImmediately) {
+                                            activateInput()
+                                        }
+                                    },
+                                    testTag = "dot_quick_${item.token}"
+                                )
+                            }
+                        }
+
+                        else -> {
+                            // Optional compact active-context badge (tap pops last modifier token cleanly)
+                            if (contextSummary != null) {
+                                item(key = "shelf_context") {
+                                    val removablePill = composedDotTokens.lastOrNull()
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = removablePill != null) {
+                                                if (removablePill != null) {
+                                                    zarHaptics.reject()
+                                                    val updated = removeTokenRange(liveText, removablePill.startIndex, removablePill.endIndex)
+                                                    textFieldState.setTextAndPlaceCursorAtEnd(updated)
+                                                    onInputChange(updated)
+                                                    activateInput()
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("live_intent_mirror"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(auraPrimary)
+                                        )
+                                        Text(
+                                            text = contextSummary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                        if (removablePill != null) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "${removablePill.raw} kaldır",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (prediction.nextTokenChips.isNotEmpty()) {
+                                    item(key = "shelf_divider") {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(horizontal = 4.dp)
+                                                .width(1.dp)
+                                                .height(16.dp)
+                                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f))
+                                        )
+                                    }
+                                }
+                            } else if (dotSyntaxWhisper != null) {
+                                item(key = "shelf_whisper") {
+                                    Row(
+                                        modifier = Modifier
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("live_intent_mirror"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(auraPrimary)
+                                        )
+                                        Text(
+                                            text = dotSyntaxWhisper,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Crisp borderless next-token actions inside the same frosted glass bar
+                            items(
+                                items = prediction.nextTokenChips,
+                                key = { "${it.insertText}_${it.displayLabel}" }
+                            ) { chip ->
+                                val isPipe = chip.isPipe
+                                val labelColor = if (isPipe) zarColors.pipeToken else MaterialTheme.colorScheme.onSurface
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isPipe) zarColors.pipeToken.copy(alpha = if (visualStyle.isDark) 0.14f else 0.10f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            zarHaptics.tick()
+                                            onChipClick(chip)
+                                            activateInput()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        .testTag("token_chip_${chip.displayLabel}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = chip.displayLabel,
+                                        fontFamily = if (chip.displayLabel.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isPipe) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = labelColor,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1321,55 +1227,44 @@ fun CommandCapsuleBar(
 }
 
 @Composable
-private fun CommandFanChip(
-    token: String,
-    label: String,
+private fun UnifiedShelfSegment(
+    text: String,
+    subLabel: String?,
     icon: ImageVector,
-    onClick: () -> Unit
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String
 ) {
-    val visualStyle = LocalZarVisualStyle.current
-    val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
-            alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.86f)
-        ),
-        border = visualStyle.glassSpecularBorder(),
-        shadowElevation = 2.dp,
+    Row(
         modifier = Modifier
-            .tactilePressScale(interaction, pressedScale = 0.94f)
-            .defaultMinSize(minHeight = 48.dp)
-            .testTag("command_fan_$token")
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = text,
+            fontFamily = if (text.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1
+        )
+        if (!subLabel.isNullOrEmpty()) {
             Text(
-                text = token,
-                fontFamily = if (token.startsWith(".")) JetBrainsMonoFontFamily else MaterialTheme.typography.labelLarge.fontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                text = subLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
-            if (label.isNotEmpty()) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
         }
     }
 }
