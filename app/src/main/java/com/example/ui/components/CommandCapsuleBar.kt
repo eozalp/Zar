@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardTab
@@ -166,6 +167,7 @@ fun CommandCapsuleBar(
     onExecute: () -> Unit,
     onClear: () -> Unit,
     onOpenStudio: () -> Unit,
+    onOpenNumpad: (() -> Unit)? = null,
     onHistoryPrev: () -> Boolean = { false },
     onHistoryNext: () -> Boolean = { false },
     onRecallLastCommand: () -> Boolean = { false },
@@ -938,16 +940,35 @@ fun CommandCapsuleBar(
 
                 val primaryActionCluster: @Composable () -> Unit = {
                     if (liveText.isEmpty()) {
-                        IconButton(
-                            onClick = onOpenStudio,
-                            modifier = Modifier.testTag("open_studio_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.settings_content_desc),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                modifier = Modifier.size(21.dp)
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onOpenNumpad != null) {
+                                IconButton(
+                                    onClick = {
+                                        zarHaptics.tick()
+                                        onDismissKeyboard()
+                                        onOpenNumpad()
+                                    },
+                                    modifier = Modifier.testTag("open_numpad_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Dialpad,
+                                        contentDescription = stringResource(R.string.numpad_content_desc),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onOpenStudio,
+                                modifier = Modifier.testTag("open_studio_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = stringResource(R.string.settings_content_desc),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     } else {
                         val clearBtn: @Composable () -> Unit = {

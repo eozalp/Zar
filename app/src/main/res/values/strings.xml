@@ -21,4 +21,10 @@
     <string name="set_default_launcher">Varsayılan Başlatıcı Yap</string>
     <string name="device_admin_lock_label">Zar Ekran Kilidi</string>
     <string name="device_admin_lock_description">Ana ekrana çift dokunarak veya .kilit komutuyla ekranı anında kilitlemek için yalnızca ekran kilitleme yetkisini kullanır.</string>
+    <string name="numpad_content_desc">Arama tuş takımını aç</string>
+    <string name="numpad_empty_hint">Numara gir veya T9 ile kişi ara</string>
+    <string name="numpad_call_desc">Ara</string>
+    <string name="numpad_backspace_desc">Son rakamı sil</string>
+    <string name="numpad_switch_keyboard_desc">Klavyeye geç</string>
+    <string name="numpad_add_contact_desc">Yeni kişi olarak kaydet</string>
 </resources>

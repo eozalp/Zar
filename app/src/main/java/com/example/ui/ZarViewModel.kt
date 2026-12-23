@@ -354,6 +354,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             state.currentScreen == ZarScreen.HOME &&
             !state.isWidgetEditMode &&
             !state.showAppDrawer &&
+            !state.isNumpadOpen &&
             !state.showQuickSketch &&
             state.activeArchiveFile == null &&
             state.activePreviewFile == null
@@ -914,6 +915,147 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showAppDrawer = false) }
     }
 
+    fun openNumpad() {
+        val currentText = _uiState.value.inputText.trim()
+        val prefill = if (currentText.isNotEmpty() && currentText.all { it.isDigit() || it in "+*#- ()" }) {
+            currentText.filter { it.isDigit() || it in "+*#" }.take(24)
+        } else {
+            _uiState.value.numpadDigits
+        }
+        val matches = computeNumpadT9Matches(prefill)
+        _uiState.update {
+            it.copy(
+                isNumpadOpen = true,
+                numpadDigits = prefill,
+                numpadMatches = matches,
+                showHomeLongPressMenu = false,
+                showAppDrawer = false
+            )
+        }
+    }
+
+    fun closeNumpad(clearDigits: Boolean = true) {
+        _uiState.update {
+            it.copy(
+                isNumpadOpen = false,
+                numpadDigits = if (clearDigits) "" else it.numpadDigits,
+                numpadMatches = if (clearDigits) emptyList() else it.numpadMatches
+            )
+        }
+    }
+
+    fun appendNumpadDigit(symbol: String) {
+        val current = _uiState.value.numpadDigits
+        if (current.length >= 24) return
+        val next = current + symbol
+        val matches = computeNumpadT9Matches(next)
+        _uiState.update { it.copy(numpadDigits = next, numpadMatches = matches) }
+    }
+
+    fun backspaceNumpadDigit() {
+        val current = _uiState.value.numpadDigits
+        if (current.isEmpty()) return
+        val next = current.dropLast(1)
+        val matches = computeNumpadT9Matches(next)
+        _uiState.update { it.copy(numpadDigits = next, numpadMatches = matches) }
+    }
+
+    fun clearNumpadDigits() {
+        _uiState.update { it.copy(numpadDigits = "", numpadMatches = emptyList()) }
+    }
+
+    fun dialFromNumpad() {
+        val state = _uiState.value
+        val digits = state.numpadDigits.trim()
+        if (digits.isNotEmpty()) {
+            callPhoneDirectly(digits)
+        } else if (state.lastDialedNumber.isNotBlank()) {
+            val recalled = state.lastDialedNumber
+            val matches = computeNumpadT9Matches(recalled)
+            _uiState.update { it.copy(numpadDigits = recalled, numpadMatches = matches) }
+        } else {
+            contactsBridge.dial("")
+        }
+    }
+
+    fun callContactFromNumpad(contact: ContactEntry) {
+        val phone = contact.primaryPhone ?: return
+        viewModelScope.launch { repository.recordUsage("contact:${contact.id}") }
+        callPhoneDirectly(phone)
+    }
+
+    fun saveNumpadContact(rawPhone: String) {
+        val clean = rawPhone.trim()
+        if (clean.isBlank()) return
+        if (!contactsBridge.insertContact(name = "", phone = clean)) {
+            showStatus("Kişi ekleme ekranı açılamadı", isError = true)
+        }
+    }
+
+    private fun computeNumpadT9Matches(rawQuery: String): List<ContactEntry> {
+        val queryDigits = rawQuery.filter { it.isDigit() }
+        if (queryDigits.isEmpty() || contacts.isEmpty()) return emptyList()
+        val boosts = cachedUsageBoosts
+        return contacts.mapNotNull { contact ->
+            var bestScore = 0.0
+            for (phoneEntry in contact.phones) {
+                val phoneDigits = phoneEntry.number.filter { it.isDigit() }
+                val idx = phoneDigits.indexOf(queryDigits)
+                if (idx >= 0) {
+                    val s = when {
+                        idx == 0 -> 140.0
+                        phoneDigits.startsWith("90") && idx == 2 -> 135.0
+                        phoneDigits.startsWith("0") && idx == 1 -> 132.0
+                        else -> 95.0 - idx.coerceAtMost(20)
+                    }
+                    if (s > bestScore) bestScore = s
+                }
+            }
+            if (queryDigits.none { it == '0' || it == '1' }) {
+                val t9Name = toT9Digits(contact.displayName)
+                val nameIdx = t9Name.indexOf(queryDigits)
+                if (nameIdx >= 0) {
+                    val atWordStart = nameIdx == 0 || t9Name[nameIdx - 1] == ' '
+                    val s = if (atWordStart) 128.0 - nameIdx.coerceAtMost(15) else 82.0 - nameIdx.coerceAtMost(20)
+                    if (s > bestScore) bestScore = s
+                } else {
+                    val compactT9 = t9Name.replace(" ", "")
+                    val cIdx = compactT9.indexOf(queryDigits)
+                    if (cIdx >= 0) {
+                        val s = if (cIdx == 0) 118.0 else 74.0 - cIdx.coerceAtMost(20)
+                        if (s > bestScore) bestScore = s
+                    }
+                }
+            }
+            if (bestScore <= 0.0) return@mapNotNull null
+            val starBonus = if (contact.isStarred) 12.0 else 0.0
+            val usageBonus = (boosts["contact:${contact.id}"] ?: 0.0).coerceAtMost(25.0)
+            contact to (bestScore + starBonus + usageBonus)
+        }
+            .sortedByDescending { it.second }
+            .take(4)
+            .map { it.first }
+    }
+
+    private fun toT9Digits(text: String): String = buildString(text.length) {
+        for (ch in text.lowercase(Locale.ROOT)) {
+            append(
+                when (ch) {
+                    'a', 'b', 'c', 'ç' -> '2'
+                    'd', 'e', 'f' -> '3'
+                    'g', 'ğ', 'h', 'i', 'ı', 'î' -> '4'
+                    'j', 'k', 'l' -> '5'
+                    'm', 'n', 'o', 'ö' -> '6'
+                    'p', 'q', 'r', 's', 'ş' -> '7'
+                    't', 'u', 'ü', 'v' -> '8'
+                    'w', 'x', 'y', 'z' -> '9'
+                    ' ' -> ' '
+                    else -> if (ch.isDigit()) ch else ' '
+                }
+            )
+        }
+    }
+
     fun handleHomeBack() {
         val state = _uiState.value
         when {
@@ -921,6 +1063,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             state.activeArchiveFile != null -> dismissArchiveExplorer()
             state.activePreviewFile != null -> closeFilePreview()
             state.activeCreaturePreview != null -> dismissCreaturePreview()
+            state.isNumpadOpen -> closeNumpad()
             state.showAppDrawer -> dismissAppDrawer()
             state.showHomeLongPressMenu -> dismissHomeLongPressMenu()
             state.showWidgetPickerSheet -> dismissWidgetPicker()
@@ -959,6 +1102,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val hadOverlay = state.currentScreen != ZarScreen.HOME ||
             state.showAppDrawer ||
+            state.isNumpadOpen ||
             state.showQuickSketch ||
             state.activePreviewFile != null ||
             state.activeArchiveFile != null ||
@@ -978,6 +1122,9 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     currentScreen = ZarScreen.HOME,
                     showAppDrawer = false,
+                    isNumpadOpen = false,
+                    numpadDigits = "",
+                    numpadMatches = emptyList(),
                     showQuickSketch = false,
                     activePreviewFile = null,
                     previewSiblings = emptyList(),
@@ -1005,6 +1152,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     fun callPhoneDirectly(phoneNumber: String) {
         val clean = phoneNumber.trim()
         if (clean.isBlank()) return
+        _uiState.update { it.copy(lastDialedNumber = clean) }
         if (contactsBridge.hasCallPhonePermission()) {
             contactsBridge.callDirectly(clean)
         } else {

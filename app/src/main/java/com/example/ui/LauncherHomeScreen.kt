@@ -170,6 +170,7 @@ import com.example.ui.components.SmartContextCard
 import com.example.ui.components.UniversalMatchRow
 import com.example.ui.components.WifiShareLiveCard
 import com.example.ui.components.WorkspaceSwitcherCardView
+import com.example.ui.components.ZarNumpadPanel
 import com.example.ui.components.cascadeRevealItem
 import com.example.ui.components.frostedMicroGrain
 import com.example.ui.components.glassGlossSheen
@@ -402,12 +403,12 @@ fun LauncherHomeScreen(
         homeContext.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
     }
 
-    // #7 Android 12+ dynamic frosted backdrop blur: razor-sharp on empty Home, softly blurred when searching/reading cards
+    // #7 Android 12+ dynamic frosted backdrop blur: razor-sharp on empty Home, softly blurred when searching/reading cards or dialing
     val shouldBlurBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         !isPowerSaveMode &&
         state.preferences.frostedGlassBlurEnabled &&
         state.preferences.translucentSurfaces &&
-        !isZeroState &&
+        (!isZeroState || state.isNumpadOpen) &&
         wp.mode != WallpaperMode.CLEAN_CANVAS
     val backdropBlurRadius by animateDpAsState(
         targetValue = if (shouldBlurBackdrop) 14.dp else 0.dp,
@@ -584,6 +585,108 @@ fun LauncherHomeScreen(
                     !state.isIslandReachedDown &&
                     (state.backgroundMedia.isActive || isTorchLiveOn || state.wifiSession.isRunning || floatingStatusBanner != null)
 
+                val contactQuickActions = remember(state.preferences.quickActions) {
+                    state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
+                }
+                val bottomCapsuleOrNumpad: @Composable () -> Unit = {
+                    AnimatedContent(
+                        targetState = state.isNumpadOpen,
+                        transitionSpec = {
+                            if (state.preferences.springAnimationsEnabled) {
+                                (fadeIn(tween(130)) + slideInVertically(
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessHigh)
+                                ) { it / 5 }) togetherWith fadeOut(tween(90))
+                            } else {
+                                fadeIn(tween(80)) togetherWith fadeOut(tween(70))
+                            }
+                        },
+                        label = "capsule_or_numpad"
+                    ) { numpadOpen ->
+                        if (numpadOpen) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                ZarNumpadPanel(
+                                    digits = state.numpadDigits,
+                                    lastDialedNumber = state.lastDialedNumber,
+                                    matches = state.numpadMatches,
+                                    contactQuickActions = contactQuickActions,
+                                    hapticEnabled = state.preferences.hapticFeedback,
+                                    onDigitPress = viewModel::appendNumpadDigit,
+                                    onBackspace = viewModel::backspaceNumpadDigit,
+                                    onClearAll = viewModel::clearNumpadDigits,
+                                    onCall = viewModel::dialFromNumpad,
+                                    onCallContact = viewModel::callContactFromNumpad,
+                                    onContactCustomAction = { c, qa -> viewModel.executeContactCustomAction(c, qa) },
+                                    onPhoneCustomAction = { num, qa ->
+                                        viewModel.executePhoneCustomAction(
+                                            rawPhone = num,
+                                            name = "",
+                                            email = "",
+                                            action = qa
+                                        )
+                                    },
+                                    onCopyNumber = { num -> viewModel.copyText(num, "Numara kopyalandı: $num") },
+                                    onSaveContact = viewModel::saveNumpadContact,
+                                    onSwitchToKeyboard = {
+                                        val carry = state.numpadDigits
+                                        viewModel.closeNumpad(clearDigits = true)
+                                        if (carry.isNotBlank()) {
+                                            viewModel.onInputChanged(carry)
+                                        }
+                                        openKeyboard()
+                                    },
+                                    onClose = { viewModel.closeNumpad() }
+                                )
+                            }
+                        } else {
+                            CommandCapsuleBar(
+                                inputText = state.inputText,
+                                prediction = state.prediction,
+                                focusRequester = focusRequester,
+                                hapticEnabled = state.preferences.hapticFeedback,
+                                capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
+                                cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
+                                dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
+                                capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
+                                liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
+                                leftHandedMode = state.preferences.leftHandedMode,
+                                isKeyboardOpen = isHomeImeOpen,
+                                hasCalcResult = state.calcResult != null,
+                                calcValueText = state.calcResult?.formattedValue,
+                                hasBangMatch = state.bangMatch != null,
+                                primaryActionHint = capsulePrimaryHint,
+                                onCopyCalcValue = state.calcResult?.let { calc ->
+                                    { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
+                                },
+                                onCopyHexColor = { hex -> viewModel.copyText(hex, "Renk kopyalandı: $hex") },
+                                onInputChange = viewModel::onInputChanged,
+                                onChipClick = viewModel::applyTokenChip,
+                                onQuickDotCommand = { text, exec ->
+                                    if (exec) viewModel.executeRawCommand(text)
+                                    else viewModel.onInputChanged(text)
+                                },
+                                onAcceptGhost = viewModel::acceptGhostCompletion,
+                                onHistoryPrev = viewModel::cycleCommandHistoryPrev,
+                                onHistoryNext = viewModel::cycleCommandHistoryNext,
+                                onRecallLastCommand = viewModel::recallLastCommand,
+                                onCycleWorkspace = { dir -> viewModel.cycleWorkspace(dir) },
+                                onOpenAppDrawer = viewModel::openAppDrawer,
+                                onTriggerIslandReach = viewModel::triggerIslandReach,
+                                onDismissKeyboard = dismissKeyboard,
+                                onExecute = viewModel::executePrimary,
+                                onClear = viewModel::clearInput,
+                                onOpenStudio = viewModel::openStudio,
+                                onOpenNumpad = {
+                                    dismissKeyboard()
+                                    viewModel.openNumpad()
+                                }
+                            )
+                        }
+                    }
+                }
+
                 if (isExpanded) {
                     Row(
                         modifier = Modifier
@@ -630,58 +733,32 @@ fun LauncherHomeScreen(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.Bottom
                         ) {
-                            ActiveContentArea(
-                                state = state,
-                                isZeroState = isZeroState,
-                                isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
-                                showWidgetsInline = false,
-                                hasLiveTopIsland = hasLiveTopIsland,
-                                imeInsets = imeInsets,
-                                navBarInsets = navBarInsets,
-                                onOpenKeyboard = openKeyboard,
-                                onDismissKeyboard = dismissKeyboard,
-                                viewModel = viewModel,
-                                focusRequester = focusRequester,
-                                modifier = Modifier.weight(1f)
-                            )
-                            CommandCapsuleBar(
-                                inputText = state.inputText,
-                                prediction = state.prediction,
-                                focusRequester = focusRequester,
-                                hapticEnabled = state.preferences.hapticFeedback,
-                                capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
-                                cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
-                                dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
-                                capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
-                                liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
-                                leftHandedMode = state.preferences.leftHandedMode,
-                                isKeyboardOpen = isHomeImeOpen,
-                                hasCalcResult = state.calcResult != null,
-                                calcValueText = state.calcResult?.formattedValue,
-                                hasBangMatch = state.bangMatch != null,
-                                primaryActionHint = capsulePrimaryHint,
-                                onCopyCalcValue = state.calcResult?.let { calc ->
-                                    { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
-                                },
-                                onCopyHexColor = { hex -> viewModel.copyText(hex, "Renk kopyalandı: $hex") },
-                                onInputChange = viewModel::onInputChanged,
-                                onChipClick = viewModel::applyTokenChip,
-                                onQuickDotCommand = { text, exec ->
-                                    if (exec) viewModel.executeRawCommand(text)
-                                    else viewModel.onInputChanged(text)
-                                },
-                                onAcceptGhost = viewModel::acceptGhostCompletion,
-                                onHistoryPrev = viewModel::cycleCommandHistoryPrev,
-                                onHistoryNext = viewModel::cycleCommandHistoryNext,
-                                onRecallLastCommand = viewModel::recallLastCommand,
-                                onCycleWorkspace = { dir -> viewModel.cycleWorkspace(dir) },
-                                onOpenAppDrawer = viewModel::openAppDrawer,
-                                onTriggerIslandReach = viewModel::triggerIslandReach,
-                                onDismissKeyboard = dismissKeyboard,
-                                onExecute = viewModel::executePrimary,
-                                onClear = viewModel::clearInput,
-                                onOpenStudio = viewModel::openStudio
-                            )
+                            if (state.isNumpadOpen) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(onTap = { viewModel.closeNumpad() })
+                                        }
+                                )
+                            } else {
+                                ActiveContentArea(
+                                    state = state,
+                                    isZeroState = isZeroState,
+                                    isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
+                                    showWidgetsInline = false,
+                                    hasLiveTopIsland = hasLiveTopIsland,
+                                    imeInsets = imeInsets,
+                                    navBarInsets = navBarInsets,
+                                    onOpenKeyboard = openKeyboard,
+                                    onDismissKeyboard = dismissKeyboard,
+                                    viewModel = viewModel,
+                                    focusRequester = focusRequester,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            bottomCapsuleOrNumpad()
                         }
                     }
                 } else {
@@ -692,60 +769,34 @@ fun LauncherHomeScreen(
                             .widthIn(max = 600.dp)
                             .align(Alignment.Center)
                     ) {
-                        // Pure open top canvas — optional widgets (including configurable Clock) live here when added
-                        ActiveContentArea(
-                            state = state,
-                            isZeroState = isZeroState,
-                            isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
-                            showWidgetsInline = true,
-                            hasLiveTopIsland = hasLiveTopIsland,
-                            imeInsets = imeInsets,
-                            navBarInsets = navBarInsets,
-                            onOpenKeyboard = openKeyboard,
-                            onDismissKeyboard = dismissKeyboard,
-                            viewModel = viewModel,
-                            focusRequester = focusRequester,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (state.isNumpadOpen) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(onTap = { viewModel.closeNumpad() })
+                                    }
+                            )
+                        } else {
+                            // Pure open top canvas — optional widgets (including configurable Clock) live here when added
+                            ActiveContentArea(
+                                state = state,
+                                isZeroState = isZeroState,
+                                isDarkWallpaperBackdrop = isDarkWallpaperBackdrop,
+                                showWidgetsInline = true,
+                                hasLiveTopIsland = hasLiveTopIsland,
+                                imeInsets = imeInsets,
+                                navBarInsets = navBarInsets,
+                                onOpenKeyboard = openKeyboard,
+                                onDismissKeyboard = dismissKeyboard,
+                                viewModel = viewModel,
+                                focusRequester = focusRequester,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                        CommandCapsuleBar(
-                            inputText = state.inputText,
-                            prediction = state.prediction,
-                            focusRequester = focusRequester,
-                            hapticEnabled = state.preferences.hapticFeedback,
-                            capsuleGesturesEnabled = state.preferences.capsuleGesturesEnabled,
-                            cursorScrubberEnabled = state.preferences.cursorScrubberEnabled,
-                            dotQuickMenuEnabled = state.preferences.dotQuickMenuEnabled,
-                            capsuleAuraEnabled = state.preferences.capsuleAuraEnabled,
-                            liveTokenPillsEnabled = state.preferences.liveTokenPillsEnabled,
-                            leftHandedMode = state.preferences.leftHandedMode,
-                            isKeyboardOpen = isHomeImeOpen,
-                            hasCalcResult = state.calcResult != null,
-                            calcValueText = state.calcResult?.formattedValue,
-                            hasBangMatch = state.bangMatch != null,
-                            primaryActionHint = capsulePrimaryHint,
-                            onCopyCalcValue = state.calcResult?.let { calc ->
-                                { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
-                            },
-                            onCopyHexColor = { hex -> viewModel.copyText(hex, "Renk kopyalandı: $hex") },
-                            onInputChange = viewModel::onInputChanged,
-                            onChipClick = viewModel::applyTokenChip,
-                            onQuickDotCommand = { text, exec ->
-                                if (exec) viewModel.executeRawCommand(text)
-                                else viewModel.onInputChanged(text)
-                            },
-                            onAcceptGhost = viewModel::acceptGhostCompletion,
-                            onHistoryPrev = viewModel::cycleCommandHistoryPrev,
-                            onHistoryNext = viewModel::cycleCommandHistoryNext,
-                            onRecallLastCommand = viewModel::recallLastCommand,
-                            onCycleWorkspace = { dir -> viewModel.cycleWorkspace(dir) },
-                            onOpenAppDrawer = viewModel::openAppDrawer,
-                            onTriggerIslandReach = viewModel::triggerIslandReach,
-                            onDismissKeyboard = dismissKeyboard,
-                            onExecute = viewModel::executePrimary,
-                            onClear = viewModel::clearInput,
-                            onOpenStudio = viewModel::openStudio
-                        )
+                        bottomCapsuleOrNumpad()
                     }
                 }
             }
