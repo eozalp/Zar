@@ -29,6 +29,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -2106,46 +2108,54 @@ private fun ActiveContentArea(
                             testTag = "file_filter_band_selector",
                             modifier = Modifier.weight(1f)
                         )
-                        Surface(
-                            onClick = {
-                                if (!isSizeSort) fileSortHaptics.switchOn() else fileSortHaptics.switchOff()
-                                val parts = state.inputText
-                                    .trim()
-                                    .split(Regex("\\s+"))
-                                    .filterNot { it.lowercase() in setOf(".big", ".size", ".boyut", ".new", ".yeni") }
-                                    .toMutableList()
-                                if (parts.isEmpty() || !parts.first().startsWith(".")) {
-                                    parts.add(0, ".d")
-                                }
-                                if (!isSizeSort) parts.add(".size")
-                                viewModel.onInputChanged(parts.joinToString(" ") + " ")
-                            },
-                            shape = RoundedCornerShape(11.dp),
-                            color = if (isSizeSort) braunSignalOrange().copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.84f),
-                            border = BorderStroke(
-                                0.85.dp,
-                                if (isSizeSort) braunSignalOrange().copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            ),
+                        Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .height(34.dp)
-                                .testTag("file_sort_toggle_btn")
+                                .clip(RoundedCornerShape(11.dp))
+                                .clickable {
+                                    if (!isSizeSort) fileSortHaptics.switchOn() else fileSortHaptics.switchOff()
+                                    val parts = state.inputText
+                                        .trim()
+                                        .split(Regex("\\s+"))
+                                        .filterNot { it.lowercase() in setOf(".big", ".size", ".boyut", ".new", ".yeni") }
+                                        .toMutableList()
+                                    if (parts.isEmpty() || !parts.first().startsWith(".")) {
+                                        parts.add(0, ".d")
+                                    }
+                                    if (!isSizeSort) parts.add(".size")
+                                    viewModel.onInputChanged(parts.joinToString(" ") + " ")
+                                }
+                                .testTag("file_sort_toggle_btn"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (isSizeSort) braunSignalOrange().copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.84f),
+                                border = BorderStroke(
+                                    0.85.dp,
+                                    if (isSizeSort) braunSignalOrange().copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.size(width = 40.dp, height = 36.dp)
                             ) {
-                                BraunIndicatorLed(isOn = isSizeSort, size = 5.5.dp)
-                                Text(
-                                    text = if (isSizeSort) "BOYUT" else "YENİ",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.SwapVert,
+                                        contentDescription = if (isSizeSort) "Boyuta göre sıralı" else "Tarihe göre sıralı",
+                                        tint = if (isSizeSort) braunSignalOrange() else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (isSizeSort) {
+                                        BraunIndicatorLed(
+                                            isOn = true,
+                                            size = 4.5.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 4.dp, end = 4.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2232,6 +2242,7 @@ private fun ActiveContentArea(
                 }
 
                 item(key = "file_bar") {
+                    val fileBarHaptics = rememberZarHaptics(state.preferences.hapticFeedback)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2249,23 +2260,38 @@ private fun ActiveContentArea(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(
-                                onClick = viewModel::openStorageMountSheet,
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    fileBarHaptics.tapeKey()
+                                    viewModel.openStorageMountSheet()
+                                },
                                 modifier = Modifier.testTag("open_sd_storage_bar_btn")
                             ) {
-                                Icon(Icons.Default.SdStorage, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("SD / Klasör")
+                                Icon(
+                                    imageVector = Icons.Default.SdStorage,
+                                    contentDescription = "SD kart ve klasörler",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                             if (state.fileMatches.isNotEmpty()) {
-                                TextButton(
-                                    onClick = viewModel::serveFilteredFilesWifi,
+                                IconButton(
+                                    onClick = {
+                                        fileBarHaptics.tapeKey()
+                                        viewModel.serveFilteredFilesWifi()
+                                    },
                                     modifier = Modifier.testTag("serve_filtered_wifi_btn")
                                 ) {
-                                    Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Wi-Fi")
+                                    Icon(
+                                        imageVector = Icons.Default.WifiTethering,
+                                        contentDescription = "Wi-Fi ile paylaş",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
                         }
@@ -2451,83 +2477,79 @@ private fun FileHoldActionSheet(
                 onConfirmedDelete = onDeleteConfirmed
             )
 
-            // Secondary Tape-Deck Row
+            // Minimal Gentle Icon-Only Transport Row (zero noisy text labels, full 48dp touch targets)
+            val sheetHaptics = rememberZarHaptics(hapticEnabled)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                BraunTapeActionKey(
-                    icon = Icons.Default.Edit,
-                    label = "Ad",
-                    hapticEnabled = hapticEnabled,
-                    onClick = onRename,
-                    modifier = Modifier.weight(1f)
-                )
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onRename() },
+                    modifier = Modifier.testTag("file_tape_rename_btn")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Yeniden adlandır", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                }
                 if (hasMountedFolders) {
-                    BraunTapeActionKey(
-                        icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                        label = "Taşı",
-                        hapticEnabled = hapticEnabled,
-                        onClick = onMove,
-                        modifier = Modifier.weight(1f)
+                    IconButton(
+                        onClick = { sheetHaptics.tapeKey(); onMove() },
+                        modifier = Modifier.testTag("file_tape_move_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Taşı", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                    }
+                }
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onCopy() },
+                    modifier = Modifier.testTag("file_tape_copy_btn")
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                }
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); if (isInspectableArchive) onInspectArchive() else onZipShare() },
+                    modifier = Modifier.testTag("file_tape_archive_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isInspectableArchive) Icons.Default.Unarchive else Icons.Default.FolderZip,
+                        contentDescription = if (isInspectableArchive) "Arşivi incele" else "ZIP paylaş",
+                        tint = if (isInspectableArchive) braunSignalOrange() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                BraunTapeActionKey(
-                    icon = Icons.Default.ContentCopy,
-                    label = "Kopyala",
-                    hapticEnabled = hapticEnabled,
-                    onClick = onCopy,
-                    modifier = Modifier.weight(1f)
-                )
-                BraunTapeActionKey(
-                    icon = if (isInspectableArchive) Icons.Default.Unarchive else Icons.Default.FolderZip,
-                    label = if (isInspectableArchive) "Arşiv" else "ZIP",
-                    accentColor = if (isInspectableArchive) braunSignalOrange() else MaterialTheme.colorScheme.onSurface,
-                    hapticEnabled = hapticEnabled,
-                    onClick = if (isInspectableArchive) onInspectArchive else onZipShare,
-                    modifier = Modifier.weight(1f)
-                )
             }
 
-            // Primary Thumb-Zone Tape-Deck Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                BraunTapeActionKey(
-                    icon = Icons.Default.Preview,
-                    label = "Önizle",
-                    accentColor = braunSignalOrange(),
-                    isLedOn = true,
-                    hapticEnabled = hapticEnabled,
-                    onClick = onPreview,
-                    testTag = "file_tape_preview_btn",
-                    modifier = Modifier.weight(1.15f)
-                )
-                BraunTapeActionKey(
-                    icon = Icons.Default.WifiTethering,
-                    label = "Wi-Fi",
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    hapticEnabled = hapticEnabled,
-                    onClick = onWifiServe,
-                    modifier = Modifier.weight(1f)
-                )
-                BraunTapeActionKey(
-                    icon = Icons.Default.Share,
-                    label = "Paylaş",
-                    hapticEnabled = hapticEnabled,
-                    onClick = onShare,
-                    modifier = Modifier.weight(1f)
-                )
-                BraunTapeActionKey(
-                    icon = Icons.AutoMirrored.Filled.OpenInNew,
-                    label = "Dış Aç",
-                    hapticEnabled = hapticEnabled,
-                    onClick = onOpenExternal,
-                    modifier = Modifier.weight(1f)
-                )
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onPreview() },
+                    modifier = Modifier.testTag("file_tape_preview_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Preview, contentDescription = "Önizle", tint = braunSignalOrange(), modifier = Modifier.size(22.dp))
+                    }
+                }
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onWifiServe() },
+                    modifier = Modifier.testTag("file_tape_wifi_btn")
+                ) {
+                    Icon(Icons.Default.WifiTethering, contentDescription = "Wi-Fi ile paylaş", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+                }
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onShare() },
+                    modifier = Modifier.testTag("file_tape_share_btn")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Paylaş", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+                }
+                IconButton(
+                    onClick = { sheetHaptics.tapeKey(); onOpenExternal() },
+                    modifier = Modifier.testTag("file_tape_open_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Dış uygulamada aç", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+                }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

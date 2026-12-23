@@ -720,6 +720,7 @@ fun UniversalFilePreviewOverlay(
                                 is FilePreviewContent.ImageContent -> {
                                     ZoomableImagePreview(
                                         content = content,
+                                        isFullScreen = isFullScreen,
                                         hasPrevSibling = prevSibling != null,
                                         hasNextSibling = nextSibling != null,
                                         onPrevSibling = ::navigatePrev,
@@ -1154,6 +1155,7 @@ private fun PreviewActionChip(
 @Composable
 private fun ZoomableImagePreview(
     content: FilePreviewContent.ImageContent,
+    isFullScreen: Boolean,
     hasPrevSibling: Boolean,
     hasNextSibling: Boolean,
     onPrevSibling: () -> Unit,
@@ -1381,48 +1383,50 @@ private fun ZoomableImagePreview(
             }
         }
 
-        // Bottom thumb-zone Image tools pill (Resolution/Zoom + 90° Rotate + EXIF Info)
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
-            tonalElevation = 2.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        // Bottom thumb-zone Image tools pill (hidden in Fullscreen so it never overlaps the Fullscreen exit pill!)
+        if (!isFullScreen) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(14.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        rotationDegrees += 90f
-                    },
-                    modifier = Modifier.testTag("preview_rotate_image_btn")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "90 derece döndür", modifier = Modifier.size(20.dp))
-                }
-                Text(
-                    text = buildString {
-                        if (content.widthPx > 0) append("${content.widthPx}×${content.heightPx} · ")
-                        append("${String.format(Locale.US, "%.1f", animatedScale)}×")
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-                IconButton(
-                    onClick = { showExifCard = !showExifCard },
-                    modifier = Modifier.testTag("preview_exif_info_btn")
-                ) {
-                    Icon(
-                        Icons.Default.Info,
-                        contentDescription = "EXIF ve görsel bilgisi",
-                        tint = if (showExifCard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            rotationDegrees += 90f
+                        },
+                        modifier = Modifier.testTag("preview_rotate_image_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "90 derece döndür", modifier = Modifier.size(20.dp))
+                    }
+                    Text(
+                        text = buildString {
+                            if (content.widthPx > 0) append("${content.widthPx}×${content.heightPx} · ")
+                            append("${String.format(Locale.US, "%.1f", animatedScale)}×")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
+                    IconButton(
+                        onClick = { showExifCard = !showExifCard },
+                        modifier = Modifier.testTag("preview_exif_info_btn")
+                    ) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = "EXIF ve görsel bilgisi",
+                            tint = if (showExifCard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

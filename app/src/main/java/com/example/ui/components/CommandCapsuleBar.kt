@@ -323,19 +323,30 @@ fun CommandCapsuleBar(
         LaunchedEffect(liveText) {
             if (liveText.isNotEmpty() && showCommandFan) showCommandFan = false
         }
+        val isFileBandMode = remember(liveText) {
+            val trimmed = liveText.trim().lowercase()
+            trimmed == ".d" || trimmed.startsWith(".d ") || trimmed.startsWith(".dosya")
+        }
+        val filteredNextChips = remember(prediction.nextTokenChips, isFileBandMode) {
+            if (!isFileBandMode) prediction.nextTokenChips
+            else prediction.nextTokenChips.filterNot { chip ->
+                val tok = chip.displayLabel.trim().lowercase()
+                tok in setOf(".img", ".vid", ".doc", ".code", ".size", ".big", ".new", ".resim", ".video", ".belge", ".kod", ".boyut", ".yeni")
+            }
+        }
         val showDotQuickMenu = dotQuickMenuEnabled && liveText == "." && !showCommandFan
-        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size, prediction.nextTokenChips.size) {
-            if (prediction.intentBadges.size >= 2 || prediction.nextTokenChips.isNotEmpty() || !liveText.startsWith(".") || liveText.length < 2) null
+        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size, filteredNextChips.size) {
+            if (prediction.intentBadges.size >= 2 || filteredNextChips.isNotEmpty() || !liveText.startsWith(".") || liveText.length < 2) null
             else resolveDotSyntaxWhisper(liveText)
         }
-        val contextSummary = remember(prediction.intentBadges) {
-            if (prediction.intentBadges.size >= 2) {
+        val contextSummary = remember(prediction.intentBadges, isFileBandMode) {
+            if (!isFileBandMode && prediction.intentBadges.size >= 2) {
                 prediction.intentBadges.joinToString(" · ") { it.label }
             } else null
         }
         val showUnifiedShelf = showCommandFan ||
             showDotQuickMenu ||
-            prediction.nextTokenChips.isNotEmpty() ||
+            filteredNextChips.isNotEmpty() ||
             contextSummary != null ||
             dotSyntaxWhisper != null
 
@@ -514,7 +525,7 @@ fun CommandCapsuleBar(
                                         }
                                     }
                                 }
-                                if (prediction.nextTokenChips.isNotEmpty()) {
+                                if (filteredNextChips.isNotEmpty()) {
                                     item(key = "shelf_divider") {
                                         Box(
                                             modifier = Modifier
@@ -554,7 +565,7 @@ fun CommandCapsuleBar(
 
                             // Crisp borderless next-token actions inside the same frosted glass bar
                             items(
-                                items = prediction.nextTokenChips,
+                                items = filteredNextChips,
                                 key = { "${it.insertText}_${it.displayLabel}" }
                             ) { chip ->
                                 val isPipe = chip.isPipe

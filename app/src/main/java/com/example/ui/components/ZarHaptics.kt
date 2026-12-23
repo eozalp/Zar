@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
@@ -184,6 +185,11 @@ class ZarHapticController(
 fun rememberZarHaptics(enabled: Boolean): ZarHapticController {
     val view = LocalView.current
     val soundEnabled = LocalZarTactileSoundEnabled.current
+    LaunchedEffect(soundEnabled) {
+        if (soundEnabled) {
+            ZarTactileAudioEngine.warmUp(view.context)
+        }
+    }
     return remember(view, enabled, soundEnabled) {
         ZarHapticController(view, enabled, soundEnabled)
     }
