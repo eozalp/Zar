@@ -1136,7 +1136,7 @@ fun CommandStudioScreen(
                         QuickActionTarget.APP -> "Örn: https://play.google.com/store/apps/details?id={pkg}"
                     }
                     val tokenHint = when (selectedTarget) {
-                        QuickActionTarget.CONTACT -> "Değişkenler: {phone} · {raw_phone} · {e164} · {name} · {email}"
+                        QuickActionTarget.CONTACT -> "Değişkenler: {phone} · {raw_phone} · {e164} · {name} · {email} · {message}"
                         QuickActionTarget.FILE -> "Değişkenler: {file_name} · {uri} · dahili: zar://file/pin|wifi|share|copy_name"
                         QuickActionTarget.APP -> "Değişkenler: {pkg} · {name} · dahili: zar://app/info|copy_pkg|uninstall"
                     }

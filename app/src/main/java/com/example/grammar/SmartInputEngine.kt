@@ -2,6 +2,7 @@ package com.example.grammar
 
 import androidx.compose.runtime.Immutable
 import com.example.system.ContactEntry
+import com.example.system.CustomQuickAction
 import com.example.system.InstalledApp
 import java.math.BigInteger
 import java.util.Locale
@@ -35,6 +36,13 @@ sealed class SmartActionCommand {
     data class SendSms(val phone: String, val body: String = "") : SmartActionCommand()
     data class OpenWhatsApp(val phone: String, val body: String = "") : SmartActionCommand()
     data class OpenTelegram(val target: String, val body: String = "") : SmartActionCommand()
+    data class CustomContactAction(
+        val action: CustomQuickAction,
+        val rawPhone: String,
+        val name: String = "",
+        val email: String = "",
+        val message: String = ""
+    ) : SmartActionCommand()
     data class InsertContact(val name: String = "", val phone: String = "", val email: String = "") : SmartActionCommand()
     data class ViewContact(val contact: ContactEntry) : SmartActionCommand()
     data class SendEmail(val address: String, val subject: String = "") : SmartActionCommand()
@@ -142,7 +150,8 @@ object SmartInputEngine {
         rawInput: String,
         contacts: List<ContactEntry> = emptyList(),
         installedApps: List<InstalledApp> = emptyList(),
-        hasCalcResult: Boolean = false
+        hasCalcResult: Boolean = false,
+        contactQuickActions: List<CustomQuickAction>? = null
     ): SmartContextSuggestion? {
         val trimmed = rawInput.trim()
         if (trimmed.length < 3 || trimmed.startsWith(".") || hasCalcResult) return null
@@ -158,7 +167,7 @@ object SmartInputEngine {
         detectAndroidPackage(trimmed, installedApps)?.let { return it }
         detectTimeAlarm(trimmed)?.let { return it }
         detectDurationTimer(trimmed)?.let { return it }
-        detectPhoneNumber(trimmed, contacts)?.let { return it }
+        detectPhoneNumber(trimmed, contacts, contactQuickActions)?.let { return it }
         detectTranslateIntent(trimmed)?.let { return it }
         detectMapNavigation(trimmed)?.let { return it }
         detectQuickNote(trimmed)?.let { return it }
@@ -167,7 +176,11 @@ object SmartInputEngine {
     }
 
     // 1. Phone Number Detection (Turkish, International, 444/0850, Emergency, + inline message!)
-    private fun detectPhoneNumber(input: String, contacts: List<ContactEntry>): SmartContextSuggestion? {
+    private fun detectPhoneNumber(
+        input: String,
+        contacts: List<ContactEntry>,
+        contactQuickActions: List<CustomQuickAction>? = null
+    ): SmartContextSuggestion? {
         // Avoid triggering on pure math expressions or dates like 2025-12-16
         if (input.any { it in charArrayOf('*', '/', '=', 'x', 'X') }) return null
         if (Regex("""^\d{4}[-./]\d{1,2}[-./]\d{1,2}$""").matches(input)) return null
@@ -220,33 +233,66 @@ object SmartInputEngine {
             }
         }
 
+        val useConfiguredActions = contactQuickActions != null
+        val customPhoneActions = if (!isEmergency && !isCallCenter && contactQuickActions != null) {
+            contactQuickActions.filter { qa ->
+                val tpl = qa.uriTemplate.lowercase()
+                !tpl.startsWith("zar://copy/") && !tpl.startsWith("zar://qr/") && !tpl.startsWith("mailto:")
+            }
+        } else {
+            emptyList()
+        }
+
         val actions = buildList {
             if (trailingMessage.isNotBlank()) {
-                add(
-                    SmartSuggestedAction(
-                        id = "phone_sms",
-                        label = "SMS Gönder",
-                        icon = SmartActionIcon.SMS,
-                        isPrimary = true,
-                        command = SmartActionCommand.SendSms(dialable, trailingMessage)
+                if (useConfiguredActions) {
+                    customPhoneActions.forEachIndexed { idx, qa ->
+                        add(
+                            SmartSuggestedAction(
+                                id = "phone_custom_${qa.id}",
+                                label = qa.label,
+                                icon = mapQuickActionIcon(qa),
+                                isPrimary = idx == 0,
+                                command = SmartActionCommand.CustomContactAction(
+                                    action = qa,
+                                    rawPhone = dialable,
+                                    name = matchedContact?.displayName.orEmpty(),
+                                    email = matchedContact?.primaryEmail.orEmpty(),
+                                    message = trailingMessage
+                                )
+                            )
+                        )
+                    }
+                } else {
+                    add(
+                        SmartSuggestedAction(
+                            id = "phone_sms",
+                            label = "SMS Gönder",
+                            icon = SmartActionIcon.SMS,
+                            isPrimary = true,
+                            command = SmartActionCommand.SendSms(dialable, trailingMessage)
+                        )
                     )
-                )
-                add(
-                    SmartSuggestedAction(
-                        id = "phone_wa",
-                        label = "WhatsApp",
-                        icon = SmartActionIcon.WHATSAPP,
-                        command = SmartActionCommand.OpenWhatsApp(dialable, trailingMessage)
+                    add(
+                        SmartSuggestedAction(
+                            id = "phone_wa",
+                            label = "WhatsApp",
+                            icon = SmartActionIcon.WHATSAPP,
+                            command = SmartActionCommand.OpenWhatsApp(dialable, trailingMessage)
+                        )
                     )
-                )
-                add(
-                    SmartSuggestedAction(
-                        id = "phone_dial",
-                        label = "Ara",
-                        icon = SmartActionIcon.CALL,
-                        command = SmartActionCommand.Dial(dialable)
+                }
+                if (customPhoneActions.none { it.uriTemplate.lowercase().startsWith("tel:") }) {
+                    add(
+                        SmartSuggestedAction(
+                            id = "phone_dial",
+                            label = "Ara",
+                            icon = SmartActionIcon.CALL,
+                            isPrimary = useConfiguredActions && customPhoneActions.isEmpty(),
+                            command = SmartActionCommand.Dial(dialable)
+                        )
                     )
-                )
+                }
             } else {
                 add(
                     SmartSuggestedAction(
@@ -258,31 +304,51 @@ object SmartInputEngine {
                     )
                 )
                 if (!isEmergency) {
-                    add(
-                        SmartSuggestedAction(
-                            id = "phone_sms",
-                            label = "SMS",
-                            icon = SmartActionIcon.SMS,
-                            command = SmartActionCommand.SendSms(dialable)
-                        )
-                    )
-                    if (!isCallCenter) {
+                    if (useConfiguredActions) {
+                        customPhoneActions
+                            .filterNot { it.uriTemplate.lowercase().startsWith("tel:") }
+                            .forEach { qa ->
+                                add(
+                                    SmartSuggestedAction(
+                                        id = "phone_custom_${qa.id}",
+                                        label = qa.label,
+                                        icon = mapQuickActionIcon(qa),
+                                        command = SmartActionCommand.CustomContactAction(
+                                            action = qa,
+                                            rawPhone = dialable,
+                                            name = matchedContact?.displayName.orEmpty(),
+                                            email = matchedContact?.primaryEmail.orEmpty()
+                                        )
+                                    )
+                                )
+                            }
+                    } else {
                         add(
                             SmartSuggestedAction(
-                                id = "phone_wa",
-                                label = "WhatsApp",
-                                icon = SmartActionIcon.WHATSAPP,
-                                command = SmartActionCommand.OpenWhatsApp(dialable)
+                                id = "phone_sms",
+                                label = "SMS",
+                                icon = SmartActionIcon.SMS,
+                                command = SmartActionCommand.SendSms(dialable)
                             )
                         )
-                        add(
-                            SmartSuggestedAction(
-                                id = "phone_tg",
-                                label = "Telegram",
-                                icon = SmartActionIcon.TELEGRAM,
-                                command = SmartActionCommand.OpenTelegram(dialable)
+                        if (!isCallCenter) {
+                            add(
+                                SmartSuggestedAction(
+                                    id = "phone_wa",
+                                    label = "WhatsApp",
+                                    icon = SmartActionIcon.WHATSAPP,
+                                    command = SmartActionCommand.OpenWhatsApp(dialable)
+                                )
                             )
-                        )
+                            add(
+                                SmartSuggestedAction(
+                                    id = "phone_tg",
+                                    label = "Telegram",
+                                    icon = SmartActionIcon.TELEGRAM,
+                                    command = SmartActionCommand.OpenTelegram(dialable)
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -330,6 +396,22 @@ object SmartInputEngine {
             statusChip = if (matchedContact != null) "Kayıtlı Kişi" else regionTag,
             actions = actions
         )
+    }
+
+    private fun mapQuickActionIcon(action: CustomQuickAction): SmartActionIcon {
+        val tpl = action.uriTemplate.lowercase()
+        return when {
+            tpl.contains("wa.me") || tpl.contains("whatsapp") -> SmartActionIcon.WHATSAPP
+            tpl.contains("t.me") || tpl.contains("tg:") -> SmartActionIcon.TELEGRAM
+            tpl.startsWith("sms:") || action.iconKey.equals("sms", ignoreCase = true) -> SmartActionIcon.SMS
+            tpl.startsWith("tel:") || action.iconKey.equals("call", ignoreCase = true) -> SmartActionIcon.CALL
+            tpl.startsWith("mailto:") || action.iconKey.equals("email", ignoreCase = true) -> SmartActionIcon.EMAIL
+            tpl.startsWith("zar://copy/") || action.iconKey.equals("copy", ignoreCase = true) -> SmartActionIcon.COPY
+            tpl.startsWith("zar://qr/") || action.iconKey.equals("qr", ignoreCase = true) -> SmartActionIcon.QR
+            action.iconKey.equals("chat", ignoreCase = true) -> SmartActionIcon.SMS
+            action.iconKey.equals("send", ignoreCase = true) -> SmartActionIcon.TELEGRAM
+            else -> SmartActionIcon.OPEN_URL
+        }
     }
 
     private fun formatPhoneNumber(dialable: String): String {

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -117,6 +118,15 @@ data class CustomQuickAction(
                 label = "QR",
                 iconKey = "qr",
                 uriTemplate = "zar://qr/{name}|{raw_phone}",
+                enabled = false,
+                isBuiltIn = true
+            ),
+            CustomQuickAction(
+                id = "contact_call",
+                target = QuickActionTarget.CONTACT,
+                label = "Ara",
+                iconKey = "call",
+                uriTemplate = "tel:{raw_phone}",
                 enabled = false,
                 isBuiltIn = true
             ),
@@ -255,20 +265,94 @@ fun quickActionIcon(iconKey: String): ImageVector = when (iconKey.lowercase()) {
     else -> Icons.Default.Bolt
 }
 
-fun buildContactActionVars(contact: ContactEntry): Map<String, String> {
-    val rawPhone = contact.primaryPhone.orEmpty().trim()
-    val digits = rawPhone.filter { it.isDigit() }
+/**
+ * Tasteful, instantly distinguishable semantic accent hues for Contact/File/App micro-actions
+ * so multiple action icons (e.g. WhatsApp, SMS, Telegram, Signal, Call) never blur together.
+ */
+fun quickActionAccentColor(
+    action: CustomQuickAction,
+    isDark: Boolean,
+    fallback: Color
+): Color {
+    val tpl = action.uriTemplate.lowercase()
+    val lbl = action.label.lowercase()
+    return when {
+        tpl.contains("wa.me") || tpl.contains("whatsapp") || lbl.contains("whatsapp") ->
+            if (isDark) Color(0xFF34D399) else Color(0xFF15803D)
+        tpl.contains("t.me") || tpl.contains("tg:") || lbl.contains("telegram") ->
+            if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+        tpl.contains("signal.me") || lbl.contains("signal") ->
+            if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+        tpl.startsWith("sms:") || action.iconKey.equals("sms", ignoreCase = true) ->
+            if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+        tpl.startsWith("tel:") || action.iconKey.equals("call", ignoreCase = true) ->
+            if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+        tpl.startsWith("mailto:") || action.iconKey.equals("email", ignoreCase = true) ->
+            if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        tpl.startsWith("zar://qr/") || action.iconKey.equals("qr", ignoreCase = true) ->
+            if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+        tpl.startsWith("zar://copy/") || action.iconKey.equals("copy", ignoreCase = true) ->
+            if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+        else -> fallback
+    }
+}
+
+fun buildPhoneActionVars(
+    rawPhone: String,
+    name: String = "",
+    email: String = "",
+    message: String = ""
+): Map<String, String> {
+    val cleanRaw = rawPhone.trim()
+    val digits = cleanRaw.filter { it.isDigit() }
     val normalizedDigits = when {
         digits.startsWith("00") -> digits.drop(2)
         digits.startsWith("0") && digits.length == 11 -> "90" + digits.drop(1)
         else -> digits
     }
+    val trimmedMsg = message.trim()
     return mapOf(
         "phone" to normalizedDigits,
-        "raw_phone" to rawPhone,
+        "raw_phone" to cleanRaw,
         "e164" to if (normalizedDigits.isNotEmpty()) "+$normalizedDigits" else "",
-        "name" to contact.displayName,
-        "name_enc" to Uri.encode(contact.displayName),
-        "email" to contact.primaryEmail.orEmpty()
+        "name" to name,
+        "name_enc" to Uri.encode(name),
+        "email" to email,
+        "message" to trimmedMsg,
+        "message_enc" to Uri.encode(trimmedMsg)
     )
 }
+
+fun buildContactActionVars(contact: ContactEntry, message: String = ""): Map<String, String> {
+    return buildPhoneActionVars(
+        rawPhone = contact.primaryPhone.orEmpty(),
+        name = contact.displayName,
+        email = contact.primaryEmail.orEmpty(),
+        message = message
+    )
+}
+
+/**
+ * Resolves a Contact custom quick-action template and automatically forwards a non-empty
+ * message body for common messaging URI schemes when the template omitted {message}/{message_enc}.
+ */
+fun resolveContactActionUri(action: CustomQuickAction, vars: Map<String, String>): String {
+    val resolved = action.resolveTemplate(vars).trim()
+    val encodedMsg = vars["message_enc"].orEmpty()
+    if (encodedMsg.isBlank() || action.uriTemplate.contains("{message")) {
+        return resolved
+    }
+    val lower = resolved.lowercase()
+    return when {
+        lower.startsWith("https://wa.me/") || lower.startsWith("https://t.me/") -> {
+            val sep = if ('?' in resolved) "&" else "?"
+            "$resolved${sep}text=$encodedMsg"
+        }
+        lower.startsWith("sms:") -> {
+            val sep = if ('?' in resolved) "&" else "?"
+            "$resolved${sep}body=$encodedMsg"
+        }
+        else -> resolved
+    }
+}
+

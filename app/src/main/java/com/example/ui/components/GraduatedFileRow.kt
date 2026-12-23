@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.grammar.SmartSearchMatcher
 import com.example.system.CustomQuickAction
 import com.example.system.FileCategory
@@ -88,6 +90,7 @@ import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
 import com.example.system.SafFileItem
 import com.example.system.quickActionIcon
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -245,23 +248,49 @@ fun GraduatedFileRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        val displayFileName = remember(file.name) { middleEllipsizeFilename(file.name, maxChars = 28) }
+        val extBadge = remember(file.name) {
+            file.name.substringAfterLast('.', "").uppercase(Locale.US).takeIf { it.length in 1..5 }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = remember(file.name, highlightQuery, highlightEnabled, highlightColor) {
-                    SmartSearchMatcher.highlightText(file.name, highlightQuery, highlightColor, highlightEnabled)
+                text = remember(displayFileName, highlightQuery, highlightEnabled, highlightColor) {
+                    SmartSearchMatcher.highlightText(displayFileName, highlightQuery, highlightColor, highlightEnabled)
                 },
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = "${file.formattedSize} · $dateStr",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (extBadge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = extBadge,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "${file.formattedSize} · $dateStr",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (onFileCustomAction != null && fileQuickActions.isNotEmpty()) {
             fileQuickActions.take(2).forEach { qa ->
@@ -278,7 +307,28 @@ fun GraduatedFileRow(
                 }
             }
         }
+        if (isSelected) {
+            PhysicalKeycapBadge(
+                label = "↵",
+                accentColor = MaterialTheme.colorScheme.primary
+            )
+        }
     }
+}
+
+private fun middleEllipsizeFilename(name: String, maxChars: Int = 28): String {
+    if (name.length <= maxChars) return name
+    val dotIdx = name.lastIndexOf('.')
+    val hasValidExt = dotIdx > 0 && dotIdx < name.lastIndex && (name.length - dotIdx) <= 6
+    val tail = if (hasValidExt) {
+        val ext = name.substring(dotIdx)
+        val stemEnd = name.substring((dotIdx - 4).coerceAtLeast(0), dotIdx)
+        "$stemEnd$ext"
+    } else {
+        name.takeLast(8)
+    }
+    val headLen = (maxChars - tail.length - 1).coerceAtLeast(6)
+    return "${name.take(headLen)}…$tail"
 }
 
 /**
@@ -478,10 +528,10 @@ private fun GraduatedSwipeContainer(
             }
         }
 
-        // Foreground Content Row + Inline Small-Icon Danger Permission
+        // Foreground Content Row + Swiss-grid #1 focus rail + Inline Small-Icon Danger Permission
         val visualStyle = LocalZarVisualStyle.current
         val rowAlpha = visualStyle.surfaceAlpha(defaultAlpha = 1f, glassAlpha = 0.91f)
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
@@ -496,7 +546,22 @@ private fun GraduatedSwipeContainer(
                     cornerRadius = 18.dp,
                     intensity = if (isSelected) 0.85f else 0.58f
                 )
-                .pointerInput(itemKey, pendingDangerConfirm) {
+        ) {
+            if (isSelected && !pendingDangerConfirm) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 3.dp)
+                        .width(3.dp)
+                        .height(24.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(itemKey, pendingDangerConfirm) {
                     if (pendingDangerConfirm) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -619,6 +684,7 @@ private fun GraduatedSwipeContainer(
                         }
                     }
                 }
+            }
             }
         }
     }

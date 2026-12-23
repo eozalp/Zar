@@ -48,10 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.system.CustomQuickAction
 import com.example.system.HardwareToggleId
 import com.example.system.OsCreatureItem
 import com.example.system.OsCreatureKind
+import com.example.system.quickActionAccentColor
+import com.example.system.quickActionIcon
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalZarVisualStyle
 
 @Composable
 fun OsCreatureRow(
@@ -186,6 +190,8 @@ fun OsCreatureRow(
 @Composable
 fun OsCreaturePreviewSheet(
     item: OsCreatureItem,
+    contactQuickActions: List<CustomQuickAction> = emptyList(),
+    onContactCustomAction: ((CustomQuickAction) -> Unit)? = null,
     onDismiss: () -> Unit,
     onExecute: () -> Unit,
     onSecondaryCommand: (String) -> Unit,
@@ -193,6 +199,7 @@ fun OsCreaturePreviewSheet(
     onCopy: (String) -> Unit,
     onShowQr: (String, String) -> Unit
 ) {
+    val visualStyle = LocalZarVisualStyle.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -301,6 +308,50 @@ fun OsCreaturePreviewSheet(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (item.kind == OsCreatureKind.CONTACT && contactQuickActions.isNotEmpty() && onContactCustomAction != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Hızlı Kişi Aksiyonları",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("contact_preview_custom_actions")
+                    ) {
+                        items(contactQuickActions, key = { it.id }) { qa ->
+                            val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
+                            Surface(
+                                onClick = { onContactCustomAction(qa) },
+                                shape = CircleShape,
+                                color = accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.11f),
+                                border = BorderStroke(0.85.dp, accent.copy(alpha = 0.42f)),
+                                modifier = Modifier.testTag("contact_preview_qa_${qa.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = quickActionIcon(qa.iconKey),
+                                        contentDescription = qa.label,
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = qa.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }

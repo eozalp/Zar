@@ -5,6 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -18,6 +19,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,19 +56,26 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -664,37 +674,12 @@ private fun BackgroundMediaIslandCapsule(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onCycleSpeed)
-                            .testTag("bg_media_speed_btn")
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(9.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
-                            border = BorderStroke(
-                                0.75.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
-                            )
-                        ) {
-                            Text(
-                                text = speedLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
                     IconButton(
                         onClick = onOpenPreview,
                         modifier = Modifier.testTag("bg_media_open_preview_btn")
@@ -719,28 +704,54 @@ private fun BackgroundMediaIslandCapsule(
                     }
                 }
 
-                // Interactive Scrub Slider
+                // Ultra-Slim Apple / Teenage Engineering Precision Scrub Track (4dp calm -> 7dp while dragging)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Slider(
-                        value = media.progress,
-                        onValueChange = onSeekToFraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
+                    PrecisionMediaScrubBar(
+                        progress = media.progress,
+                        onSeekToFraction = onSeekToFraction,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = formatIslandTime(media.positionMs),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        // Compact mechanical speed keycap centered cleanly between elapsed & total time (48dp touch target)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onCycleSpeed)
+                                .testTag("bg_media_speed_btn")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                                )
+                            ) {
+                                Text(
+                                    text = speedLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = formatIslandTime(media.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -808,6 +819,93 @@ private fun formatIslandTime(ms: Int): String {
     val mins = totalSec / 60
     val secs = totalSec % 60
     return "%d:%02d".format(mins, secs)
+}
+
+/**
+ * Custom Ultra-Slim Precision Scrub Bar (Apple Music / Teenage Engineering feel):
+ * Rests at a razor-clean 4dp track (0 idle GPU frames), expands smoothly to 7dp ONLY while scrubbing,
+ * supports instant tap-to-seek and horizontal drag with subtle haptic quarter-detents.
+ */
+@Composable
+private fun PrecisionMediaScrubBar(
+    progress: Float,
+    onSeekToFraction: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
+    var lastDetentBucket by remember { mutableIntStateOf(-1) }
+
+    val displayFraction = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) 7.dp else 4.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "media_scrub_track_height"
+    )
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = modifier
+            .height(26.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSeekToFraction(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        dragFraction = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        lastDetentBucket = (dragFraction * 4f).toInt()
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        val bucket = (frac * 4f).toInt()
+                        if (bucket != lastDetentBucket && bucket in 1..3) {
+                            lastDetentBucket = bucket
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onSeekToFraction(frac)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        lastDetentBucket = -1
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        lastDetentBucket = -1
+                    }
+                )
+            }
+            .testTag("bg_media_precision_scrub")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(displayFraction.coerceIn(0.015f, 1f))
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
 }
 
 private fun resolvePillIcon(message: String, isError: Boolean): ImageVector {

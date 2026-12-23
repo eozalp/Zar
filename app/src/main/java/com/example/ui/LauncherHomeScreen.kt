@@ -931,8 +931,13 @@ fun LauncherHomeScreen(
 
     // OS Creature Preview Sheet (Intents, System Settings, App Packages, Contacts)
     state.activeCreaturePreview?.let { creature ->
+        val previewContactActions = remember(state.preferences.quickActions) {
+            state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
+        }
         OsCreaturePreviewSheet(
             item = creature,
+            contactQuickActions = previewContactActions,
+            onContactCustomAction = { qa -> viewModel.executeContactPreviewCustomAction(creature.id, qa) },
             onDismiss = viewModel::dismissCreaturePreview,
             onExecute = { viewModel.executeCreature(creature) },
             onSecondaryCommand = { cmd ->
@@ -1813,7 +1818,7 @@ private fun ActiveContentArea(
                                     contactQuickActions = contactQuickActions,
                                     onTapContact = { c, phone -> viewModel.executeContactTap(c, phone) },
                                     onQuickContactAction = { c, kind -> viewModel.quickContactAction(c, kind) },
-                                    onContactCustomAction = viewModel::executeContactCustomAction,
+                                    onContactCustomAction = { c, qa -> viewModel.executeContactCustomAction(c, qa, msgBody) },
                                     onLongPressPreview = { viewModel.previewContact(contact) },
                                     modifier = Modifier.onGloballyPositioned { coords ->
                                         val y = coords.positionInParent().y

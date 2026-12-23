@@ -424,14 +424,24 @@ fun CommandCapsuleBar(
             }
         }
 
-        // 1b. Frosted Precision Instrument Intent Badge (100% legible over any dark/textured wallpaper)
+        // 1b. Frosted Precision Instrument Intent & Fish-Shell Syntax Whisper Badge
+        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size) {
+            if (prediction.intentBadges.size >= 2 || !liveText.startsWith(".") || liveText.length < 2) null
+            else resolveDotSyntaxWhisper(liveText)
+        }
+        val showIntentBadge = prediction.intentBadges.size >= 2 || dotSyntaxWhisper != null
         AnimatedVisibility(
-            visible = prediction.intentBadges.size >= 2,
+            visible = showIntentBadge,
             enter = springEnter,
             exit = fadeOut(tween(120))
         ) {
-            val summary = remember(prediction.intentBadges) {
-                prediction.intentBadges.joinToString("  ·  ") { it.label }
+            val isSyntaxMode = prediction.intentBadges.size < 2 && dotSyntaxWhisper != null
+            val summary = remember(prediction.intentBadges, dotSyntaxWhisper) {
+                if (prediction.intentBadges.size >= 2) {
+                    prediction.intentBadges.joinToString("  ·  ") { it.label }
+                } else {
+                    dotSyntaxWhisper.orEmpty()
+                }
             }
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Surface(
@@ -459,8 +469,9 @@ fun CommandCapsuleBar(
                         Text(
                             text = summary,
                             style = MaterialTheme.typography.labelMedium,
+                            fontFamily = if (isSyntaxMode) JetBrainsMonoFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (isSyntaxMode) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1450,4 +1461,27 @@ private fun parseInlineHexColor(raw: String): Pair<String, Color>? {
     val rgb = expanded.toLongOrNull(16) ?: return null
     val color = Color(0xFF000000L or rgb)
     return "#${expanded.uppercase()}" to color
+}
+
+/**
+ * Deterministic zero-cost Fish-Shell / Raycast live syntax whisper for dot-commands.
+ */
+private fun resolveDotSyntaxWhisper(raw: String): String? {
+    val firstTok = raw.trimStart().substringBefore(' ').lowercase()
+    return when (firstTok) {
+        ".d", ".dosya", ".f" -> ".d [.img · .vid · .big] [kelime] | .sun"
+        ".m", ".sms", ".mesaj" -> ".m [kişi] \"mesaj\" · özel aksiyonlar"
+        ".c", ".kisi", ".kişi", ".rehber" -> ".c [kişi] [.fav · .kart · .qr]"
+        ".wp", ".wa" -> ".wp [kişi] \"mesaj\""
+        ".tg", ".telegram" -> ".tg [kişi] \"mesaj\""
+        ".ara", ".call" -> ".ara [kişi veya numara]"
+        ".a", ".app", ".uyg" -> ".a [uygulama] [.apk · .info]"
+        ".k", ".komut" -> ".k [.durum · .net · .pano · .çiz]"
+        ".w", ".web" -> ".w [arama veya adres]"
+        ".i", ".intent" -> ".i [sistem ayarı veya intent]"
+        ".apk" -> ".apk [uygulama adı]"
+        ".net", ".ping" -> ".net [ip veya alan adı]"
+        ".qr", ".karekod" -> ".qr \"metin veya bağlantı\""
+        else -> null
+    }
 }

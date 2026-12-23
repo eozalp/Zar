@@ -380,7 +380,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 rawInput = rawClip,
                 contacts = contacts,
                 installedApps = installedApps,
-                hasCalcResult = false
+                hasCalcResult = false,
+                contactQuickActions = _uiState.value.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
             )
             val actionableKinds = setOf(
                 SmartEntityKind.PHONE_NUMBER,
@@ -1077,7 +1078,8 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                     rawInput = raw,
                     contacts = contacts,
                     installedApps = installedApps,
-                    hasCalcResult = intent.calcResult != null
+                    hasCalcResult = intent.calcResult != null,
+                    contactQuickActions = prefsSnapshot.enabledActionsFor(QuickActionTarget.CONTACT)
                 )
             } else {
                 null
@@ -1557,7 +1559,13 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         // 2b. Universal mode -> smart context primary action, selected match, or web/url
         if (!intent.isCommandMode) {
             val smartPrimary = _uiState.value.smartContext?.primaryAction
-                ?: SmartInputEngine.analyze(intent.raw, contacts, installedApps, hasCalcResult = false)?.primaryAction
+                ?: SmartInputEngine.analyze(
+                    rawInput = intent.raw,
+                    contacts = contacts,
+                    installedApps = installedApps,
+                    hasCalcResult = false,
+                    contactQuickActions = _uiState.value.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
+                )?.primaryAction
             if (smartPrimary != null) {
                 executeSmartCommand(smartPrimary.command)
                 return smartPrimary.label
@@ -2471,6 +2479,15 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 contactsBridge.openTelegram(command.target, command.body)
                 clearInput()
             }
+            is SmartActionCommand.CustomContactAction -> {
+                executePhoneCustomAction(
+                    rawPhone = command.rawPhone,
+                    name = command.name,
+                    email = command.email,
+                    action = command.action,
+                    message = command.message
+                )
+            }
             is SmartActionCommand.InsertContact -> {
                 contactsBridge.insertContact(command.name, command.phone, command.email)
                 clearInput()
@@ -2807,41 +2824,87 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Completely decoupled quick-action runner for Contact cards:
-     * Executes built-in zar:// actions or any user-configured URI scheme accepting {phone}/{raw_phone}/{name}/{email}.
+     * Completely decoupled quick-action runner for Contact cards & commands:
+     * Executes built-in zar:// actions or any user-configured URI scheme accepting
+     * {phone}/{raw_phone}/{e164}/{name}/{email}/{message}/{message_enc}.
      */
-    fun executeContactCustomAction(contact: ContactEntry, action: CustomQuickAction) {
+    fun executeContactCustomAction(
+        contact: ContactEntry,
+        action: CustomQuickAction,
+        message: String = ""
+    ) {
         viewModelScope.launch {
             repository.recordUsage("contact:${contact.id}")
-            val vars = buildContactActionVars(contact)
-            val resolved = action.resolveTemplate(vars).trim()
-            when {
-                resolved.startsWith("zar://copy/") -> {
-                    val text = resolved.removePrefix("zar://copy/").trim()
-                    if (text.isNotEmpty()) copyText(text, "${contact.displayName} kopyalandı")
-                    else showStatus("Kopyalanacak bilgi bulunamadı", isError = true)
+            executePhoneCustomActionInternal(
+                rawPhone = contact.primaryPhone.orEmpty(),
+                name = contact.displayName,
+                email = contact.primaryEmail.orEmpty(),
+                action = action,
+                message = message
+            )
+        }
+    }
+
+    fun executeContactPreviewCustomAction(creatureId: String, action: CustomQuickAction) {
+        val contactId = creatureId.removePrefix("contact:")
+        val contact = contacts.firstOrNull { it.id == contactId } ?: return
+        dismissCreaturePreview()
+        executeContactCustomAction(contact, action)
+    }
+
+    fun executePhoneCustomAction(
+        rawPhone: String,
+        name: String,
+        email: String,
+        action: CustomQuickAction,
+        message: String = ""
+    ) {
+        viewModelScope.launch {
+            executePhoneCustomActionInternal(rawPhone, name, email, action, message)
+        }
+    }
+
+    private fun executePhoneCustomActionInternal(
+        rawPhone: String,
+        name: String,
+        email: String,
+        action: CustomQuickAction,
+        message: String
+    ) {
+        val displayTitle = name.ifBlank { rawPhone }
+        val vars = com.example.system.buildPhoneActionVars(
+            rawPhone = rawPhone,
+            name = name,
+            email = email,
+            message = message
+        )
+        val resolved = com.example.system.resolveContactActionUri(action, vars)
+        when {
+            resolved.startsWith("zar://copy/") -> {
+                val text = resolved.removePrefix("zar://copy/").trim()
+                if (text.isNotEmpty()) copyText(text, "$displayTitle kopyalandı")
+                else showStatus("Kopyalanacak bilgi bulunamadı", isError = true)
+            }
+            resolved.startsWith("zar://qr/") -> {
+                val payload = resolved.removePrefix("zar://qr/").split("|")
+                val qrTitle = payload.getOrNull(0)?.ifBlank { displayTitle } ?: displayTitle
+                val qrVal = payload.getOrNull(1)?.ifBlank { rawPhone } ?: rawPhone
+                if (qrVal.isNotBlank()) showQr(qrTitle, qrVal)
+                else showStatus("QR için numara bulunamadı", isError = true)
+            }
+            resolved.startsWith("mailto:") && email.isBlank() -> {
+                showStatus("$displayTitle için e-posta kayıtlı değil", isError = true)
+            }
+            resolved.startsWith("tel:") -> {
+                val phone = resolved.removePrefix("tel:").trim()
+                if (phone.isNotBlank()) {
+                    callPhoneDirectly(phone)
+                    clearInput()
                 }
-                resolved.startsWith("zar://qr/") -> {
-                    val payload = resolved.removePrefix("zar://qr/").split("|")
-                    val qrTitle = payload.getOrNull(0)?.ifBlank { contact.displayName } ?: contact.displayName
-                    val qrVal = payload.getOrNull(1)?.ifBlank { contact.primaryPhone.orEmpty() } ?: contact.primaryPhone.orEmpty()
-                    if (qrVal.isNotBlank()) showQr(qrTitle, qrVal)
-                    else showStatus("QR için numara bulunamadı", isError = true)
-                }
-                resolved.startsWith("mailto:") && contact.primaryEmail.isNullOrBlank() -> {
-                    showStatus("${contact.displayName} için e-posta kayıtlı değil", isError = true)
-                }
-                resolved.startsWith("tel:") -> {
-                    val phone = resolved.removePrefix("tel:").trim()
-                    if (phone.isNotBlank()) {
-                        callPhoneDirectly(phone)
-                        clearInput()
-                    }
-                }
-                else -> {
-                    if (launchCustomUri(resolved, action.label)) {
-                        clearInput()
-                    }
+            }
+            else -> {
+                if (launchCustomUri(resolved, action.label)) {
+                    clearInput()
                 }
             }
         }

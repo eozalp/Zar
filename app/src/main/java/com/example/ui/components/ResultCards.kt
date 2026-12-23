@@ -104,6 +104,7 @@ import com.example.system.HardwareToggleId
 import com.example.system.InstalledApp
 import com.example.system.SafFileItem
 import com.example.system.ZarCapability
+import com.example.system.quickActionAccentColor
 import com.example.system.quickActionIcon
 import com.example.ui.InlineFeedbackCard
 import com.example.ui.UniversalMatch
@@ -268,6 +269,7 @@ fun UniversalMatchRow(
         else -> null
     }
 
+    val visualStyle = LocalZarVisualStyle.current
     SwipeActionRow(
         enabled = swipeActionsEnabled,
         hapticEnabled = hapticEnabled,
@@ -277,7 +279,7 @@ fun UniversalMatchRow(
         endSecondaryAction = endSecondarySwipe,
         modifier = modifier
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .tactilePressScale(rowInteraction, pressedScale = 0.98f)
@@ -290,21 +292,26 @@ fun UniversalMatchRow(
                     onClick = onSelect,
                     onLongClick = onLongPressPreview
                 )
-                .padding(horizontal = 12.dp, vertical = 9.dp)
                 .testTag("match_row_${match.id}")
         ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // Sleek Magnetic #1 Focus Rail
+            // Swiss-grid focus rail pinned strictly to the left edge — NEVER shifts the vertical icon axis!
             if (isSelected) {
                 Box(
                     modifier = Modifier
-                        .padding(end = 10.dp)
-                        .width(2.5.dp)
-                        .height(20.dp)
+                        .align(Alignment.CenterStart)
+                        .padding(start = 3.dp)
+                        .width(3.dp)
+                        .height(22.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
                 )
             }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             when (match) {
                 is UniversalMatch.AppMatch -> {
                     if (match.app.icon != null) {
@@ -377,17 +384,26 @@ fun UniversalMatchRow(
                         }
                     }
                     if (onContactCustomAction != null && contactQuickActions.isNotEmpty()) {
-                        contactQuickActions.take(3).forEachIndexed { qaIdx, qa ->
+                        contactQuickActions.take(3).forEach { qa ->
+                            val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
                             IconButton(
                                 onClick = { onContactCustomAction(match.contact, qa) },
                                 modifier = Modifier.testTag("contact_qa_${qa.id}")
                             ) {
-                                Icon(
-                                    imageVector = quickActionIcon(qa.iconKey),
-                                    contentDescription = qa.label,
-                                    tint = if (qaIdx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = quickActionIcon(qa.iconKey),
+                                        contentDescription = qa.label,
+                                        tint = accent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -570,27 +586,33 @@ fun UniversalMatchRow(
 
         AnimatedVisibility(
             visible = match is UniversalMatch.AppMatch && match.app.shortcuts.isNotEmpty() && isSelected,
-            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(130)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(90))
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(110)),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
         ) {
             if (match is UniversalMatch.AppMatch) {
                 Column {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.padding(start = 48.dp)
                     ) {
                         items(match.app.shortcuts) { sc ->
                             Surface(
                                 onClick = { onAppShortcutClick(sc) },
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                                    alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                                ),
+                                border = visualStyle.glassSpecularBorder()
+                                    ?: BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+                                modifier = Modifier.glassGlossSheen(cornerRadius = 16.dp, intensity = 0.60f)
                             ) {
                                 Text(
                                     text = sc.shortLabel,
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
                             }
                         }
@@ -599,45 +621,49 @@ fun UniversalMatchRow(
             }
         }
 
-        // Accordion quick actions for selected Contact match (direct tap calls immediately, pills offer WhatsApp/SMS/Card)
+        // Decoupled Custom Quick-Action Accordion for selected Contact match (uses ALL user-configured contact actions!)
         AnimatedVisibility(
-            visible = match is UniversalMatch.ContactMatch && match.contact.primaryPhone != null && isSelected,
-            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(130)),
-            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(90))
+            visible = match is UniversalMatch.ContactMatch &&
+                (contactQuickActions.isNotEmpty() || onLongPressPreview != null) &&
+                isSelected,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(110)),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
         ) {
             if (match is UniversalMatch.ContactMatch) {
                 Column {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(7.dp))
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.padding(start = 48.dp)
                     ) {
-                        item(key = "contact_wa_${match.contact.id}") {
-                            Surface(
-                                onClick = { onQuickContactAction(match.contact, CommandDomain.WHATSAPP) },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.tertiaryContainer
-                            ) {
-                                Text(
-                                    text = "WhatsApp",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                        item(key = "contact_sms_${match.contact.id}") {
-                            Surface(
-                                onClick = { onQuickContactAction(match.contact, CommandDomain.SMS) },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest
-                            ) {
-                                Text(
-                                    text = "SMS",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
+                        if (onContactCustomAction != null) {
+                            items(contactQuickActions, key = { "uqa_${match.contact.id}_${it.id}" }) { qa ->
+                                val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
+                                Surface(
+                                    onClick = { onContactCustomAction(match.contact, qa) },
+                                    shape = CircleShape,
+                                    color = accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.11f),
+                                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.40f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = quickActionIcon(qa.iconKey),
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = qa.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (onLongPressPreview != null) {
@@ -645,7 +671,10 @@ fun UniversalMatchRow(
                                 Surface(
                                     onClick = onLongPressPreview,
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                                        alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                                    ),
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
                                 ) {
                                     Text(
                                         text = "Kart",
@@ -660,7 +689,8 @@ fun UniversalMatchRow(
                 }
             }
         }
-    }
+            }
+        }
     }
 }
 
@@ -736,6 +766,7 @@ fun ContactCommandRow(
         )
     } else null
 
+    val visualStyle = LocalZarVisualStyle.current
     SwipeActionRow(
         enabled = swipeActionsEnabled,
         hapticEnabled = hapticEnabled,
@@ -745,7 +776,7 @@ fun ContactCommandRow(
         endSecondaryAction = endSecondarySwipe,
         modifier = modifier
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
@@ -755,10 +786,25 @@ fun ContactCommandRow(
                     onClick = { onTapContact(contact, null) },
                     onLongClick = onLongPressPreview
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("contact_action_row_${contact.id}"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .testTag("contact_action_row_${contact.id}")
         ) {
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 3.dp)
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             InitialAvatar(contact.displayName.take(1).uppercase(), MaterialTheme.colorScheme.primaryContainer)
             Spacer(Modifier.width(12.dp))
@@ -779,14 +825,26 @@ fun ContactCommandRow(
                 )
             }
             if (onContactCustomAction != null && contactQuickActions.isNotEmpty()) {
-                contactQuickActions.take(2).forEach { qa ->
-                    IconButton(onClick = { onContactCustomAction(contact, qa) }) {
-                        Icon(
-                            imageVector = quickActionIcon(qa.iconKey),
-                            contentDescription = qa.label,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
-                        )
+                contactQuickActions.take(3).forEach { qa ->
+                    val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
+                    IconButton(
+                        onClick = { onContactCustomAction(contact, qa) },
+                        modifier = Modifier.testTag("contact_cmd_qa_${qa.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = quickActionIcon(qa.iconKey),
+                                contentDescription = qa.label,
+                                tint = accent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             } else {
@@ -796,6 +854,65 @@ fun ContactCommandRow(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+        // Selected Contact Command Accordion: exposes ALL enabled custom actions (even beyond top 3 icons) + Kart
+        AnimatedVisibility(
+            visible = isSelected && onContactCustomAction != null && contactQuickActions.isNotEmpty(),
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)) + fadeIn(tween(100)),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessHigh)) + fadeOut(tween(80))
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.padding(start = 46.dp)
+            ) {
+                items(contactQuickActions, key = { "cqa_${contact.id}_${it.id}" }) { qa ->
+                    val accent = quickActionAccentColor(qa, visualStyle.isDark, MaterialTheme.colorScheme.primary)
+                    Surface(
+                        onClick = { onContactCustomAction?.invoke(contact, qa) },
+                        shape = CircleShape,
+                        color = accent.copy(alpha = if (visualStyle.isDark) 0.18f else 0.11f),
+                        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.40f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = quickActionIcon(qa.iconKey),
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = qa.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                if (onLongPressPreview != null) {
+                    item(key = "cqa_card_${contact.id}") {
+                        Surface(
+                            onClick = onLongPressPreview,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                                alpha = visualStyle.surfaceAlpha(defaultAlpha = 0.96f, glassAlpha = 0.88f)
+                            ),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+                        ) {
+                            Text(
+                                text = "Kart",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
         if (contact.phones.size > 1 && domain != CommandDomain.EMAIL) {
@@ -818,6 +935,7 @@ fun ContactCommandRow(
                 }
             }
         }
+            }
         }
     }
 }
