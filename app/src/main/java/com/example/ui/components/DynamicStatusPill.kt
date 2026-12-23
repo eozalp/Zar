@@ -5,7 +5,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -19,8 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,8 +60,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,10 +68,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -321,6 +313,11 @@ fun DynamicStatusPill(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                BraunIndicatorLed(
+                                    isOn = true,
+                                    activeColor = braunSignalOrange(),
+                                    size = 7.dp
+                                )
                                 Icon(
                                     imageVector = Icons.Default.FlashlightOn,
                                     contentDescription = null,
@@ -385,11 +382,10 @@ fun DynamicStatusPill(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(zarColors.success)
+                            BraunIndicatorLed(
+                                isOn = true,
+                                activeColor = zarColors.success,
+                                size = 7.dp
                             )
                             Icon(
                                 imageVector = Icons.Default.Wifi,
@@ -704,9 +700,9 @@ private fun BackgroundMediaIslandCapsule(
                     }
                 }
 
-                // Ultra-Slim Apple / Teenage Engineering Precision Scrub Track (4dp calm -> 7dp while dragging)
+                // Braun / Sony Analog Frequency Scale Scrubber (37mm ticks + Signal Orange needle)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    PrecisionMediaScrubBar(
+                    AnalogFrequencyScrubBar(
                         progress = media.progress,
                         onSeekToFraction = onSeekToFraction,
                         modifier = Modifier.fillMaxWidth()
@@ -777,12 +773,15 @@ private fun BackgroundMediaIslandCapsule(
                     ) {
                         Icon(Icons.Default.Replay10, contentDescription = "10 saniye geri", modifier = Modifier.size(22.dp))
                     }
+                    val playPauseInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = onTogglePlayPause,
+                        interactionSource = playPauseInteraction,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .defaultMinSize(minWidth = 52.dp, minHeight = 52.dp)
+                            .tapeDeckPress(playPauseInteraction, travelDp = 1.6.dp, pressedScale = 0.94f)
                             .testTag("bg_media_expanded_play_pause")
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
@@ -819,93 +818,6 @@ private fun formatIslandTime(ms: Int): String {
     val mins = totalSec / 60
     val secs = totalSec % 60
     return "%d:%02d".format(mins, secs)
-}
-
-/**
- * Custom Ultra-Slim Precision Scrub Bar (Apple Music / Teenage Engineering feel):
- * Rests at a razor-clean 4dp track (0 idle GPU frames), expands smoothly to 7dp ONLY while scrubbing,
- * supports instant tap-to-seek and horizontal drag with subtle haptic quarter-detents.
- */
-@Composable
-private fun PrecisionMediaScrubBar(
-    progress: Float,
-    onSeekToFraction: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptics = LocalHapticFeedback.current
-    var trackWidthPx by remember { mutableFloatStateOf(1f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(progress.coerceIn(0f, 1f)) }
-    var lastDetentBucket by remember { mutableIntStateOf(-1) }
-
-    val displayFraction = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
-    val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 7.dp else 4.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessHigh
-        ),
-        label = "media_scrub_track_height"
-    )
-
-    Box(
-        contentAlignment = Alignment.CenterStart,
-        modifier = modifier
-            .height(26.dp)
-            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSeekToFraction(frac)
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        dragFraction = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                        lastDetentBucket = (dragFraction * 4f).toInt()
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                        dragFraction = frac
-                        val bucket = (frac * 4f).toInt()
-                        if (bucket != lastDetentBucket && bucket in 1..3) {
-                            lastDetentBucket = bucket
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        onSeekToFraction(frac)
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        lastDetentBucket = -1
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        lastDetentBucket = -1
-                    }
-                )
-            }
-            .testTag("bg_media_precision_scrub")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(displayFraction.coerceIn(0.015f, 1f))
-                    .height(trackHeight)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-        }
-    }
 }
 
 private fun resolvePillIcon(message: String, isError: Boolean): ImageVector {

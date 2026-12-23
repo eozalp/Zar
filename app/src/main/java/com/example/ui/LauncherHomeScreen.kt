@@ -641,6 +641,13 @@ fun LauncherHomeScreen(
                                 )
                             }
                         } else {
+                            val tunableResultCount = when {
+                                state.fileMatches.isNotEmpty() -> state.fileMatches.size
+                                state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size.coerceAtMost(10)
+                                state.contactActionMatches.isNotEmpty() && state.commandPlan?.primary != null -> state.contactActionMatches.size.coerceAtMost(8)
+                                state.inputText.isNotBlank() && state.universalMatches.isNotEmpty() -> state.universalMatches.size.coerceAtMost(10)
+                                else -> 0
+                            }
                             CommandCapsuleBar(
                                 inputText = state.inputText,
                                 prediction = state.prediction,
@@ -657,6 +664,9 @@ fun LauncherHomeScreen(
                                 calcValueText = state.calcResult?.formattedValue,
                                 hasBangMatch = state.bangMatch != null,
                                 primaryActionHint = capsulePrimaryHint,
+                                resultCount = tunableResultCount,
+                                selectedResultIndex = state.selectedIndex,
+                                onStepResultSelection = viewModel::moveSelection,
                                 onCopyCalcValue = state.calcResult?.let { calc ->
                                     { viewModel.copyText(calc.formattedValue, "Kopyalandı: ${calc.formattedValue}") }
                                 },
@@ -1530,6 +1540,54 @@ private fun ActiveContentArea(
     ) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
+        }
+    }
+
+    // Thumb-Never-Lifts Radio Tuner sync: smoothly glide the tuned item down toward the thumb
+    val scrollDensity = LocalDensity.current
+    LaunchedEffect(
+        state.selectedIndex,
+        state.fileMatches.size,
+        state.osCreatureMatches.size,
+        state.contactActionMatches.size,
+        state.universalMatches.size,
+        state.folderMatches.size,
+        state.folderStack.size
+    ) {
+        val sel = state.selectedIndex
+        val hasContactsPermBanner = !state.hasContactsPermission &&
+            intent?.domain in setOf(CommandDomain.SMS, CommandDomain.WHATSAPP, CommandDomain.TELEGRAM, CommandDomain.CALL, CommandDomain.EMAIL, CommandDomain.CONTACTS)
+        val headerPrefix = (if (hasContactsPermBanner) 1 else 0) +
+            (if (state.calcResult != null) 1 else 0) +
+            (if (state.bangMatch != null) 1 else 0) +
+            (if (state.smartContext != null) 1 else 0)
+
+        val hasUnifiedSheet = (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) ||
+            state.osCreatureMatches.isNotEmpty() ||
+            (state.contactActionMatches.isNotEmpty() && intent != null)
+
+        when {
+            state.fileMatches.isNotEmpty() && intent?.domain == CommandDomain.FILES -> {
+                val beforeFiles = headerPrefix +
+                    (if (state.inputText.isNotBlank() && state.universalMatches.isNotEmpty()) 1 else 0) +
+                    (if (state.osCreatureMatches.isNotEmpty()) 1 else 0) +
+                    (if (state.contactActionMatches.isNotEmpty()) 1 else 0) +
+                    (if (state.folderStack.isNotEmpty()) 1 else 0) +
+                    state.folderMatches.size
+                val targetIndex = (beforeFiles + sel).coerceAtLeast(0)
+                if (sel > 0 || listState.firstVisibleItemIndex > beforeFiles) {
+                    listState.animateScrollToItem(index = targetIndex, scrollOffset = 0)
+                }
+            }
+            hasUnifiedSheet && sel >= 0 -> {
+                // For unified single-sheet lists (Universal, OS Creatures, Contacts), scroll cleanly inside the sheet
+                // when tuning into upper rows so the focused row never stays clipped above the viewport.
+                if (sel > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    val rowHeightPx = with(scrollDensity) { 64.dp.toPx() }
+                    val targetOffset = ((sel - 1).coerceAtLeast(0) * rowHeightPx).roundToInt()
+                    listState.animateScrollToItem(index = headerPrefix, scrollOffset = targetOffset)
+                }
+            }
         }
     }
 

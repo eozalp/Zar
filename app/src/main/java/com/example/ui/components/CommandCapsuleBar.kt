@@ -158,6 +158,9 @@ fun CommandCapsuleBar(
     calcValueText: String? = null,
     hasBangMatch: Boolean = false,
     primaryActionHint: CapsulePrimaryAction = CapsulePrimaryAction.RUN,
+    resultCount: Int = 0,
+    selectedResultIndex: Int = 0,
+    onStepResultSelection: ((Int) -> Unit)? = null,
     onCopyCalcValue: (() -> Unit)? = null,
     onCopyHexColor: ((String) -> Unit)? = null,
     onInputChange: (String) -> Unit,
@@ -995,6 +998,9 @@ fun CommandCapsuleBar(
                     }
                 }
 
+                val showRadioTuner = resultCount >= 2 && onStepResultSelection != null
+                val showCursorScrubber = !showRadioTuner && cursorScrubberEnabled && liveText.length >= 2
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1002,7 +1008,7 @@ fun CommandCapsuleBar(
                             start = if (leftHandedMode) 6.dp else 10.dp,
                             end = if (leftHandedMode) 10.dp else 6.dp,
                             top = 5.dp,
-                            bottom = if (cursorScrubberEnabled && liveText.length >= 2) 0.dp else 5.dp
+                            bottom = if (showRadioTuner || showCursorScrubber) 0.dp else 5.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1131,9 +1137,34 @@ fun CommandCapsuleBar(
                     }
                 }
 
-                // #2 Precision Cursor Scrubber rail along the bottom edge of the capsule (smooth expand/collapse)
+                // Braun / Sony ICF Knurled Radio Tuner Wheel: thumb-never-lifts result scroll inside the capsule
                 AnimatedVisibility(
-                    visible = cursorScrubberEnabled && liveText.length >= 2,
+                    visible = showRadioTuner,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) + fadeIn(tween(130)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(tween(100))
+                ) {
+                    RadioTunerScrollWheel(
+                        selectedIndex = selectedResultIndex,
+                        totalCount = resultCount,
+                        hapticEnabled = hapticEnabled,
+                        onStepSelection = { delta -> onStepResultSelection?.invoke(delta) },
+                        onExecuteSelected = {
+                            executePulseNonce += 1
+                            onExecute()
+                        }
+                    )
+                }
+
+                // #2 Precision Cursor Scrubber rail along the bottom edge of the capsule (when editing without multi-result list)
+                AnimatedVisibility(
+                    visible = showCursorScrubber,
                     enter = expandVertically(
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,

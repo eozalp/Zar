@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -25,23 +22,14 @@ import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.ScreenLockPortrait
-import androidx.compose.material.icons.filled.ScreenLockRotation
 import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.ToggleOff
-import androidx.compose.material.icons.filled.ToggleOn
+import androidx.compose.material.icons.filled.ScreenLockRotation
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.example.system.HardwareToggleId
 
 fun hardwareToggleLeadingIcon(id: HardwareToggleId, isOn: Boolean): ImageVector = when (id) {
@@ -62,8 +50,8 @@ fun hardwareToggleLeadingIcon(id: HardwareToggleId, isOn: Boolean): ImageVector 
 }
 
 /**
- * Tactile inline ON/OFF toggle icon button placed right next to toggleable hardware actions.
- * Guarantees 48dp minimum touch target via IconButton while rendering a crisp animated toggle glyph.
+ * Tactile Braun mechanical slide switch placed next to toggleable hardware actions.
+ * Guarantees 48dp minimum touch target and supports both tap and horizontal slide with haptic feedback.
  */
 @Composable
 fun HardwareInlineToggleIconButton(
@@ -74,25 +62,11 @@ fun HardwareInlineToggleIconButton(
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
-    val tint by animateColorAsState(
-        targetValue = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        animationSpec = tween(durationMillis = 180),
-        label = "hwToggleTint"
-    )
-
-    IconButton(
-        onClick = {
-            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onToggle(!isOn)
-        },
+    BraunSlideSwitch(
+        checked = isOn,
+        onCheckedChange = onToggle,
+        hapticEnabled = hapticEnabled,
+        contentDesc = if (isOn) "$title açık, kapatmak için dokun" else "$title kapalı, açmak için dokun",
         modifier = modifier.testTag("hw_toggle_btn_${toggleId.name}")
-    ) {
-        Icon(
-            imageVector = if (isOn) Icons.Default.ToggleOn else Icons.Default.ToggleOff,
-            contentDescription = if (isOn) "$title açık, kapatmak için dokun" else "$title kapalı, açmak için dokun",
-            tint = tint,
-            modifier = Modifier.size(34.dp)
-        )
-    }
+    )
 }

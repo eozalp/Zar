@@ -542,7 +542,7 @@ private fun NumpadKeyCap(
         border = BorderStroke(0.75.dp, keyBorder),
         modifier = modifier
             .height(54.dp)
-            .tactilePressScale(interaction, pressedScale = 0.93f)
+            .tapeDeckPress(interaction, travelDp = 2.dp, pressedScale = 0.955f)
             .glassGlossSheen(cornerRadius = 18.dp, intensity = 0.55f)
             .clip(RoundedCornerShape(18.dp))
             .combinedClickable(

@@ -63,9 +63,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.ui.components.BraunSlideSwitch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -760,7 +760,7 @@ fun CommandStudioScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Ana ekrana sabitle", style = MaterialTheme.typography.bodyMedium)
-                                Switch(checked = newPinned, onCheckedChange = { newPinned = it })
+                                BraunSlideSwitch(checked = newPinned, onCheckedChange = { newPinned = it })
                             }
                             val canSave = if (isDotRule) {
                                 validation?.isValid == true
@@ -1212,7 +1212,7 @@ fun CommandStudioScreen(
                                                     )
                                                 }
                                             }
-                                            Switch(
+                                            BraunSlideSwitch(
                                                 checked = action.enabled,
                                                 onCheckedChange = { checked ->
                                                     viewModel.toggleQuickAction(action.id, checked)
@@ -1763,6 +1763,6 @@ private fun PreferenceToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        BraunSlideSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

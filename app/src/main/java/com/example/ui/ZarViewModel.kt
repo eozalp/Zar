@@ -851,9 +851,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val count = when {
             state.fileMatches.isNotEmpty() -> state.fileMatches.size
-            state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size
-            state.contactActionMatches.isNotEmpty() -> state.contactActionMatches.size
-            else -> state.universalMatches.size
+            state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size.coerceAtMost(10)
+            state.contactActionMatches.isNotEmpty() -> state.contactActionMatches.size.coerceAtMost(8)
+            state.inputText.isNotBlank() && state.universalMatches.isNotEmpty() -> state.universalMatches.size.coerceAtMost(10)
+            else -> 0
         }
         if (count <= 0) return
         val next = (state.selectedIndex + delta).coerceIn(0, count - 1)
