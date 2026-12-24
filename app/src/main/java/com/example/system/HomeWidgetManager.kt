@@ -134,7 +134,7 @@ data class HomeWidgetEntry(
             appWidgetId = BUILTIN_WELLBEING_WIDGET_ID - orderIndex,
             providerFlatName = BUILTIN_WELLBEING_PROVIDER,
             label = "Time Killed",
-            heightDp = 152,
+            heightDp = 168,
             fullWidth = true,
             orderIndex = orderIndex,
             frameStyle = WidgetFrameStyle.CARD,
@@ -355,8 +355,8 @@ class HomeWidgetController(private val context: Context) {
                 providerFlatName = HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER,
                 packageName = context.packageName,
                 appLabel = "Zar (Yerleşik)",
-                widgetLabel = "Time Killed Heatmap (24h)",
-                defaultHeightDp = 152,
+                widgetLabel = "Time Killed Heatmap (Gün / Hafta / Ay / İst)",
+                defaultHeightDp = 168,
                 isResizable = true,
                 isBuiltIn = true
             )
