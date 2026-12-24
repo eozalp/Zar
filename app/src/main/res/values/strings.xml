@@ -27,4 +27,9 @@
     <string name="numpad_backspace_desc">Son rakamı sil</string>
     <string name="numpad_switch_keyboard_desc">Klavyeye geç</string>
     <string name="numpad_add_contact_desc">Yeni kişi olarak kaydet</string>
+    <string name="wellbeing_widget_label">Day Heatmap</string>
+    <string name="wellbeing_grant_usage">Usage access</string>
+    <string name="wellbeing_grant_usage_desc">Open usage access settings for Digital Wellbeing heatmap</string>
+    <string name="wellbeing_heatmap_desc">24-hour phone usage heatmap</string>
+    <string name="wellbeing_toggle_ratio_desc">Switch between full day and elapsed day percentage</string>
 </resources>

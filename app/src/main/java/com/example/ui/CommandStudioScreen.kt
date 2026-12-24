@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -562,6 +563,19 @@ fun CommandStudioScreen(
                                 Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Ayarlanabilir Saat Widget'ı Ekle")
+                            }
+                        }
+                        val hasWellbeingWidget = state.preferences.homeWidgets.any { it.isBuiltInWellbeing }
+                        if (!hasWellbeingWidget) {
+                            OutlinedButton(
+                                onClick = viewModel::addBuiltInWellbeingWidget,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_add_wellbeing_widget_btn")
+                            ) {
+                                Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Digital Wellbeing Heatmap (24h) Ekle")
                             }
                         }
                         if (state.preferences.homeWidgets.isNotEmpty()) {

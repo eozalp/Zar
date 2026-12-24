@@ -281,6 +281,13 @@ private fun ResizableHomeWidgetCard(
                                 onLockScreen = onLockScreen,
                                 onLongPress = onLongPress
                             )
+                        } else if (entry.isBuiltInWellbeing) {
+                            BuiltInWellbeingHeatmapWidget(
+                                heightDp = clampedH,
+                                onDarkWallpaper = onDarkWallpaper && entry.frameStyle != WidgetFrameStyle.CARD,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
                         } else if (hostView != null) {
                             AndroidView(
                                 factory = {

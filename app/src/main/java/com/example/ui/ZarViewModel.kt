@@ -4715,6 +4715,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         addWidgetEntry(HomeWidgetEntry.createBuiltInClock(nextOrder))
     }
 
+    fun addBuiltInWellbeingWidget() {
+        val nextOrder = (_uiState.value.preferences.homeWidgets.maxOfOrNull { it.orderIndex } ?: -1) + 1
+        addWidgetEntry(HomeWidgetEntry.createBuiltInWellbeing(nextOrder))
+    }
+
     fun moveHomeWidget(appWidgetId: Int, delta: Int) {
         viewModelScope.launch {
             val list = _uiState.value.preferences.homeWidgets.sortedBy { it.orderIndex }.toMutableList()

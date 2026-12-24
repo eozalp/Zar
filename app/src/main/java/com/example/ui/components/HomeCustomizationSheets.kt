@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -74,6 +75,7 @@ import com.example.system.GestureActionCategory
 import com.example.system.GestureBinding
 import com.example.system.HomeGestureAction
 import com.example.system.HomeGestureTrigger
+import com.example.system.HomeWidgetEntry
 import com.example.system.StorageMountOption
 import com.example.system.SystemWallpaperTarget
 import com.example.system.WallpaperConfig
@@ -432,13 +434,35 @@ fun WidgetPickerSheet(
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
                     items(filtered, key = { it.providerFlatName }) { info ->
+                        val builtInIcon = when (info.providerFlatName) {
+                            HomeWidgetEntry.BUILTIN_CLOCK_PROVIDER -> Icons.Default.Schedule
+                            HomeWidgetEntry.BUILTIN_TOGGLES_PROVIDER -> Icons.Default.Tune
+                            HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER -> Icons.Default.BarChart
+                            else -> Icons.Default.Widgets
+                        }
+                        val builtInTag = when (info.providerFlatName) {
+                            HomeWidgetEntry.BUILTIN_CLOCK_PROVIDER -> "widget_picker_builtin_clock"
+                            HomeWidgetEntry.BUILTIN_TOGGLES_PROVIDER -> "widget_picker_builtin_toggles"
+                            HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER -> "widget_picker_builtin_wellbeing"
+                            else -> "widget_picker_item"
+                        }
+                        val builtInSubtitle = when (info.providerFlatName) {
+                            HomeWidgetEntry.BUILTIN_CLOCK_PROVIDER ->
+                                "Zar Yerleşik · Tarih, pil, saniye, hiza ve boyut ayarlanabilir"
+                            HomeWidgetEntry.BUILTIN_TOGGLES_PROVIDER ->
+                                "Zar Yerleşik · Fener, sessiz, DND, döndürme ve ekran kilidi"
+                            HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER ->
+                                "Zar Yerleşik · 24 saatlik ekran tüketimi ısı haritası"
+                            else -> "${info.appLabel} · ${info.defaultHeightDp}dp" +
+                                if (info.isResizable) " · Boyutlandırılabilir" else ""
+                        }
                         Surface(
                             onClick = { onSelectWidget(info) },
                             shape = RoundedCornerShape(16.dp),
                             color = if (info.isBuiltIn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag(if (info.isBuiltIn) "widget_picker_builtin_clock" else "widget_picker_item")
+                                .testTag(builtInTag)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -448,7 +472,7 @@ fun WidgetPickerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (info.isBuiltIn) Icons.Default.Schedule else Icons.Default.Widgets,
+                                    imageVector = builtInIcon,
                                     contentDescription = null,
                                     tint = if (info.isBuiltIn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
@@ -462,12 +486,7 @@ fun WidgetPickerSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (info.isBuiltIn) {
-                                            "Zar Yerleşik · Tarih, pil, saniye, hiza ve boyut ayarlanabilir"
-                                        } else {
-                                            "${info.appLabel} · ${info.defaultHeightDp}dp" +
-                                                if (info.isResizable) " · Boyutlandırılabilir" else ""
-                                        },
+                                        text = builtInSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (info.isBuiltIn) {
                                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
