@@ -56,8 +56,11 @@ import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
 import com.example.system.CustomQuickAction
+import com.example.system.DigitalWellbeingMonitor
 import com.example.system.FilePowerTools
 import com.example.system.QuickActionTarget
+import com.example.system.ZarAccessibilityBridge
+import com.example.system.ZarEdgeWheelService
 import com.example.system.buildContactActionVars
 import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
@@ -339,6 +342,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val prefs = _uiState.value.preferences
+        // Keep the system-wide Analog Edge Wheel in sync when returning from Settings
+        if (prefs.edgeWheelEnabled) {
+            ZarEdgeWheelService.syncServiceState(getApplication(), enabled = true)
+        }
         if (prefs.clipboardHistoryEnabled) {
             viewModelScope.launch(Dispatchers.Default) {
                 val clip = runCatching { hardwareBridge.readClipboard() }.getOrNull()?.trim()
@@ -3921,6 +3928,63 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTactileSoundEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.preferencesStore.setTactileSoundEnabled(enabled) }
+    }
+
+    fun setEdgeWheelEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val appCtx = getApplication<Application>()
+            if (enabled) {
+                if (ZarEdgeWheelService.canDrawOverlays(appCtx)) {
+                    repository.preferencesStore.setEdgeWheelEnabled(true)
+                    ZarEdgeWheelService.syncServiceState(appCtx, enabled = true, previewAfterStart = true)
+                    showStatus("Analog kenar tekerleği aktif")
+                } else {
+                    repository.preferencesStore.setEdgeWheelEnabled(true)
+                    ZarEdgeWheelService.openOverlayPermissionSettings(appCtx)
+                    showStatus("Tekerlek için \"Üstte göster\" iznini açın")
+                }
+            } else {
+                repository.preferencesStore.setEdgeWheelEnabled(false)
+                ZarEdgeWheelService.syncServiceState(appCtx, enabled = false)
+            }
+        }
+    }
+
+    fun setEdgeWheelVerticalPosition(position: Float) {
+        viewModelScope.launch {
+            repository.preferencesStore.setEdgeWheelVerticalPosition(position)
+        }
+    }
+
+    fun setEdgeWheelSensitivity(sensitivity: Float) {
+        viewModelScope.launch {
+            repository.preferencesStore.setEdgeWheelSensitivity(sensitivity)
+        }
+    }
+
+    fun openEdgeWheelOverlaySettings() {
+        ZarEdgeWheelService.openOverlayPermissionSettings(getApplication())
+    }
+
+    fun openEdgeWheelUsageAccessSettings() {
+        DigitalWellbeingMonitor.openUsageAccessSettings(getApplication())
+    }
+
+    fun openEdgeWheelAccessibilitySettings() {
+        ZarAccessibilityBridge.openAccessibilitySettings(getApplication())
+    }
+
+    fun openEdgeWheelWriteSettings() {
+        val appCtx = getApplication<Application>()
+        runCatching {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:${appCtx.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appCtx.startActivity(intent)
+        }
     }
 
     fun toggleContactDefaultChannel(contact: ContactEntry, action: CustomQuickAction) {

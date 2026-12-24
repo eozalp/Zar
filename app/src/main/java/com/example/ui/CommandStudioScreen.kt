@@ -63,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,9 +109,13 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.grammar.BangEngine
 import com.example.grammar.UserGrammarEngine
+import android.provider.Settings
+import com.example.system.DigitalWellbeingMonitor
 import com.example.system.HomeGestureTrigger
 import com.example.system.QuickActionTarget
+import com.example.system.ZarAccessibilityBridge
 import com.example.system.ZarCapability
+import com.example.system.ZarEdgeWheelService
 import com.example.system.quickActionIcon
 import com.example.ui.components.FocusParkingNode
 import com.example.ui.components.PermissionCapabilityRow
@@ -980,8 +985,127 @@ fun CommandStudioScreen(
                 }
                 } // end APPEARANCE visual
 
-                // 7. Home Screen, Search & Ergonomics Preferences Card (Clutter-free by default)
+                // 7. System-Wide Analog Edge Wheel + Ergonomics Preferences
                 if (activeTab == StudioWorkshopTab.ERGONOMICS) {
+                item(key = "system_edge_wheel_card") {
+                    val ctx = LocalContext.current
+                    val hasOverlayPerm = remember(state.permissionAudit, state.preferences.edgeWheelEnabled) {
+                        ZarEdgeWheelService.canDrawOverlays(ctx)
+                    }
+                    val hasAccessibilityPerm = remember(state.permissionAudit, state.preferences.edgeWheelEnabled) {
+                        ZarAccessibilityBridge.isConnected
+                    }
+                    val hasUsagePerm = remember(state.permissionAudit) {
+                        DigitalWellbeingMonitor.hasUsageAccess(ctx)
+                    }
+                    val hasWriteSettings = remember(state.permissionAudit) {
+                        runCatching { Settings.System.canWrite(ctx) }.getOrDefault(false)
+                    }
+
+                    StudioCard(title = "Sistem Geneli Analog Tekerlek (Tik-Tik)") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PreferenceToggleRow(
+                                label = "Kalıcı 5 Dişli Kenar Tekerleği",
+                                subtitle = "↕ Kaydır/Oto-Okuma · ⌖ İmleç/Zoom/Sürükle · ♪ Ses/Sustur · ☀ Işık/Fener · ⌘ Sistem · Başlıktan sürükle & kenar çevir",
+                                checked = state.preferences.edgeWheelEnabled && hasOverlayPerm,
+                                onCheckedChange = viewModel::setEdgeWheelEnabled
+                            )
+
+                            if (!hasOverlayPerm || !hasAccessibilityPerm || !hasUsagePerm || !hasWriteSettings) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!hasOverlayPerm) {
+                                        item {
+                                            FilledTonalButton(
+                                                onClick = viewModel::openEdgeWheelOverlaySettings,
+                                                modifier = Modifier.testTag("edge_wheel_perm_overlay")
+                                            ) {
+                                                Text("Üstte Göster İzni")
+                                            }
+                                        }
+                                    }
+                                    if (!hasAccessibilityPerm) {
+                                        item {
+                                            FilledTonalButton(
+                                                onClick = viewModel::openEdgeWheelAccessibilitySettings,
+                                                modifier = Modifier.testTag("edge_wheel_perm_accessibility")
+                                            ) {
+                                                Text("Kaydır & İmleç İzni")
+                                            }
+                                        }
+                                    }
+                                    if (!hasUsagePerm) {
+                                        item {
+                                            OutlinedButton(
+                                                onClick = viewModel::openEdgeWheelUsageAccessSettings,
+                                                modifier = Modifier.testTag("edge_wheel_perm_usage")
+                                            ) {
+                                                Text("Uygulama Algılama")
+                                            }
+                                        }
+                                    }
+                                    if (!hasWriteSettings) {
+                                        item {
+                                            OutlinedButton(
+                                                onClick = viewModel::openEdgeWheelWriteSettings,
+                                                modifier = Modifier.testTag("edge_wheel_perm_brightness")
+                                            ) {
+                                                Text("Parlaklık İzni")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Dikey Başparmak Konumu",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "%${(state.preferences.edgeWheelVerticalPosition * 100f).toInt()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = state.preferences.edgeWheelVerticalPosition,
+                                    onValueChange = viewModel::setEdgeWheelVerticalPosition,
+                                    valueRange = 0.20f..0.86f,
+                                    modifier = Modifier.testTag("edge_wheel_position_slider")
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Dişli Hassasiyeti (İnce ↔ Hızlı)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = String.format(java.util.Locale.US, "%.2f×", state.preferences.edgeWheelSensitivity),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = state.preferences.edgeWheelSensitivity,
+                                    onValueChange = viewModel::setEdgeWheelSensitivity,
+                                    valueRange = 0.65f..1.50f,
+                                    modifier = Modifier.testTag("edge_wheel_sensitivity_slider")
+                                )
+                            }
+                        }
+                    }
+                }
                 item(key = "home_search_preferences_card") {
                     StudioCard(title = "Ana Ekran, Arama ve Kullanılabilirlik") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
