@@ -133,11 +133,11 @@ data class HomeWidgetEntry(
         fun createBuiltInWellbeing(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
             appWidgetId = BUILTIN_WELLBEING_WIDGET_ID - orderIndex,
             providerFlatName = BUILTIN_WELLBEING_PROVIDER,
-            label = "Day Heatmap",
-            heightDp = 122,
+            label = "Time Killed",
+            heightDp = 152,
             fullWidth = true,
             orderIndex = orderIndex,
-            frameStyle = WidgetFrameStyle.THIN,
+            frameStyle = WidgetFrameStyle.CARD,
             clockConfig = ClockWidgetConfig(),
             widthFraction = MAX_WIDTH_FRACTION
         )
@@ -355,8 +355,8 @@ class HomeWidgetController(private val context: Context) {
                 providerFlatName = HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER,
                 packageName = context.packageName,
                 appLabel = "Zar (Yerleşik)",
-                widgetLabel = "Digital Wellbeing Heatmap (24h)",
-                defaultHeightDp = 122,
+                widgetLabel = "Time Killed Heatmap (24h)",
+                defaultHeightDp = 152,
                 isResizable = true,
                 isBuiltIn = true
             )
