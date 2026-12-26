@@ -88,8 +88,42 @@ data class HomeWidgetEntry(
     val isBuiltInWellbeing: Boolean
         get() = providerFlatName == BUILTIN_WELLBEING_PROVIDER
 
+    val isBuiltInBraunFidgetMini: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_FIDGET_MINI_PROVIDER
+
+    val isBuiltInBraunDice: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_DICE_PROVIDER
+
+    val isBuiltInBraunTimer: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_TIMER_PROVIDER
+
+    val isBuiltInBraunSynthPop: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_SYNTH_POP_PROVIDER
+
+    val isBuiltInBraunSequencer: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_SEQUENCER_PROVIDER
+
+    val isBuiltInBraunAbacus: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_ABACUS_PROVIDER
+
+    val isBuiltInBraunLightsOut: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_LIGHTS_OUT_PROVIDER
+
+    val isBuiltInBraunOrrery: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_ORRERY_PROVIDER
+
+    val isBuiltInBraunLevel: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_LEVEL_PROVIDER
+
+    val isBuiltInBraunRotor: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_ROTOR_PROVIDER
+
     val isBuiltIn: Boolean
-        get() = isBuiltInClock || isBuiltInToggles || isBuiltInWellbeing
+        get() = isBuiltInClock || isBuiltInToggles || isBuiltInWellbeing ||
+            isBuiltInBraunFidgetMini || isBuiltInBraunDice || isBuiltInBraunTimer ||
+            isBuiltInBraunSynthPop || isBuiltInBraunSequencer || isBuiltInBraunAbacus ||
+            isBuiltInBraunLightsOut || isBuiltInBraunOrrery ||
+            isBuiltInBraunLevel || isBuiltInBraunRotor
 
     val clampedWidthFraction: Float
         get() = widthFraction.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
@@ -105,6 +139,26 @@ data class HomeWidgetEntry(
         const val BUILTIN_TOGGLES_WIDGET_ID = -2001
         const val BUILTIN_WELLBEING_PROVIDER = "zar://builtin/wellbeing"
         const val BUILTIN_WELLBEING_WIDGET_ID = -3001
+        const val BUILTIN_BRAUN_FIDGET_MINI_PROVIDER = "zar://builtin/braun_fidget_mini"
+        const val BUILTIN_BRAUN_FIDGET_MINI_ID = -4001
+        const val BUILTIN_BRAUN_DICE_PROVIDER = "zar://builtin/braun_dice"
+        const val BUILTIN_BRAUN_DICE_ID = -5001
+        const val BUILTIN_BRAUN_TIMER_PROVIDER = "zar://builtin/braun_timer"
+        const val BUILTIN_BRAUN_TIMER_ID = -6001
+        const val BUILTIN_BRAUN_SYNTH_POP_PROVIDER = "zar://builtin/braun_synth_pop"
+        const val BUILTIN_BRAUN_SYNTH_POP_ID = -7001
+        const val BUILTIN_BRAUN_SEQUENCER_PROVIDER = "zar://builtin/braun_sequencer"
+        const val BUILTIN_BRAUN_SEQUENCER_ID = -8001
+        const val BUILTIN_BRAUN_ABACUS_PROVIDER = "zar://builtin/braun_abacus"
+        const val BUILTIN_BRAUN_ABACUS_ID = -9001
+        const val BUILTIN_BRAUN_LIGHTS_OUT_PROVIDER = "zar://builtin/braun_lights_out"
+        const val BUILTIN_BRAUN_LIGHTS_OUT_ID = -10001
+        const val BUILTIN_BRAUN_ORRERY_PROVIDER = "zar://builtin/braun_orrery"
+        const val BUILTIN_BRAUN_ORRERY_ID = -11001
+        const val BUILTIN_BRAUN_LEVEL_PROVIDER = "zar://builtin/braun_level"
+        const val BUILTIN_BRAUN_LEVEL_ID = -12001
+        const val BUILTIN_BRAUN_ROTOR_PROVIDER = "zar://builtin/braun_rotor"
+        const val BUILTIN_BRAUN_ROTOR_ID = -13001
 
         fun createBuiltInClock(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
             appWidgetId = BUILTIN_CLOCK_WIDGET_ID - orderIndex,
@@ -138,6 +192,126 @@ data class HomeWidgetEntry(
             fullWidth = true,
             orderIndex = orderIndex,
             frameStyle = WidgetFrameStyle.CARD,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunFidgetMini(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_FIDGET_MINI_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_FIDGET_MINI_PROVIDER,
+            label = "Braun Mini Fidget",
+            heightDp = 114,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunDice(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_DICE_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_DICE_PROVIDER,
+            label = "Braun Zar & Karar",
+            heightDp = 118,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunTimer(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_TIMER_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_TIMER_PROVIDER,
+            label = "Braun AB1 Pomodoro & Nefes",
+            heightDp = 148,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunSynthPop(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_SYNTH_POP_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_SYNTH_POP_PROVIDER,
+            label = "Braun Synth & Pop-It",
+            heightDp = 144,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunSequencer(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_SEQUENCER_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_SEQUENCER_PROVIDER,
+            label = "Braun 4×4 Ritim Sequencer",
+            heightDp = 166,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunAbacus(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_ABACUS_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_ABACUS_PROVIDER,
+            label = "Braun Abaküs & Sıralama",
+            heightDp = 152,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunLightsOut(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_LIGHTS_OUT_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_LIGHTS_OUT_PROVIDER,
+            label = "Braun 4×4 Işık Mantığı",
+            heightDp = 172,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunOrrery(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_ORRERY_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_ORRERY_PROVIDER,
+            label = "Braun Harmonik Yörünge",
+            heightDp = 156,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunLevel(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_LEVEL_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_LEVEL_PROVIDER,
+            label = "Braun Su Terazisi",
+            heightDp = 148,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunRotor(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_ROTOR_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_ROTOR_PROVIDER,
+            label = "Braun Otomatik Rotor",
+            heightDp = 152,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
             clockConfig = ClockWidgetConfig(),
             widthFraction = MAX_WIDTH_FRACTION
         )
@@ -359,6 +533,96 @@ class HomeWidgetController(private val context: Context) {
                 defaultHeightDp = 168,
                 isResizable = true,
                 isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_FIDGET_MINI_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Fun",
+                widgetLabel = "Braun Mini Fidget (Volan, 3 Şalter & 3B M-01)",
+                defaultHeightDp = 114,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_DICE_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Fun",
+                widgetLabel = "Braun Çift Zar & Karar Çarkı (Evet / Hayır)",
+                defaultHeightDp = 118,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_TIMER_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Fun",
+                widgetLabel = "Braun AB1 Pomodoro & 4-4-4-4 Nefes Sayacı",
+                defaultHeightDp = 148,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_SYNTH_POP_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Fun",
+                widgetLabel = "Braun Mini Synth (7 Nota) & Sonsuz Pop-It",
+                defaultHeightDp = 144,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_SEQUENCER_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Hiper",
+                widgetLabel = "Braun 4×4 Ritim Sequencer (Canlı Döngü)",
+                defaultHeightDp = 166,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_ABACUS_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Hiper",
+                widgetLabel = "Braun Abaküs & Simetri Boncukları (20 Boncuk)",
+                defaultHeightDp = 152,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_LIGHTS_OUT_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Zeka",
+                widgetLabel = "Braun 4×4 Işıklar Sönsün (İpuçlu Mantık)",
+                defaultHeightDp = 172,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_ORRERY_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Zeka",
+                widgetLabel = "Braun Harmonik Yörünge & Gezegen Akoru",
+                defaultHeightDp = 156,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_LEVEL_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Sensör",
+                widgetLabel = "Braun Su Terazisi (Canlı İvmeölçer & Sıfırlama)",
+                defaultHeightDp = 148,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_ROTOR_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Sensör",
+                widgetLabel = "Braun Otomatik Rotor (Jiroskop Bilek Kurmalı)",
+                defaultHeightDp = 152,
+                isResizable = true,
+                isBuiltIn = true
             )
         )
         val manager = appWidgetManager ?: return builtIn
@@ -401,6 +665,36 @@ class HomeWidgetController(private val context: Context) {
         }
         if (providerFlatName == HomeWidgetEntry.BUILTIN_WELLBEING_PROVIDER) {
             return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInWellbeing(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_FIDGET_MINI_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunFidgetMini(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_DICE_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunDice(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_TIMER_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunTimer(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_SYNTH_POP_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunSynthPop(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_SEQUENCER_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunSequencer(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_ABACUS_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunAbacus(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_LIGHTS_OUT_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunLightsOut(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_ORRERY_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunOrrery(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_LEVEL_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunLevel(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_ROTOR_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunRotor(nextOrderIndex))
         }
 
         val manager = appWidgetManager ?: return WidgetBindOutcome.Failed("Widget yöneticisi kullanılamıyor")

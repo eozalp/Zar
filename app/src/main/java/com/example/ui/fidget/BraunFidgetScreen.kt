@@ -106,6 +106,18 @@ private enum class TouchCaptureMode {
     GEAR_PRIMARY,
     RATCHET_DIAL,
     PENDULUM,
+    POP_IT,
+    SYNTH_KEYS,
+    SAFE_DIAL,
+    MAGNET_FIELD,
+    SEQ_PAINT,
+    WAVE_TUNE,
+    LIFE_PAINT,
+    ABACUS_DRAG,
+    CRADLE_DRAG,
+    ROTOR_SPIN,
+    MAZE_NUDGE,
+    MERCURY_SWIRL,
     EDGE_BACK_SWIPE
 }
 
@@ -131,10 +143,13 @@ fun BraunFidgetScreen(
     val isDark = visualStyle.isDark
     val signalOrange = braunSignalOrange()
 
-    // Instant on-deck physical mute/lock switches
+    // Instant on-deck physical mute/lock/bank/finish switches
     var soundOn by remember(initialSoundEnabled) { mutableStateOf(initialSoundEnabled) }
     var hapticsOn by remember(initialHapticEnabled) { mutableStateOf(initialHapticEnabled) }
     var isFaceLocked by remember { mutableStateOf(false) }
+    var activeBankUi by remember { mutableStateOf(MonolithBank.BANK_A) }
+    var activeFinish by remember { mutableStateOf(MonolithFinish.AUTO) }
+    var gyroWeightUi by remember { mutableStateOf(true) }
 
     val zarHaptics = rememberZarHaptics(enabled = hapticsOn, soundEnabledOverride = soundOn)
     val latestHaptics by rememberUpdatedState(zarHaptics)
@@ -146,6 +161,9 @@ fun BraunFidgetScreen(
         if (isFaceLocked) {
             engine.targetSnapFace = engine.findDominantFace()
         }
+    }
+    LaunchedEffect(gyroWeightUi) {
+        engine.gyroWeightEnabled = gyroWeightUi
     }
 
     // Draw-phase frame invalidation trigger (read ONLY inside Canvas DrawScope -> 0 outer recompositions!)
@@ -159,9 +177,14 @@ fun BraunFidgetScreen(
     var clickCountUi by remember { mutableIntStateOf(0) }
     var activeSwitchesUi by remember { mutableIntStateOf(2) }
     var breathDriveUi by remember { mutableStateOf(false) }
+    var flowPctUi by remember { mutableIntStateOf(0) }
+    var overdriveCountUi by remember { mutableIntStateOf(0) }
+    var tiltDegUi by remember { mutableIntStateOf(0) }
+    var headingDegUi by remember { mutableIntStateOf(0) }
+    var fluxUtUi by remember { mutableIntStateOf(45) }
 
-    val palette = remember(isDark, signalOrange) {
-        BraunMonolithPalette.forTheme(isDark, signalOrange)
+    val palette = remember(isDark, signalOrange, activeFinish) {
+        BraunMonolithPalette.forTheme(isDark, signalOrange, activeFinish)
     }
 
     val dispatchEvents: (List<FidgetEvent>) -> Unit = remember {
@@ -177,35 +200,101 @@ fun BraunFidgetScreen(
                     is FidgetEvent.RatchetClunk -> h.ratchetClunk(ev.pitch)
                     FidgetEvent.SpringBoing -> h.springBoing()
                     is FidgetEvent.FaceCrossed -> h.ratchetClunk(0.95f)
+                    is FidgetEvent.BubblePop -> h.bubblePop(ev.pitch)
+                    is FidgetEvent.DiceClack -> h.diceClack(ev.pitch)
+                    is FidgetEvent.SynthNote -> h.synthNote(ev.noteIndex)
+                    FidgetEvent.OverdriveChime -> h.overdriveChime()
                 }
             }
         }
     }
 
-    // Lifecycle-safe Accelerometer Listener with DisplayManager rotation remapping
+    // Lifecycle-safe Multi-Sensor Fusion Listener (Gyroscope + Accelerometer + Magnetometer + Light)
+    // All 4 are standard zero-permission Android hardware sensors remapped via DisplayManager rotation.
     DisposableEffect(context, lifecycleOwner) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val displayManager = context.getSystemService(DisplayManager::class.java)
         val accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        val magSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        val lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+
+        var lastShakeMs = 0L
+        fun remapXY(rawX: Float, rawY: Float): Pair<Float, Float> {
+            val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                ?: Surface.ROTATION_0
+            return when (rotation) {
+                Surface.ROTATION_90 -> -rawY to rawX
+                Surface.ROTATION_180 -> -rawX to -rawY
+                Surface.ROTATION_270 -> rawY to -rawX
+                else -> rawX to rawY
+            }
+        }
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val rawX = event.values.getOrElse(0) { 0f }
-                val rawY = event.values.getOrElse(1) { 0f }
-                val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
-                    ?: Surface.ROTATION_0
-                val (screenAx, screenAy) = when (rotation) {
-                    Surface.ROTATION_90 -> -rawY to rawX
-                    Surface.ROTATION_180 -> -rawX to -rawY
-                    Surface.ROTATION_270 -> rawY to -rawX
-                    else -> rawX to rawY
-                }
-                // Tilt right -> positive X; tilt forward -> positive Y
-                val normX = (-screenAx / 6.2f).coerceIn(-1f, 1f)
-                val normY = ((screenAy - 4.2f) / 6.2f).coerceIn(-1f, 1f)
-                engine.updateSensorTilt(normX, normY)
-                if (engine.activeFace == MonolithFace.BULUB || abs(normX) > 0.08f || abs(normY) > 0.08f) {
-                    frameCounter += 1L
+                when (event.sensor.type) {
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        val rawX = event.values.getOrElse(0) { 0f }
+                        val rawY = event.values.getOrElse(1) { 0f }
+                        val rawZ = event.values.getOrElse(2) { 9.81f }
+                        val (screenAx, screenAy) = remapXY(rawX, rawY)
+                        engine.sensor.onAccelerometer(screenAx, screenAy, rawZ)
+
+                        // Tilt right -> positive X; tilt forward -> positive Y
+                        val normX = (-screenAx / 6.2f).coerceIn(-1f, 1f)
+                        val normY = ((screenAy - 4.2f) / 6.2f).coerceIn(-1f, 1f)
+                        engine.updateSensorTilt(normX, normY)
+
+                        // Shake-to-roll Braun Dice on Face 07!
+                        val accelMag = kotlin.math.sqrt(rawX * rawX + rawY * rawY + rawZ * rawZ)
+                        val nowMs = System.currentTimeMillis()
+                        if (accelMag > 17.5f &&
+                            nowMs - lastShakeMs > 550L &&
+                            engine.activeBank == MonolithBank.BANK_B &&
+                            engine.activeFace == MonolithFace.VOLAN
+                        ) {
+                            lastShakeMs = nowMs
+                            val ev = ArrayList<FidgetEvent>(2)
+                            engine.bankB.rollDice(ev)
+                            dispatchEvents(ev)
+                            wakeToken += 1
+                            frameCounter += 1L
+                        } else if (engine.activeBank == MonolithBank.BANK_E ||
+                            engine.activeFace == MonolithFace.BULUB ||
+                            (engine.activeBank != MonolithBank.BANK_A && engine.activeFace == MonolithFace.SARKAC) ||
+                            engine.sensor.linearJoltMag > 2.2f ||
+                            abs(normX) > 0.08f || abs(normY) > 0.08f
+                        ) {
+                            if (engine.sensor.linearJoltMag > 2.2f) wakeToken += 1
+                            frameCounter += 1L
+                        }
+                    }
+                    Sensor.TYPE_GYROSCOPE -> {
+                        val rawGx = event.values.getOrElse(0) { 0f }
+                        val rawGy = event.values.getOrElse(1) { 0f }
+                        val rawGz = event.values.getOrElse(2) { 0f }
+                        val (screenGx, screenGy) = remapXY(rawGx, rawGy)
+                        engine.sensor.onGyroscope(screenGx, screenGy, rawGz)
+                        if (engine.gyroWeightEnabled && (abs(screenGx) + abs(screenGy) + abs(rawGz)) > 0.16f) {
+                            wakeToken += 1
+                            frameCounter += 1L
+                        }
+                    }
+                    Sensor.TYPE_MAGNETIC_FIELD -> {
+                        val rawMx = event.values.getOrElse(0) { 0f }
+                        val rawMy = event.values.getOrElse(1) { 0f }
+                        val rawMz = event.values.getOrElse(2) { 0f }
+                        val (screenMx, screenMy) = remapXY(rawMx, rawMy)
+                        engine.sensor.onMagnetometer(screenMx, screenMy, rawMz)
+                        if (engine.activeBank == MonolithBank.BANK_E && engine.activeFace == MonolithFace.CARK) {
+                            frameCounter += 1L
+                        }
+                    }
+                    Sensor.TYPE_LIGHT -> {
+                        val lux = event.values.getOrElse(0) { 220f }
+                        engine.sensor.onLight(lux)
+                    }
                 }
             }
 
@@ -215,6 +304,15 @@ fun BraunFidgetScreen(
         fun register() {
             if (accelSensor != null) {
                 sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            if (gyroSensor != null) {
+                sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            if (magSensor != null) {
+                sensorManager.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_UI)
+            }
+            if (lightSensor != null) {
+                sensorManager.registerListener(listener, lightSensor, SensorManager.SENSOR_DELAY_UI)
             }
         }
 
@@ -264,13 +362,21 @@ fun BraunFidgetScreen(
                 val curSw = engine.activeSwitchCount
                 if (activeSwitchesUi != curSw) activeSwitchesUi = curSw
                 if (breathDriveUi != engine.escapementDriveOn) breathDriveUi = engine.escapementDriveOn
+                val curFlow = (engine.bankB.flowEnergy * 100f).roundToInt()
+                if (flowPctUi != curFlow) flowPctUi = curFlow
+                if (overdriveCountUi != engine.bankB.overdriveCount) overdriveCountUi = engine.bankB.overdriveCount
+                val curTilt = engine.bankE.levelTiltDeg.roundToInt()
+                if (tiltDegUi != curTilt) tiltDegUi = curTilt
+                if (headingDegUi != engine.bankE.compassHeadingDeg) headingDegUi = engine.bankE.compassHeadingDeg
+                val curFlux = engine.bankE.compassFluxUt.roundToInt()
+                if (fluxUtUi != curFlux) fluxUtUi = curFlux
 
                 active
             }
             if (!moving) {
                 lastNanos = 0L
                 val snapWake = wakeToken
-                while (snapWake == wakeToken && !engine.isOrbitDragging && !engine.escapementDriveOn) {
+                while (snapWake == wakeToken && !engine.isOrbitDragging && !engine.escapementDriveOn && engine.activeBank != MonolithBank.BANK_E) {
                     delay(48L)
                 }
             }
@@ -306,14 +412,31 @@ fun BraunFidgetScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. TOP BRAUN INSTRUMENT TELEMETRY HEADER
+            // 1. TOP BRAUN INSTRUMENT TELEMETRY HEADER + LIVE FLOW VU METER
             BraunFidgetHeader(
+                activeBank = activeBankUi,
                 activeFace = activeFaceUi,
+                activeFinish = activeFinish,
+                gyroWeightOn = gyroWeightUi,
                 rpm = rpmUi,
                 tensionPct = tensionPctUi,
                 clicks = clickCountUi,
+                tiltDeg = tiltDegUi,
+                headingDeg = headingDegUi,
+                fluxUt = fluxUtUi,
+                flowPct = flowPctUi,
+                overdriveCount = overdriveCountUi,
                 signalOrange = signalOrange,
                 isDark = isDark,
+                onToggleGyroWeight = {
+                    gyroWeightUi = !gyroWeightUi
+                    if (gyroWeightUi) zarHaptics.switchOn() else zarHaptics.switchOff()
+                    wakeToken += 1
+                },
+                onCycleFinish = {
+                    activeFinish = activeFinish.next()
+                    zarHaptics.ratchetClunk(1.08f)
+                },
                 onBack = onClose
             )
 
@@ -385,6 +508,27 @@ fun BraunFidgetScreen(
                                         TouchCaptureMode.PENDULUM -> {
                                             val ang = atan2(u, (v + 0.56f).coerceAtLeast(0.08f))
                                             engine.dragPendulumTo(ang)
+                                        }
+                                        TouchCaptureMode.SAFE_DIAL -> {
+                                            lastAngle = atan2(v - 0.06f, u)
+                                            engine.bankB.safeVel = 0f
+                                        }
+                                        TouchCaptureMode.MAGNET_FIELD -> {
+                                            engine.bankB.updateMagnetPointer(u, v, gestureEvents)
+                                        }
+                                        TouchCaptureMode.WAVE_TUNE -> {
+                                            engine.bankC.tuneWaveFromUV(u, v, engine.bankB, gestureEvents)
+                                        }
+                                        TouchCaptureMode.ABACUS_DRAG -> {
+                                            val row = (((v + 0.68f) / 1.20f) * 5f).toInt().coerceIn(0, 4)
+                                            engine.bankC.dragAbacusBead(row, u, engine.bankB, gestureEvents)
+                                        }
+                                        TouchCaptureMode.CRADLE_DRAG -> {
+                                            engine.bankD.dragCradle(u)
+                                        }
+                                        TouchCaptureMode.ROTOR_SPIN -> {
+                                            lastAngle = atan2(v + 0.05f, u)
+                                            engine.bankE.rotorVel = 0f
                                         }
                                         TouchCaptureMode.NONE -> {
                                             mode = TouchCaptureMode.ORBIT_3D
@@ -499,6 +643,108 @@ fun BraunFidgetScreen(
                                                 engine.triggerEjectReset(gestureEvents)
                                             }
                                         }
+                                        TouchCaptureMode.POP_IT -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val bIdx = hitPopItBubble(curUv.first, curUv.second)
+                                                if (bIdx != -1 && !engine.bankB.popped[bIdx]) {
+                                                    engine.bankB.popBubble(bIdx, gestureEvents)
+                                                }
+                                            }
+                                        }
+                                        TouchCaptureMode.SYNTH_KEYS -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null && curUv.second in -0.22f..0.78f) {
+                                                val kIdx = (((curUv.first + 0.72f) / 1.44f) * 7f).toInt().coerceIn(0, 6)
+                                                if (kIdx != engine.bankB.lastPlayedNote) {
+                                                    engine.bankB.releaseSynthKeys()
+                                                    engine.bankB.pressSynthKey(kIdx, gestureEvents)
+                                                }
+                                            }
+                                        }
+                                        TouchCaptureMode.SAFE_DIAL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second - 0.06f, curUv.first)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                angularVel = angularVel * 0.45f + (delta / dtSec) * 0.55f
+                                                engine.bankB.spinSafeBy(delta, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.MAGNET_FIELD -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                engine.bankB.updateMagnetPointer(curUv.first, curUv.second, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.SEQ_PAINT -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null && curUv.second in -0.58f..0.42f && abs(curUv.first) <= 0.74f) {
+                                                val col = (((curUv.first + 0.72f) / 1.44f) * 4f).toInt().coerceIn(0, 3)
+                                                val row = (((curUv.second + 0.58f) / 1.00f) * 4f).toInt().coerceIn(0, 3)
+                                                engine.bankC.setSeqPadOn(row, col, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.WAVE_TUNE -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                engine.bankC.tuneWaveFromUV(curUv.first, curUv.second, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.LIFE_PAINT -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null && curUv.second in -0.70f..0.44f && abs(curUv.first) <= 0.70f) {
+                                                val col = (((curUv.first + 0.66f) / 1.32f) * 8f).toInt().coerceIn(0, 7)
+                                                val row = (((curUv.second + 0.68f) / 1.08f) * 8f).toInt().coerceIn(0, 7)
+                                                engine.bankC.toggleLifeCell(row, col, forceAlive = true, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.ABACUS_DRAG -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val row = (((curUv.second + 0.68f) / 1.20f) * 5f).toInt().coerceIn(0, 4)
+                                                engine.bankC.dragAbacusBead(row, curUv.first, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.CRADLE_DRAG -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                engine.bankD.dragCradle(curUv.first)
+                                            }
+                                        }
+                                        TouchCaptureMode.ROTOR_SPIN -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second + 0.05f, curUv.first)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                angularVel = angularVel * 0.45f + (delta / dtSec) * 0.55f
+                                                engine.bankE.spinRotorBy(delta, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.MAZE_NUDGE -> {
+                                            if (hypot(dx, dy) > 1.5f) {
+                                                val vx = (dx / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.014f)
+                                                val vy = (dy / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.014f)
+                                                engine.bankE.nudgeMazeBall(vx * 0.10f, vy * 0.10f)
+                                            }
+                                        }
+                                        TouchCaptureMode.MERCURY_SWIRL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null && hypot(dx, dy) > 1.2f) {
+                                                val vx = (dx / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.012f)
+                                                val vy = (dy / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.012f)
+                                                engine.bankE.swirlMercuryAt(
+                                                    curUv.first,
+                                                    curUv.second,
+                                                    vx * 0.16f,
+                                                    vy * 0.16f,
+                                                    engine.bankB,
+                                                    gestureEvents
+                                                )
+                                            }
+                                        }
                                         else -> Unit
                                     }
 
@@ -531,6 +777,24 @@ fun BraunFidgetScreen(
                                     }
                                     TouchCaptureMode.PENDULUM -> {
                                         engine.releasePendulum(gestureEvents)
+                                    }
+                                    TouchCaptureMode.SYNTH_KEYS -> {
+                                        engine.bankB.releaseSynthKeys()
+                                    }
+                                    TouchCaptureMode.SAFE_DIAL -> {
+                                        engine.bankB.releaseSafeFling(angularVel)
+                                    }
+                                    TouchCaptureMode.MAGNET_FIELD -> {
+                                        engine.bankB.releaseMagnetPointer()
+                                    }
+                                    TouchCaptureMode.ABACUS_DRAG -> {
+                                        engine.bankC.releaseAbacusDrag()
+                                    }
+                                    TouchCaptureMode.CRADLE_DRAG -> {
+                                        engine.bankD.releaseCradle(engine.bankB, gestureEvents)
+                                    }
+                                    TouchCaptureMode.ROTOR_SPIN -> {
+                                        engine.bankE.releaseRotorFling(angularVel)
                                     }
                                     else -> Unit
                                 }
@@ -573,13 +837,11 @@ fun BraunFidgetScreen(
                 }
 
                 // Subtle bottom-of-stage active face hint pill (non-blocking)
-                val hintText = when (activeFaceUi) {
-                    MonolithFace.VOLAN -> "Volanı parmağınla fırlat • Yay tansiyonu kur"
-                    MonolithFace.SALTER -> "4 şalteri çıtlat • İkiz sürgüleri kaydır"
-                    MonolithFace.KLIK -> "ET66 tuşlarına bas • Alttan sıfırla"
-                    MonolithFace.BULUB -> "Telefonu eğ veya çelik bilyeleri fırlat"
-                    MonolithFace.CARK -> "İkiz çarkı çevir • 6-duraklı mandalı tıkla"
-                    MonolithFace.SARKAC -> if (breathDriveUi) "4-4-4-4 ritmik nefes eşapmanı aktif" else "Sarkacı çekip bırak • Nefes modunu aç"
+                val faceDescriptor = activeFaceUi.descriptorFor(activeBankUi)
+                val hintText = if (activeBankUi == MonolithBank.BANK_A && activeFaceUi == MonolithFace.SARKAC && breathDriveUi) {
+                    "4-4-4-4 ritmik nefes eşapmanı aktif"
+                } else {
+                    faceDescriptor.hint
                 }
                 Text(
                     text = hintText,
@@ -598,6 +860,7 @@ fun BraunFidgetScreen(
 
             // 3. LOWER INTEGRATED SINGLE-HAND BRAUN CONTROL DECK (Thumb Zone)
             BraunControlDeck(
+                activeBank = activeBankUi,
                 activeFace = activeFaceUi,
                 soundOn = soundOn,
                 hapticsOn = hapticsOn,
@@ -605,6 +868,14 @@ fun BraunFidgetScreen(
                 activeSwitches = activeSwitchesUi,
                 signalOrange = signalOrange,
                 isDark = isDark,
+                onSwitchBank = { bank ->
+                    val ev = ArrayList<FidgetEvent>(3)
+                    engine.switchBank(bank, ev)
+                    dispatchEvents(ev)
+                    activeBankUi = bank
+                    wakeToken += 1
+                    frameCounter += 1L
+                },
                 onSelectFace = { face ->
                     val ev = ArrayList<FidgetEvent>(2)
                     engine.snapToFace(face, ev)
@@ -653,6 +924,18 @@ fun BraunFidgetScreen(
     }
 }
 
+private fun hitPopItBubble(u: Float, v: Float): Int {
+    val coords = floatArrayOf(-0.46f, 0f, 0.46f)
+    for (row in 0 until 3) {
+        for (col in 0 until 3) {
+            if (hypot(u - coords[col], v - coords[row]) <= 0.22f) {
+                return row * 3 + col
+            }
+        }
+    }
+    return -1
+}
+
 private fun routeFaceTouchDown(
     engine: MonolithPhysicsEngine,
     face: MonolithFace,
@@ -660,6 +943,318 @@ private fun routeFaceTouchDown(
     v: Float,
     events: MutableList<FidgetEvent>
 ): TouchCaptureMode {
+    if (engine.activeBank == MonolithBank.BANK_B) {
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                if (abs(u) <= 0.78f && abs(v) <= 0.80f) {
+                    b.rollDice(events)
+                    TouchCaptureMode.PLUNGER
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.SALTER -> {
+                if (v in 0.32f..0.82f && abs(u) <= 0.76f) {
+                    val keyIdx = (((u + 0.74f) / 1.48f) * 4f).toInt().coerceIn(0, 3)
+                    val modes = intArrayOf(-1, 0, 1, 2)
+                    b.setTapeMode(modes[keyIdx], events)
+                    TouchCaptureMode.PLUNGER
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.KLIK -> {
+                val bIdx = hitPopItBubble(u, v)
+                if (bIdx != -1) {
+                    b.popBubble(bIdx, events)
+                    TouchCaptureMode.POP_IT
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.BULUB -> {
+                if (v in -0.22f..0.78f && abs(u) <= 0.74f) {
+                    val kIdx = (((u + 0.72f) / 1.44f) * 7f).toInt().coerceIn(0, 6)
+                    b.pressSynthKey(kIdx, events)
+                    TouchCaptureMode.SYNTH_KEYS
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.CARK -> {
+                val r = hypot(u, v - 0.06f)
+                when {
+                    r <= 0.22f -> {
+                        b.tryLockSafeCenter(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    r <= 0.72f -> TouchCaptureMode.SAFE_DIAL
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SARKAC -> {
+                if (abs(u) <= 0.78f && abs(v) <= 0.78f) TouchCaptureMode.MAGNET_FIELD else TouchCaptureMode.NONE
+            }
+        }
+    }
+    if (engine.activeBank == MonolithBank.BANK_C) {
+        val c = engine.bankC
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                when {
+                    v in -0.58f..0.42f && abs(u) <= 0.74f -> {
+                        val col = (((u + 0.72f) / 1.44f) * 4f).toInt().coerceIn(0, 3)
+                        val row = (((v + 0.58f) / 1.00f) * 4f).toInt().coerceIn(0, 3)
+                        c.toggleSeqPad(row, col, b, events)
+                        TouchCaptureMode.SEQ_PAINT
+                    }
+                    v in 0.48f..0.82f && abs(u) <= 0.74f -> {
+                        when {
+                            u < -0.24f -> c.toggleSeqPlay(events)
+                            u <= 0.24f -> c.cycleSeqBpm(events)
+                            else -> c.randomizeSeqPattern(b, events)
+                        }
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SALTER -> {
+                when {
+                    v in -0.74f..0.46f && abs(u) <= 0.76f -> TouchCaptureMode.WAVE_TUNE
+                    v in 0.50f..0.82f && u in 0.28f..0.76f -> {
+                        c.toggleWaveAutoSweep(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.KLIK -> {
+                when {
+                    v in -0.72f..0.52f && abs(u) <= 0.72f -> {
+                        val col = (((u + 0.66f) / 1.32f) * 3f).toInt().coerceIn(0, 2)
+                        val row = (((v + 0.68f) / 1.16f) * 3f).toInt().coerceIn(0, 2)
+                        c.tapPuzzleCell(row, col, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.56f..0.84f && u in 0.20f..0.74f -> {
+                        c.scramblePuzzle(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.BULUB -> {
+                val r = hypot(u, v)
+                when {
+                    r <= 0.26f -> {
+                        c.startSimonGame(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    abs(u) <= 0.72f && abs(v) <= 0.72f -> {
+                        val pad = (if (v >= 0f) 2 else 0) + (if (u >= 0f) 1 else 0)
+                        c.pressSimonPad(pad, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.CARK -> {
+                when {
+                    v in -0.70f..0.44f && abs(u) <= 0.72f -> {
+                        val col = (((u + 0.66f) / 1.32f) * 8f).toInt().coerceIn(0, 7)
+                        val row = (((v + 0.68f) / 1.08f) * 8f).toInt().coerceIn(0, 7)
+                        c.toggleLifeCell(row, col, forceAlive = false, b, events)
+                        TouchCaptureMode.LIFE_PAINT
+                    }
+                    v in 0.52f..0.82f && abs(u) <= 0.74f -> {
+                        when {
+                            u < -0.24f -> c.toggleLifeRunning(events)
+                            u <= 0.24f -> c.cycleLifePreset(b, events)
+                            else -> c.clearLife(events)
+                        }
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SARKAC -> {
+                when {
+                    v in -0.70f..0.54f && abs(u) <= 0.74f -> TouchCaptureMode.ABACUS_DRAG
+                    v in 0.58f..0.82f && abs(u) <= 0.74f -> {
+                        val pat = when {
+                            u < -0.24f -> 0
+                            u <= 0.24f -> 1
+                            else -> 2
+                        }
+                        c.alignAbacusPattern(pat, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+        }
+    }
+    if (engine.activeBank == MonolithBank.BANK_D) {
+        val d = engine.bankD
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                when {
+                    v in -0.72f..0.48f && abs(u) <= 0.74f -> {
+                        val col = (((u + 0.68f) / 1.36f) * 4f).toInt().coerceIn(0, 3)
+                        val row = (((v + 0.70f) / 1.18f) * 4f).toInt().coerceIn(0, 3)
+                        d.toggleLightCell(row, col, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.54f..0.82f && u in -0.08f..0.34f -> {
+                        d.requestLightHint(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.54f..0.82f && u in 0.36f..0.76f -> {
+                        d.newLightsPuzzle(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SALTER -> {
+                when {
+                    v in -0.74f..0.48f && abs(u) <= 0.76f -> {
+                        val peg = when {
+                            u < -0.23f -> 0
+                            u <= 0.23f -> 1
+                            else -> 2
+                        }
+                        d.tapHanoiPeg(peg, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.54f..0.82f && u in 0.22f..0.76f -> {
+                        d.resetHanoi(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.KLIK -> {
+                when {
+                    v in -0.68f..0.48f && abs(u) <= 0.76f -> TouchCaptureMode.CRADLE_DRAG
+                    v in 0.54f..0.82f && abs(u) <= 0.74f -> {
+                        val balls = when {
+                            u < -0.24f -> 1
+                            u <= 0.24f -> 2
+                            else -> 3
+                        }
+                        d.launchCradle(balls, -1, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.BULUB -> {
+                when {
+                    v in 0.36f..0.82f && u in -0.74f..0.30f -> {
+                        val slot = (((u + 0.68f) / 0.96f) * 4f).toInt().coerceIn(0, 3)
+                        d.cycleMasterPin(slot, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.36f..0.82f && u in 0.32f..0.76f -> {
+                        d.submitMasterGuess(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.CARK -> {
+                when {
+                    v in -0.72f..0.52f && abs(u) <= 0.74f -> {
+                        val col = (((u + 0.66f) / 1.32f) * 3f).toInt().coerceIn(0, 2)
+                        val row = (((v + 0.70f) / 1.18f) * 3f).toInt().coerceIn(0, 2)
+                        d.rotatePipeTile(row, col, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.56f..0.82f && u in 0.20f..0.76f -> {
+                        d.newPipePuzzle(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SARKAC -> {
+                when {
+                    v in 0.60f..0.84f && abs(u) <= 0.74f -> {
+                        when {
+                            u < -0.24f -> d.cycleOrrerySpeed(events)
+                            u <= 0.24f -> d.alignOrrerySyzygy(b, events)
+                            else -> d.toggleOrreryChime(events)
+                        }
+                        TouchCaptureMode.PLUNGER
+                    }
+                    hypot(u, v + 0.10f) <= 0.72f -> {
+                        d.alignOrrerySyzygy(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+        }
+    }
+    if (engine.activeBank == MonolithBank.BANK_E) {
+        val e = engine.bankE
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                when {
+                    v in 0.62f..0.86f && u >= 0.04f -> {
+                        val hasTare = abs(e.levelTareX) > 0.05f || abs(e.levelTareY) > 0.05f
+                        if (hasTare) e.resetSpiritLevelTare(events) else e.tareSpiritLevel(engine.sensor, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    hypot(u, v + 0.06f) <= 0.68f -> {
+                        e.tareSpiritLevel(engine.sensor, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SALTER -> {
+                when {
+                    v in 0.64f..0.86f && u >= 0.26f -> {
+                        e.releaseWatchMainspring(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    hypot(u, v + 0.05f) <= 0.72f -> TouchCaptureMode.ROTOR_SPIN
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.KLIK -> {
+                when {
+                    v in 0.58f..0.84f && u >= 0.24f -> {
+                        e.nextMazeLayout(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in -0.72f..0.50f && abs(u) <= 0.74f -> TouchCaptureMode.MAZE_NUDGE
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.BULUB -> {
+                if (hypot(u, v) <= 0.76f) TouchCaptureMode.MERCURY_SWIRL else TouchCaptureMode.NONE
+            }
+            MonolithFace.CARK -> {
+                if (abs(u) <= 0.74f && abs(v) <= 0.80f) {
+                    e.toggleCompassBearingLock(events)
+                    TouchCaptureMode.PLUNGER
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.SARKAC -> {
+                when {
+                    v in 0.58f..0.84f && u >= 0.10f -> {
+                        e.cycleSeismicGain(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in -0.72f..0.50f && abs(u) <= 0.74f -> {
+                        e.injectSeismicTapImpulse(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+        }
+    }
     return when (face) {
         MonolithFace.VOLAN -> {
             if (hypot(u, v) <= 0.74f) TouchCaptureMode.FLYWHEEL else TouchCaptureMode.NONE
@@ -739,16 +1334,27 @@ private fun routeFaceTouchDown(
 
 @Composable
 private fun BraunFidgetHeader(
+    activeBank: MonolithBank,
     activeFace: MonolithFace,
+    activeFinish: MonolithFinish,
+    gyroWeightOn: Boolean,
     rpm: Int,
     tensionPct: Int,
     clicks: Int,
+    tiltDeg: Int,
+    headingDeg: Int,
+    fluxUt: Int,
+    flowPct: Int,
+    overdriveCount: Int,
     signalOrange: Color,
     isDark: Boolean,
+    onToggleGyroWeight: () -> Unit,
+    onCycleFinish: () -> Unit,
     onBack: () -> Unit
 ) {
     val cardColor = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.88f) else Color(0xFFFAF8F4).copy(alpha = 0.90f)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val descriptor = activeFace.descriptorFor(activeBank)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -756,61 +1362,180 @@ private fun BraunFidgetHeader(
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Back pill with >= 48dp accessible touch target
             Row(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .testTag("fidget_back_button")
-                    .semantics { contentDescription = "Ana ekrana dön" },
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
-                    tint = signalOrange,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column {
-                    Text(
-                        text = "ZAR · M-01",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
+                // Back pill with >= 48dp accessible touch target
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onBack)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("fidget_back_button")
+                        .semantics { contentDescription = "Ana ekrana dön" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        tint = signalOrange,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = "${activeFace.code} ${activeFace.label}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp
-                        ),
-                        color = signalOrange
-                    )
+                    Column {
+                        Text(
+                            text = "ZAR · ${activeBank.code}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${descriptor.code} ${descriptor.label}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp
+                            ),
+                            color = signalOrange
+                        )
+                    }
+                }
+
+                // Live JİRO switch + Material finish cycler chip + live telemetry readouts
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (gyroWeightOn) signalOrange.copy(alpha = if (isDark) 0.24f else 0.14f)
+                        else if (isDark) Color(0xFF282C34) else Color(0xFFE7E3DA),
+                        border = BorderStroke(0.75.dp, if (gyroWeightOn) signalOrange.copy(alpha = 0.6f) else borderColor),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleGyroWeight)
+                            .testTag("fidget_gyro_toggle")
+                            .semantics { contentDescription = if (gyroWeightOn) "Jiroskop ağırlık hissi açık" else "Jiroskop ağırlık hissi kapalı" }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (gyroWeightOn) Color(0xFF22C55E) else MaterialTheme.colorScheme.outlineVariant)
+                            )
+                            Text(
+                                text = "JİRO",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                ),
+                                color = if (gyroWeightOn) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDark) Color(0xFF282C34) else Color(0xFFE7E3DA),
+                        border = BorderStroke(0.75.dp, borderColor),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onCycleFinish)
+                            .testTag("fidget_finish_button")
+                            .semantics { contentDescription = "Kasa malzemesini değiştir: ${activeFinish.label}" }
+                    ) {
+                        Text(
+                            text = activeFinish.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    if (activeBank == MonolithBank.BANK_E) {
+                        TelemetryCell(label = "EĞİM", value = "${tiltDeg}°", highlight = tiltDeg <= 2, accent = Color(0xFF22C55E))
+                        TelemetryCell(label = "YÖN", value = "${headingDeg.toString().padStart(3, '0')}°", highlight = true, accent = signalOrange)
+                        TelemetryCell(label = "µT", value = "$fluxUt", highlight = fluxUt > 70, accent = signalOrange)
+                    } else {
+                        TelemetryCell(label = "RPM", value = rpm.toString().padStart(3, '0'), highlight = rpm > 0, accent = signalOrange)
+                        TelemetryCell(label = "YAY", value = "$tensionPct%", highlight = tensionPct > 35, accent = signalOrange)
+                        TelemetryCell(label = "KLİK", value = clicks.toString().padStart(4, '0'), highlight = clicks > 0, accent = signalOrange)
+                    }
                 }
             }
 
-            // Live Mechanical Telemetry Readouts
+            // Braun Analog Segmented Flow VU Meter + Overdrive Counter
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TelemetryCell(label = "RPM", value = rpm.toString().padStart(3, '0'), highlight = rpm > 0, accent = signalOrange)
-                TelemetryCell(label = "YAY", value = "$tensionPct%", highlight = tensionPct > 35, accent = signalOrange)
-                TelemetryCell(label = "KLİK", value = clicks.toString().padStart(4, '0'), highlight = clicks > 0, accent = signalOrange)
+                Text(
+                    text = if (overdriveCount > 0) "AKIŞ x$overdriveCount" else "AKIŞ VU",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (flowPct > 70) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val litBars = (flowPct / 6.25f).roundToInt().coerceIn(0, 16)
+                    for (i in 0 until 16) {
+                        val barColor = when {
+                            i >= litBars -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            i >= 12 -> signalOrange
+                            i >= 8 -> Color(0xFFE5A910)
+                            else -> Color(0xFF22C55E)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+                Text(
+                    text = "$flowPct%",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 8.5.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -847,6 +1572,7 @@ private fun TelemetryCell(
 
 @Composable
 private fun BraunControlDeck(
+    activeBank: MonolithBank,
     activeFace: MonolithFace,
     soundOn: Boolean,
     hapticsOn: Boolean,
@@ -854,6 +1580,7 @@ private fun BraunControlDeck(
     activeSwitches: Int,
     signalOrange: Color,
     isDark: Boolean,
+    onSwitchBank: (MonolithBank) -> Unit,
     onSelectFace: (MonolithFace) -> Unit,
     onOrbitScrub: (Float) -> Unit,
     onOrbitScrubEnd: () -> Unit,
@@ -881,12 +1608,76 @@ private fun BraunControlDeck(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Row 1: 6-Face Direct Braun Selector Buttons (One-Thumb Instant Face Switch)
+            // Row 0: Physical 5-Bank Selector (M-01 KLASİK · M-02 OYUN · M-03 HİPER · M-04 ZEKA · M-05 SENSÖR — 30 3D Faces!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                MonolithBank.entries.forEach { bank ->
+                    val selected = bank == activeBank
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (selected) signalOrange else slotBg,
+                        border = if (selected) null else BorderStroke(0.75.dp, deckBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable { onSwitchBank(bank) }
+                            .testTag("fidget_bank_${bank.code}")
+                            .semantics { contentDescription = "${bank.code} ${bank.label} bankası" }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) Color.White else MaterialTheme.colorScheme.outlineVariant)
+                                )
+                                Text(
+                                    text = bank.code,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.2.sp
+                                    ),
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = bank.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 7.5.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = if (selected) Color.White.copy(alpha = 0.90f)
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Row 1: 6-Face Direct Braun Selector Buttons (Updates dynamically for Bank A 01-06 vs Bank B 07-12)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 MonolithFace.entries.forEach { face ->
+                    val desc = face.descriptorFor(activeBank)
                     val selected = face == activeFace
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -897,8 +1688,8 @@ private fun BraunControlDeck(
                             .height(48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelectFace(face) }
-                            .testTag("fidget_face_btn_${face.code}")
-                            .semantics { contentDescription = "Yüz ${face.code} ${face.label}" }
+                            .testTag("fidget_face_btn_${desc.code}")
+                            .semantics { contentDescription = "Yüz ${desc.code} ${desc.label}" }
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -906,7 +1697,7 @@ private fun BraunControlDeck(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = face.code,
+                                text = desc.code,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
@@ -915,7 +1706,7 @@ private fun BraunControlDeck(
                                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = face.label.take(4),
+                                text = desc.label.take(4),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 8.sp,

@@ -38,7 +38,15 @@ enum class TactileSoundKind {
     /** Heavy brass gear / 90-degree monolith face-snap magnetic lock ("kı-tok!"). */
     RATCHET_CLUNK,
     /** Watchmaker hairspring recoil / damped pendulum release ("vıın-tık"). */
-    SPRING_BOING
+    SPRING_BOING,
+    /** Juicy silicone/Bakelite pop-it bubble invert ("pöp!"). */
+    BUBBLE_POP,
+    /** Crisp acrylic/Bakelite die tumble impact ("tık-tak!"). */
+    DICE_CLACK,
+    /** Warm Braun/Rhodes metallic tine chime centered at G5 (784Hz) for pentatonic scaling. */
+    SYNTH_CHIME,
+    /** Celebratory harmonic vault-unlock / Overdrive shimmer chord. */
+    OVERDRIVE_CHIME
 }
 
 /**
@@ -53,7 +61,7 @@ enum class TactileSoundKind {
  */
 object ZarTactileAudioEngine {
     private const val SAMPLE_RATE = 44_100
-    private const val CACHE_VERSION = "v4"
+    private const val CACHE_VERSION = "v5"
 
     private val initialized = AtomicBoolean(false)
     private val initializing = AtomicBoolean(false)
@@ -122,7 +130,7 @@ object ZarTactileAudioEngine {
         val now = System.currentTimeMillis()
         val minGap = when (kind) {
             TactileSoundKind.TICK -> 18L
-            TactileSoundKind.BALL_CLINK -> 22L
+            TactileSoundKind.BALL_CLINK, TactileSoundKind.BUBBLE_POP, TactileSoundKind.SYNTH_CHIME -> 16L
             else -> 14L
         }
         val prev = lastPlayedMs.get()
@@ -144,7 +152,7 @@ object ZarTactileAudioEngine {
         val isReady = synchronized(loadedIds) { sid in loadedIds }
         if (!isReady) return
 
-        val clampedPitch = pitchScale.coerceIn(0.65f, 1.65f)
+        val clampedPitch = pitchScale.coerceIn(0.55f, 1.95f)
         val (vol, baseRate) = when (kind) {
             // Subtle organic micro-variation in pitch (+/- 2%) makes rapid wheel ticks feel truly analog!
             TactileSoundKind.TICK -> 0.72f to (0.985f + ((now % 7L) * 0.005f))
@@ -156,6 +164,10 @@ object ZarTactileAudioEngine {
             TactileSoundKind.BALL_CLINK -> 0.74f to (0.96f + ((now % 9L) * 0.01f))
             TactileSoundKind.RATCHET_CLUNK -> 0.90f to 1.0f
             TactileSoundKind.SPRING_BOING -> 0.76f to 1.0f
+            TactileSoundKind.BUBBLE_POP -> 0.88f to (0.95f + ((now % 5L) * 0.025f))
+            TactileSoundKind.DICE_CLACK -> 0.84f to (0.92f + ((now % 8L) * 0.02f))
+            TactileSoundKind.SYNTH_CHIME -> 0.82f to 1.0f
+            TactileSoundKind.OVERDRIVE_CHIME -> 0.90f to 1.0f
         }
         val finalRate = (baseRate * clampedPitch).coerceIn(0.5f, 2.0f)
         runCatching {
@@ -285,6 +297,54 @@ object ZarTactileAudioEngine {
                 val harmonic = exp(-t * 95.0) * sin(2.0 * PI * (sweep * 2.02) * t) * 0.34
                 val chassis = exp(-t * 180.0) * sin(2.0 * PI * 290.0 * t) * 0.45
                 release + coil + harmonic + chassis
+            }
+        }
+        TactileSoundKind.BUBBLE_POP -> {
+            // 46ms juicy silicone pop-it cavity inversion (rapid upward pitch chirp + soft thump)
+            buildWave(durationMs = 46, masterGain = 0.94) { t, noise ->
+                val freq = 260.0 + 780.0 * (1.0 - exp(-t * 95.0))
+                val cavity = exp(-t * 92.0) * sin(2.0 * PI * freq * t) * 0.95
+                val snap = exp(-t * 680.0) * noise * 0.48
+                val rim = exp(-t * 210.0) * sin(2.0 * PI * 1450.0 * t) * 0.30
+                cavity + snap + rim
+            }
+        }
+        TactileSoundKind.DICE_CLACK -> {
+            // 42ms crisp acrylic/Bakelite die impact on felt-lined wood tray
+            buildWave(durationMs = 42, masterGain = 0.92) { t, noise ->
+                val hit1 = exp(-t * 1500.0) * noise * 0.95 +
+                    exp(-t * 320.0) * sin(2.0 * PI * 1820.0 * t) * 0.72 +
+                    exp(-t * 210.0) * sin(2.0 * PI * 640.0 * t) * 0.58
+                val t2 = t - 0.013
+                val bounce = if (t2 >= 0.0) {
+                    exp(-t2 * 1650.0) * noise * 0.45 +
+                        exp(-t2 * 380.0) * sin(2.0 * PI * 2150.0 * t2) * 0.42
+                } else 0.0
+                hit1 + bounce
+            }
+        }
+        TactileSoundKind.SYNTH_CHIME -> {
+            // 260ms warm Rhodes/Braun analog electric-tine chime centered at G5 (784 Hz)
+            buildWave(durationMs = 260, masterGain = 0.88) { t, noise ->
+                val mallet = exp(-t * 1400.0) * noise * 0.35
+                val fund = exp(-t * 11.5) * sin(2.0 * PI * 784.0 * t) * 0.88
+                val over2 = exp(-t * 26.0) * sin(2.0 * PI * 1568.0 * t) * 0.38
+                val tine = exp(-t * 55.0) * sin(2.0 * PI * 3136.0 * t) * 0.20
+                val warmth = exp(-t * 14.0) * sin(2.0 * PI * 392.0 * t) * 0.18
+                mallet + fund + over2 + tine + warmth
+            }
+        }
+        TactileSoundKind.OVERDRIVE_CHIME -> {
+            // 320ms celebratory C-major-9 analog harmonic shimmer (vault crack / flow overdrive)
+            buildWave(durationMs = 320, masterGain = 0.92) { t, _ ->
+                val n1 = exp(-t * 8.5) * sin(2.0 * PI * 523.25 * t) * 0.55
+                val t2 = (t - 0.035).coerceAtLeast(0.0)
+                val n2 = if (t >= 0.035) exp(-t2 * 9.0) * sin(2.0 * PI * 659.25 * t2) * 0.52 else 0.0
+                val t3 = (t - 0.070).coerceAtLeast(0.0)
+                val n3 = if (t >= 0.070) exp(-t3 * 9.5) * sin(2.0 * PI * 783.99 * t3) * 0.50 else 0.0
+                val t4 = (t - 0.105).coerceAtLeast(0.0)
+                val n4 = if (t >= 0.105) exp(-t4 * 10.5) * sin(2.0 * PI * 1174.66 * t4) * 0.45 else 0.0
+                n1 + n2 + n3 + n4
             }
         }
     }

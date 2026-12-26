@@ -35,42 +35,152 @@ internal data class BraunMonolithPalette(
     val shadowColor: Color
 ) {
     companion object {
-        fun forTheme(isDark: Boolean, orangeAccent: Color): BraunMonolithPalette = if (isDark) {
-            BraunMonolithPalette(
-                bodyLight = Color(0xFF3A3E45),
-                bodyMid = Color(0xFF282B30),
-                bodyDark = Color(0xFF191B1F),
-                chamferRim = Color(0xFF5A606B),
-                recessDeep = Color(0xFF0E1013),
-                recessMid = Color(0xFF1C1F24),
-                signalOrange = orangeAccent,
-                braunYellow = Color(0xFFE9B93B),
-                braunOlive = Color(0xFF5D8A6B),
-                slateKey = Color(0xFF4A505A),
-                brushedMetal = Color(0xFFC5CBD4),
-                brassAccent = Color(0xFFD9A648),
-                ledOn = Color(0xFF4ADE80),
-                inkSubtle = Color(0xFF9BA3AF),
-                shadowColor = Color.Black.copy(alpha = 0.62f)
-            )
-        } else {
-            BraunMonolithPalette(
-                bodyLight = Color(0xFFF6F4EE),
-                bodyMid = Color(0xFFE6E2D9),
-                bodyDark = Color(0xFFC9C4B8),
-                chamferRim = Color(0xFFFFFFFF),
-                recessDeep = Color(0xFF1D2025),
-                recessMid = Color(0xFF30353D),
-                signalOrange = orangeAccent,
-                braunYellow = Color(0xFFE0A419),
-                braunOlive = Color(0xFF4D6F57),
-                slateKey = Color(0xFF3E444D),
-                brushedMetal = Color(0xFFD8DCE2),
-                brassAccent = Color(0xFFC59338),
-                ledOn = Color(0xFF22C55E),
-                inkSubtle = Color(0xFF5C6066),
-                shadowColor = Color(0xFF1E2229).copy(alpha = 0.26f)
-            )
+        fun forTheme(
+            isDark: Boolean,
+            orangeAccent: Color,
+            finish: MonolithFinish = MonolithFinish.AUTO
+        ): BraunMonolithPalette {
+            val resolved = if (finish == MonolithFinish.AUTO) {
+                if (isDark) MonolithFinish.GRAPHITE else MonolithFinish.BONE
+            } else finish
+            return when (resolved) {
+                MonolithFinish.GRAPHITE -> BraunMonolithPalette(
+                    bodyLight = Color(0xFF3A3E45),
+                    bodyMid = Color(0xFF282B30),
+                    bodyDark = Color(0xFF191B1F),
+                    chamferRim = Color(0xFF5A606B),
+                    recessDeep = Color(0xFF0E1013),
+                    recessMid = Color(0xFF1C1F24),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFE9B93B),
+                    braunOlive = Color(0xFF5D8A6B),
+                    slateKey = Color(0xFF4A505A),
+                    brushedMetal = Color(0xFFC5CBD4),
+                    brassAccent = Color(0xFFD9A648),
+                    ledOn = Color(0xFF4ADE80),
+                    inkSubtle = Color(0xFF9BA3AF),
+                    shadowColor = Color.Black.copy(alpha = 0.62f)
+                )
+                MonolithFinish.BRASS -> BraunMonolithPalette(
+                    bodyLight = Color(0xFFE0C17A),
+                    bodyMid = Color(0xFFC4A052),
+                    bodyDark = Color(0xFF8B6D32),
+                    chamferRim = Color(0xFFF9E8B8),
+                    recessDeep = Color(0xFF1A1610),
+                    recessMid = Color(0xFF332B1E),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFF4C84A),
+                    braunOlive = Color(0xFF5E7C5B),
+                    slateKey = Color(0xFF35322C),
+                    brushedMetal = Color(0xFFEDE2C2),
+                    brassAccent = Color(0xFFE6BE5C),
+                    ledOn = Color(0xFF4ADE80),
+                    inkSubtle = Color(0xFF4A3D25),
+                    shadowColor = Color(0xFF1F180D).copy(alpha = if (isDark) 0.62f else 0.34f)
+                )
+                MonolithFinish.SIGNAL -> BraunMonolithPalette(
+                    bodyLight = Color(0xFFFF6D3B),
+                    bodyMid = Color(0xFFE84A1A),
+                    bodyDark = Color(0xFFB3320D),
+                    chamferRim = Color(0xFFFFB194),
+                    recessDeep = Color(0xFF191A1E),
+                    recessMid = Color(0xFF2D2F36),
+                    signalOrange = Color(0xFFF6F4EE),
+                    braunYellow = Color(0xFFFFD147),
+                    braunOlive = Color(0xFF3A5A46),
+                    slateKey = Color(0xFF2A2E35),
+                    brushedMetal = Color(0xFFF2F0EC),
+                    brassAccent = Color(0xFFFFC95C),
+                    ledOn = Color(0xFF4ADE80),
+                    inkSubtle = Color(0xFFFFD6C7),
+                    shadowColor = Color(0xFF3D1206).copy(alpha = if (isDark) 0.62f else 0.30f)
+                )
+                MonolithFinish.OLIVE -> BraunMonolithPalette(
+                    bodyLight = Color(0xFF6A8370),
+                    bodyMid = Color(0xFF4D6453),
+                    bodyDark = Color(0xFF334438),
+                    chamferRim = Color(0xFF9EB5A3),
+                    recessDeep = Color(0xFF121814),
+                    recessMid = Color(0xFF232E27),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFEBC048),
+                    braunOlive = Color(0xFF7CA486),
+                    slateKey = Color(0xFF2F3832),
+                    brushedMetal = Color(0xFFDCE3DD),
+                    brassAccent = Color(0xFFD9AE52),
+                    ledOn = Color(0xFF86EFAC),
+                    inkSubtle = Color(0xFFB7C7BA),
+                    shadowColor = Color(0xFF0E1711).copy(alpha = if (isDark) 0.62f else 0.32f)
+                )
+                MonolithFinish.COBALT -> BraunMonolithPalette(
+                    bodyLight = Color(0xFF4267A8),
+                    bodyMid = Color(0xFF2B497D),
+                    bodyDark = Color(0xFF1A2F54),
+                    chamferRim = Color(0xFF8AAEE8),
+                    recessDeep = Color(0xFF0E1626),
+                    recessMid = Color(0xFF1A2842),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFF5C443),
+                    braunOlive = Color(0xFF4D9975),
+                    slateKey = Color(0xFF243452),
+                    brushedMetal = Color(0xFFDCE6F7),
+                    brassAccent = Color(0xFFE6BE5C),
+                    ledOn = Color(0xFF4ADE80),
+                    inkSubtle = Color(0xFFAEC4E8),
+                    shadowColor = Color(0xFF0A1429).copy(alpha = if (isDark) 0.62f else 0.34f)
+                )
+                MonolithFinish.TITANIUM -> BraunMonolithPalette(
+                    bodyLight = Color(0xFFD5D9DF),
+                    bodyMid = Color(0xFFB1B7C0),
+                    bodyDark = Color(0xFF7A818C),
+                    chamferRim = Color(0xFFF4F7FA),
+                    recessDeep = Color(0xFF15181D),
+                    recessMid = Color(0xFF282D35),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFE9B93B),
+                    braunOlive = Color(0xFF527D63),
+                    slateKey = Color(0xFF39404A),
+                    brushedMetal = Color(0xFFE7ECF2),
+                    brassAccent = Color(0xFFD9AE52),
+                    ledOn = Color(0xFF4ADE80),
+                    inkSubtle = Color(0xFF434A54),
+                    shadowColor = Color(0xFF14181F).copy(alpha = if (isDark) 0.60f else 0.28f)
+                )
+                MonolithFinish.OBSIDIAN -> BraunMonolithPalette(
+                    bodyLight = Color(0xFF23262C),
+                    bodyMid = Color(0xFF15171B),
+                    bodyDark = Color(0xFF0A0B0D),
+                    chamferRim = Color(0xFF4B515C),
+                    recessDeep = Color(0xFF040506),
+                    recessMid = Color(0xFF101216),
+                    signalOrange = Color(0xFFFF4D1A),
+                    braunYellow = Color(0xFFF2C144),
+                    braunOlive = Color(0xFF49A878),
+                    slateKey = Color(0xFF252930),
+                    brushedMetal = Color(0xFFB7C0CC),
+                    brassAccent = Color(0xFFE5B54F),
+                    ledOn = Color(0xFF34D399),
+                    inkSubtle = Color(0xFF8B94A3),
+                    shadowColor = Color.Black.copy(alpha = 0.72f)
+                )
+                else -> BraunMonolithPalette(
+                    bodyLight = Color(0xFFF6F4EE),
+                    bodyMid = Color(0xFFE6E2D9),
+                    bodyDark = Color(0xFFC9C4B8),
+                    chamferRim = Color(0xFFFFFFFF),
+                    recessDeep = Color(0xFF1D2025),
+                    recessMid = Color(0xFF30353D),
+                    signalOrange = orangeAccent,
+                    braunYellow = Color(0xFFE0A419),
+                    braunOlive = Color(0xFF4D6F57),
+                    slateKey = Color(0xFF3E444D),
+                    brushedMetal = Color(0xFFD8DCE2),
+                    brassAccent = Color(0xFFC59338),
+                    ledOn = Color(0xFF22C55E),
+                    inkSubtle = Color(0xFF5C6066),
+                    shadowColor = Color(0xFF1E2229).copy(alpha = 0.26f)
+                )
+            }
         }
     }
 }
@@ -119,8 +229,9 @@ internal fun DrawScope.drawMonolithFace(
 ) {
     val face = projection.face
     val shade = projection.lightIntensity
+    val lightGain = 0.75f + engine.sensor.lightFactor * 0.45f
     val baseFill = lerp(palette.bodyDark, palette.bodyLight, (0.28f + shade * 0.72f).coerceIn(0f, 1f))
-    val specBoost = (projection.specularIntensity * 0.22f).coerceIn(0f, 0.22f)
+    val specBoost = (projection.specularIntensity * 0.22f * lightGain).coerceIn(0f, 0.28f)
     val litFill = lerp(baseFill, Color.White, specBoost)
 
     // Helper for projecting local (u, v, extrude) on this face
@@ -206,18 +317,33 @@ internal fun DrawScope.drawMonolithFace(
     // Skip heavy detail on extreme grazing angles to stay ultra-crisp
     if (projection.normalZ < 0.06f) return
 
-    // 4. Bespoke 3D Face Mechanism Renderer
-    when (face) {
-        MonolithFace.VOLAN -> drawVolanFace(engine, ::pt, shade, palette, isDark)
-        MonolithFace.SALTER -> drawSalterFace(engine, ::pt, shade, palette)
-        MonolithFace.KLIK -> drawKlikFace(engine, ::pt, shade, palette)
-        MonolithFace.BULUB -> drawBulubFace(engine, ::pt, shade, palette)
-        MonolithFace.CARK -> drawCarkFace(engine, ::pt, shade, palette)
-        MonolithFace.SARKAC -> drawSarkacFace(engine, ::pt, shade, palette)
+    // 4. Bespoke 3D Face Mechanism Renderer (Bank A Classic vs Bank B Fun vs Bank C Hyper)
+    when (engine.activeBank) {
+        MonolithBank.BANK_A -> when (face) {
+            MonolithFace.VOLAN -> drawVolanFace(engine, ::pt, shade, palette, isDark)
+            MonolithFace.SALTER -> drawSalterFace(engine, ::pt, shade, palette)
+            MonolithFace.KLIK -> drawKlikFace(engine, ::pt, shade, palette)
+            MonolithFace.BULUB -> drawBulubFace(engine, ::pt, shade, palette)
+            MonolithFace.CARK -> drawCarkFace(engine, ::pt, shade, palette)
+            MonolithFace.SARKAC -> drawSarkacFace(engine, ::pt, shade, palette)
+        }
+        MonolithBank.BANK_B -> drawBankBFace(engine, face, ::pt, shade, palette)
+        MonolithBank.BANK_C -> drawBankCFace(engine, face, ::pt, shade, palette)
+        MonolithBank.BANK_D -> drawBankDFace(engine, face, ::pt, shade, palette)
+        MonolithBank.BANK_E -> drawBankEFace(engine, face, ::pt, shade, palette)
+    }
+
+    // Celebratory Overdrive golden/orange rim glow when hitting 100% Flow VU!
+    if (engine.bankB.overdriveFlash > 0.02f) {
+        drawPath(
+            innerPath,
+            color = palette.signalOrange.copy(alpha = engine.bankB.overdriveFlash * 0.85f),
+            style = Stroke(width = 4.5f, join = StrokeJoin.Round)
+        )
     }
 }
 
-private typealias ProjectFn = (u: Float, v: Float, extrude: Float) -> Offset
+internal typealias ProjectFn = (u: Float, v: Float, extrude: Float) -> Offset
 
 // -----------------------------------------------------------------------------
 // FACE 01: VOLAN — Heavy 36-Tooth Knurled Radio Flywheel & Swiss Escapement
@@ -770,7 +896,7 @@ private fun DrawScope.drawSarkacFace(
 // 3D Projected Primitive Helpers (Disc, Ring, Quad, 7-Segment Vector Digits)
 // -----------------------------------------------------------------------------
 
-private fun DrawScope.drawProjectedDisc(
+internal fun DrawScope.drawProjectedDisc(
     pt: ProjectFn,
     cu: Float,
     cv: Float,
@@ -789,7 +915,7 @@ private fun DrawScope.drawProjectedDisc(
     drawPath(path, color = color, style = Fill)
 }
 
-private fun DrawScope.drawProjectedRing(
+internal fun DrawScope.drawProjectedRing(
     pt: ProjectFn,
     cu: Float,
     cv: Float,
@@ -809,7 +935,7 @@ private fun DrawScope.drawProjectedRing(
     drawPath(path, color = color, style = Stroke(width = strokeWidth, join = StrokeJoin.Round))
 }
 
-private fun DrawScope.drawProjectedQuad(
+internal fun DrawScope.drawProjectedQuad(
     pt: ProjectFn,
     uMin: Float,
     vMin: Float,
@@ -832,7 +958,7 @@ private fun DrawScope.drawProjectedQuad(
     drawPath(path, color = color)
 }
 
-private fun DrawScope.drawProjectedQuadStroke(
+internal fun DrawScope.drawProjectedQuadStroke(
     pt: ProjectFn,
     uMin: Float,
     vMin: Float,
@@ -860,7 +986,7 @@ private fun DrawScope.drawProjectedQuadStroke(
  * Draws crisp Braun geometric 7-segment numerals directly in 3D UV space so digits
  * warp and foreshorten faithfully with the 3D monolith perspective.
  */
-private fun DrawScope.draw3DSevenSegmentDigit(
+internal fun DrawScope.draw3DSevenSegmentDigit(
     pt: ProjectFn,
     digit: Int,
     cu: Float,

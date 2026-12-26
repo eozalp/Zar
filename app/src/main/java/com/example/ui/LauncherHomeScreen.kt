@@ -763,7 +763,9 @@ fun LauncherHomeScreen(
                                     onResizeWidgetBounds = viewModel::updateWidgetBounds,
                                     onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
                                     onUpdateClockConfig = viewModel::updateClockWidgetConfig,
-                                    onRemoveWidget = viewModel::removeHomeWidget
+                                    onRemoveWidget = viewModel::removeHomeWidget,
+                                    hapticEnabled = state.preferences.hapticFeedback,
+                                    onOpenFidget = viewModel::openFidget
                                 )
                             }
                         }
@@ -1447,7 +1449,9 @@ private fun ActiveContentArea(
                         onResizeWidgetBounds = viewModel::updateWidgetBounds,
                         onCycleFrameStyle = viewModel::cycleWidgetFrameStyle,
                         onUpdateClockConfig = viewModel::updateClockWidgetConfig,
-                        onRemoveWidget = viewModel::removeHomeWidget
+                        onRemoveWidget = viewModel::removeHomeWidget,
+                        hapticEnabled = state.preferences.hapticFeedback,
+                        onOpenFidget = viewModel::openFidget
                     )
                 }
             }

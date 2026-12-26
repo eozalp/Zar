@@ -126,6 +126,10 @@ sealed class FidgetEvent {
     data class RatchetClunk(val pitch: Float = 1.0f) : FidgetEvent()
     data object SpringBoing : FidgetEvent()
     data class FaceCrossed(val face: MonolithFace) : FidgetEvent()
+    data class BubblePop(val pitch: Float = 1.0f) : FidgetEvent()
+    data class DiceClack(val pitch: Float = 1.0f) : FidgetEvent()
+    data class SynthNote(val noteIndex: Int) : FidgetEvent()
+    data object OverdriveChime : FidgetEvent()
 }
 
 data class ProjectedPoint(val x: Float, val y: Float, val depth: Float)
@@ -179,6 +183,24 @@ class MonolithPhysicsEngine {
     var isFaceLocked: Boolean = false
     var targetSnapFace: MonolithFace? = MonolithFace.VOLAN
     var activeFace: MonolithFace = MonolithFace.VOLAN
+    var activeBank: MonolithBank = MonolithBank.BANK_A
+    val bankB: MonolithBankBState = MonolithBankBState()
+    val bankC: MonolithBankCState = MonolithBankCState()
+    val bankD: MonolithBankDState = MonolithBankDState()
+    val bankE: MonolithBankEState = MonolithBankEState()
+    val sensor: MonolithSensorFusion = MonolithSensorFusion()
+    var gyroWeightEnabled: Boolean = true
+
+    fun switchBank(bank: MonolithBank, events: MutableList<FidgetEvent>) {
+        if (activeBank == bank) return
+        val dir = if (bank.ordinal > activeBank.ordinal) 1f else -1f
+        activeBank = bank
+        // Dramatic tactile 3D spin kick when flipping between M-01 Classic, M-02 Fun, and M-03 Hyper!
+        yawVel = dir * 7.8f
+        targetSnapFace = activeFace
+        events.add(FidgetEvent.RatchetClunk(0.92f + bank.ordinal * 0.14f))
+        bankB.boostFlow(0.12f, events)
+    }
 
     // Interlocking shared mechanical energy
     var springTension: Float = 0.18f
@@ -258,8 +280,8 @@ class MonolithPhysicsEngine {
         return Vec3(x1, y2, z2)
     }
 
-    fun effectiveYaw(): Float = yaw + sensorTiltX * 0.085f
-    fun effectivePitch(): Float = pitch + sensorTiltY * 0.085f
+    fun effectiveYaw(): Float = yaw + sensorTiltX * 0.085f + sensor.gyroParallaxYaw
+    fun effectivePitch(): Float = pitch + sensorTiltY * 0.085f + sensor.gyroParallaxPitch
 
     /** Projects a 3D point in local monolith coordinates [-1, 1] onto screen pixels. */
     fun projectPoint(
@@ -459,6 +481,7 @@ class MonolithPhysicsEngine {
             val speedNorm = (abs(flywheelVel) / 28f).coerceIn(0f, 1f)
             val pitch = (0.86f + speedNorm * 0.56f) * switchPitchModifier()
             events.add(FidgetEvent.Tick(pitch))
+            bankB.boostFlow(0.025f, events)
         }
     }
 
@@ -470,6 +493,7 @@ class MonolithPhysicsEngine {
         toggles[index] = next
         odometerCount = (odometerCount + 1) % 10000
         events.add(FidgetEvent.SwitchChanged(next))
+        bankB.boostFlow(0.08f, events)
     }
 
     fun setFader(isLeft: Boolean, normalized: Float, events: MutableList<FidgetEvent>) {
@@ -499,6 +523,7 @@ class MonolithPhysicsEngine {
             odometerCount = (odometerCount + 1) % 10000
             springTension = (springTension + 0.04f).coerceIn(0f, 1f)
             events.add(FidgetEvent.TapeKey)
+            bankB.boostFlow(0.08f, events)
         }
     }
 
@@ -795,7 +820,65 @@ class MonolithPhysicsEngine {
             isMoving = true
         }
 
-        // Keep rendering gently when BÜLÜB is active & phone is tilted, or subtle sensor parallax
+        // 9. Bank B (M-02 OYUN) mechanisms & Flow VU / Overdrive decay
+        if (bankB.step(dt, activeBank == MonolithBank.BANK_B, activeFace, sensorTiltX, sensorTiltY, events)) {
+            isMoving = true
+        }
+
+        // 10. Bank C (M-03 HİPER) hyper-stim mechanisms
+        if (bankC.step(dt, activeBank == MonolithBank.BANK_C, activeFace, sensorTiltX, bankB, events)) {
+            isMoving = true
+        }
+
+        // 11. Bank D (M-04 ZEKA) cerebral puzzle & kinetic instrument mechanisms
+        if (bankD.step(dt, activeBank == MonolithBank.BANK_D, activeFace, bankB, events)) {
+            isMoving = true
+        }
+
+        // 12. Real Multi-Sensor Fusion (Gyroscope, Accelerometer, Magnetometer, Ambient Light)
+        sensor.stepParallax(dt, gyroWeightEnabled)
+        if (gyroWeightEnabled) {
+            // Face 01 VOLAN: real wrist-twist (Gyro-Z) torques the heavy machined flywheel
+            if (activeBank == MonolithBank.BANK_A && activeFace == MonolithFace.VOLAN && abs(sensor.gyroZ) > 0.55f) {
+                flywheelVel = (flywheelVel - sensor.gyroZ * 4.8f * dt).coerceIn(-42f, 42f)
+                isMoving = true
+            }
+            // Face 04 BÜLÜB: sharp wrist shake kicks chrome steel balls out of magnetic dimples
+            if (activeBank == MonolithBank.BANK_A && activeFace == MonolithFace.BULUB && sensor.linearJoltMag > 3.6f) {
+                for (b in balls) {
+                    b.vx = (b.vx - sensor.linearJoltX * 0.22f * dt).coerceIn(-3.6f, 3.6f)
+                    b.vy = (b.vy + sensor.linearJoltY * 0.22f * dt).coerceIn(-3.6f, 3.6f)
+                }
+                isMoving = true
+            }
+            // Face 06 SARKAÇ: real lateral wrist motion swings the balance pendulum
+            if (activeBank == MonolithBank.BANK_A && activeFace == MonolithFace.SARKAC && !isPendulumHeld && abs(sensor.linearJoltX) > 2.4f) {
+                pendulumVel = (pendulumVel + sensor.linearJoltX * 0.48f * dt).coerceIn(-4.8f, 4.8f)
+                isMoving = true
+            }
+            // Face 21 NİTON: sharp lateral flick launches Newton's Cradle steel spheres
+            if (activeBank == MonolithBank.BANK_D && activeFace == MonolithFace.KLIK && abs(sensor.linearJoltX) > 4.6f &&
+                !bankD.cradleDragging && bankD.cradleAmplitude < 0.12f
+            ) {
+                bankD.launchCradle(
+                    balls = bankD.cradleBallCount,
+                    side = if (sensor.linearJoltX > 0f) -1 else 1,
+                    bankB = bankB,
+                    events = events
+                )
+                isMoving = true
+            }
+        }
+
+        // 13. Bank E (M-05 SENSÖR) true analog sensor-native instruments
+        if (bankE.step(dt, activeBank == MonolithBank.BANK_E, activeFace, sensor, bankB, events)) {
+            isMoving = true
+        }
+
+        // Keep rendering smoothly while gyro parallax settles or BÜLÜB is tilted
+        if (abs(sensor.gyroParallaxYaw) > 0.004f || abs(sensor.gyroParallaxPitch) > 0.004f) {
+            isMoving = true
+        }
         if (activeFace == MonolithFace.BULUB && (abs(sensorTiltX) > 0.04f || abs(sensorTiltY) > 0.04f)) {
             isMoving = true
         }

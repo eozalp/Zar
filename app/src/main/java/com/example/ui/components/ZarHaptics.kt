@@ -228,6 +228,62 @@ class ZarHapticController(
         ZarTactileAudioEngine.play(view.context, TactileSoundKind.SPRING_BOING, soundEnabled)
     }
 
+    /** Juicy silicone pop-it bubble snap. */
+    fun bubblePop(pitchScale: Float = 1.0f) {
+        if (enabled) {
+            val constant = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                    HapticFeedbackConstants.TOGGLE_ON
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    HapticFeedbackConstants.GESTURE_START
+                else -> HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.BUBBLE_POP, soundEnabled, pitchScale)
+    }
+
+    /** Crisp Bakelite/acrylic die clack. */
+    fun diceClack(pitchScale: Float = 1.0f) {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                HapticFeedbackConstants.CLOCK_TICK
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.DICE_CLACK, soundEnabled, pitchScale)
+    }
+
+    /** Lush 7-note C-major pentatonic Braun analog chime (indices 0..6 -> C5..D6). */
+    fun synthNote(noteIndex: Int) {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.GESTURE_START
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
+        }
+        val pentatonicRates = floatArrayOf(0.667f, 0.749f, 0.841f, 1.000f, 1.122f, 1.335f, 1.498f)
+        val rate = pentatonicRates[noteIndex.coerceIn(0, pentatonicRates.lastIndex)]
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.SYNTH_CHIME, soundEnabled, rate)
+    }
+
+    /** Celebratory vault-crack / Flow Overdrive harmonic shimmer. */
+    fun overdriveChime() {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.LONG_PRESS
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.OVERDRIVE_CHIME, soundEnabled)
+    }
+
     /** Classic long-press feedback for contextual previews and hold menus. */
     fun longPress() {
         if (!enabled) return

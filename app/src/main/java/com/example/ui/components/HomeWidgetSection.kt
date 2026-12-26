@@ -117,6 +117,8 @@ fun HomeWidgetSection(
     onCycleFrameStyle: (appWidgetId: Int) -> Unit,
     onUpdateClockConfig: (appWidgetId: Int, ClockWidgetConfig) -> Unit,
     onRemoveWidget: (appWidgetId: Int) -> Unit,
+    hapticEnabled: Boolean = true,
+    onOpenFidget: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (widgets.isEmpty()) return
@@ -146,7 +148,9 @@ fun HomeWidgetSection(
                 onResizeBounds = { h, w -> onResizeWidgetBounds(entry.appWidgetId, h, w) },
                 onCycleFrameStyle = { onCycleFrameStyle(entry.appWidgetId) },
                 onUpdateClockConfig = { cfg -> onUpdateClockConfig(entry.appWidgetId, cfg) },
-                onRemove = { onRemoveWidget(entry.appWidgetId) }
+                onRemove = { onRemoveWidget(entry.appWidgetId) },
+                hapticEnabled = hapticEnabled,
+                onOpenFidget = onOpenFidget
             )
         }
     }
@@ -169,7 +173,9 @@ private fun ResizableHomeWidgetCard(
     onResizeBounds: (heightDp: Int, widthFraction: Float) -> Unit,
     onCycleFrameStyle: () -> Unit,
     onUpdateClockConfig: (ClockWidgetConfig) -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    hapticEnabled: Boolean = true,
+    onOpenFidget: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -285,6 +291,67 @@ private fun ResizableHomeWidgetCard(
                             BuiltInWellbeingHeatmapWidget(
                                 heightDp = clampedH,
                                 onDarkWallpaper = onDarkWallpaper && entry.frameStyle != WidgetFrameStyle.CARD,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunFidgetMini) {
+                            BuiltInBraunFidgetMiniWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onOpenFidget = onOpenFidget,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunDice) {
+                            BuiltInBraunDiceWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunTimer) {
+                            BuiltInBraunTimerWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunSynthPop) {
+                            BuiltInBraunSynthPopWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunSequencer) {
+                            BuiltInBraunSequencerWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunAbacus) {
+                            BuiltInBraunAbacusWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunLightsOut) {
+                            BuiltInBraunLightsOutWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunOrrery) {
+                            BuiltInBraunOrreryWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunLevel) {
+                            BuiltInBraunLevelWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunRotor) {
+                            BuiltInBraunRotorWidget(
+                                hapticEnabled = hapticEnabled,
                                 isEditing = isEditing,
                                 onLongPress = onLongPress
                             )
