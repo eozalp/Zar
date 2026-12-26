@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.HapticStrength
 import com.example.ui.components.ZarHapticController
 import com.example.ui.components.braunSignalOrange
 import com.example.ui.components.frostedMicroGrain
@@ -143,15 +144,21 @@ fun BraunFidgetScreen(
     val isDark = visualStyle.isDark
     val signalOrange = braunSignalOrange()
 
-    // Instant on-deck physical mute/lock/bank/finish switches
+    // Instant on-deck physical mute/weight/lock/bank/finish switches
     var soundOn by remember(initialSoundEnabled) { mutableStateOf(initialSoundEnabled) }
-    var hapticsOn by remember(initialHapticEnabled) { mutableStateOf(initialHapticEnabled) }
+    var hapticStrength by remember(initialHapticEnabled) {
+        mutableStateOf(if (initialHapticEnabled) HapticStrength.HEAVY else HapticStrength.OFF)
+    }
     var isFaceLocked by remember { mutableStateOf(false) }
     var activeBankUi by remember { mutableStateOf(MonolithBank.BANK_A) }
     var activeFinish by remember { mutableStateOf(MonolithFinish.AUTO) }
     var gyroWeightUi by remember { mutableStateOf(true) }
 
-    val zarHaptics = rememberZarHaptics(enabled = hapticsOn, soundEnabledOverride = soundOn)
+    val zarHaptics = rememberZarHaptics(
+        enabled = hapticStrength.active,
+        soundEnabledOverride = soundOn,
+        strengthOverride = hapticStrength
+    )
     val latestHaptics by rememberUpdatedState(zarHaptics)
     val latestOnClose by rememberUpdatedState(onClose)
 
@@ -191,6 +198,7 @@ fun BraunFidgetScreen(
         { events ->
             val h = latestHaptics
             for (ev in events) {
+                engine.applyPhysicalImpulse(ev)
                 when (ev) {
                     is FidgetEvent.Tick -> h.tickPitched(ev.pitch)
                     is FidgetEvent.SwitchChanged -> if (ev.isOn) h.switchOn() else h.switchOff()
@@ -813,7 +821,7 @@ fun BraunFidgetScreen(
 
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.48f
-                    val focalScale = minOf(size.width, size.height) * 1.18f
+                    val focalScale = engine.effectiveFocalScale(minOf(size.width, size.height) * 1.18f)
 
                     // Subtle studio calibration crosshairs on backdrop
                     val crossColor = palette.inkSubtle.copy(alpha = if (isDark) 0.14f else 0.18f)
@@ -863,7 +871,7 @@ fun BraunFidgetScreen(
                 activeBank = activeBankUi,
                 activeFace = activeFaceUi,
                 soundOn = soundOn,
-                hapticsOn = hapticsOn,
+                hapticStrength = hapticStrength,
                 isFaceLocked = isFaceLocked,
                 activeSwitches = activeSwitchesUi,
                 signalOrange = signalOrange,
@@ -904,9 +912,10 @@ fun BraunFidgetScreen(
                     soundOn = !soundOn
                     if (soundOn) zarHaptics.switchOn() else zarHaptics.switchOff()
                 },
-                onToggleHaptics = {
-                    hapticsOn = !hapticsOn
-                    zarHaptics.switchOn()
+                onCycleHapticStrength = {
+                    hapticStrength = hapticStrength.next()
+                    engine.applyPhysicalImpulse(FidgetEvent.SwitchChanged(hapticStrength.active))
+                    wakeToken += 1
                 },
                 onToggleLock = {
                     isFaceLocked = !isFaceLocked
@@ -920,6 +929,14 @@ fun BraunFidgetScreen(
                     frameCounter += 1L
                 }
             )
+            // Fire an immediate hardware test snap whenever user cycles haptic strength (LIGHT / HEAVY / MAX)
+            var didInitStrength by remember { mutableStateOf(false) }
+            LaunchedEffect(hapticStrength) {
+                if (didInitStrength && hapticStrength.active) {
+                    zarHaptics.ratchetClunk(if (hapticStrength == HapticStrength.MAX) 1.12f else 1.0f)
+                }
+                didInitStrength = true
+            }
         }
     }
 }
@@ -1575,7 +1592,7 @@ private fun BraunControlDeck(
     activeBank: MonolithBank,
     activeFace: MonolithFace,
     soundOn: Boolean,
-    hapticsOn: Boolean,
+    hapticStrength: HapticStrength,
     isFaceLocked: Boolean,
     activeSwitches: Int,
     signalOrange: Color,
@@ -1585,7 +1602,7 @@ private fun BraunControlDeck(
     onOrbitScrub: (Float) -> Unit,
     onOrbitScrubEnd: () -> Unit,
     onToggleSound: () -> Unit,
-    onToggleHaptics: () -> Unit,
+    onCycleHapticStrength: () -> Unit,
     onToggleLock: () -> Unit,
     onMechanicalUnwind: () -> Unit
 ) {
@@ -1817,14 +1834,14 @@ private fun BraunControlDeck(
                     modifier = Modifier.weight(1f)
                 )
                 DeckToggleKey(
-                    label = if (hapticsOn) "TİTREŞİM" else "TİT KAPALI",
+                    label = hapticStrength.label,
                     icon = Icons.Default.Vibration,
-                    active = hapticsOn,
-                    accent = Color(0xFF22C55E),
+                    active = hapticStrength.active,
+                    accent = if (hapticStrength == HapticStrength.MAX) signalOrange else Color(0xFF22C55E),
                     slotBg = slotBg,
                     border = deckBorder,
                     testTag = "fidget_haptic_toggle",
-                    onClick = onToggleHaptics,
+                    onClick = onCycleHapticStrength,
                     modifier = Modifier.weight(1f)
                 )
                 DeckToggleKey(

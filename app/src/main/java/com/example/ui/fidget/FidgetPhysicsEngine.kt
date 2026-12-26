@@ -191,6 +191,62 @@ class MonolithPhysicsEngine {
     val sensor: MonolithSensorFusion = MonolithSensorFusion()
     var gyroWeightEnabled: Boolean = true
 
+    // Physically-coupled 3D chassis micro-recoil (tri-sensory visuotactile mass feedback!)
+    var recoilYaw: Float = 0f
+    var recoilPitch: Float = 0f
+    var recoilScale: Float = 0f
+    var recoilYawVel: Float = 0f
+    var recoilPitchVel: Float = 0f
+    var recoilScaleVel: Float = 0f
+    private var recoilToggleSign: Float = 1f
+
+    fun applyPhysicalImpulse(event: FidgetEvent) {
+        recoilToggleSign = -recoilToggleSign
+        when (event) {
+            is FidgetEvent.Tick -> {
+                recoilScaleVel = (recoilScaleVel - 0.08f).coerceIn(-0.9f, 0.9f)
+                recoilYawVel = (recoilYawVel + recoilToggleSign * 0.10f).coerceIn(-1.4f, 1.4f)
+            }
+            is FidgetEvent.SwitchChanged -> {
+                recoilPitchVel = (recoilPitchVel + if (event.isOn) -0.58f else 0.50f).coerceIn(-1.6f, 1.6f)
+                recoilScaleVel = (recoilScaleVel - 0.30f).coerceIn(-0.9f, 0.9f)
+            }
+            FidgetEvent.TapeKey -> {
+                recoilScaleVel = (recoilScaleVel - 0.40f).coerceIn(-0.9f, 0.9f)
+                recoilPitchVel = (recoilPitchVel + 0.22f).coerceIn(-1.6f, 1.6f)
+            }
+            FidgetEvent.Eject -> {
+                recoilPitchVel = (recoilPitchVel - 0.78f).coerceIn(-1.8f, 1.8f)
+                recoilScaleVel = (recoilScaleVel - 0.52f).coerceIn(-1.0f, 1.0f)
+            }
+            is FidgetEvent.BallClink -> {
+                recoilYawVel = (recoilYawVel + recoilToggleSign * 0.28f).coerceIn(-1.4f, 1.4f)
+                recoilScaleVel = (recoilScaleVel - 0.16f).coerceIn(-0.9f, 0.9f)
+            }
+            is FidgetEvent.RatchetClunk, is FidgetEvent.FaceCrossed -> {
+                recoilScaleVel = (recoilScaleVel - 0.44f).coerceIn(-1.0f, 1.0f)
+                recoilYawVel = (recoilYawVel + recoilToggleSign * 0.46f).coerceIn(-1.6f, 1.6f)
+            }
+            FidgetEvent.SpringBoing -> {
+                recoilYawVel = (recoilYawVel + recoilToggleSign * 0.62f).coerceIn(-1.6f, 1.6f)
+                recoilScaleVel = (recoilScaleVel + 0.26f).coerceIn(-0.9f, 0.9f)
+            }
+            is FidgetEvent.BubblePop -> {
+                recoilScaleVel = (recoilScaleVel + 0.36f).coerceIn(-0.9f, 0.9f)
+            }
+            is FidgetEvent.DiceClack -> {
+                recoilYawVel = (recoilYawVel + recoilToggleSign * 0.34f).coerceIn(-1.4f, 1.4f)
+                recoilPitchVel = (recoilPitchVel + 0.26f).coerceIn(-1.4f, 1.4f)
+            }
+            is FidgetEvent.SynthNote -> {
+                recoilScaleVel = (recoilScaleVel - 0.14f).coerceIn(-0.9f, 0.9f)
+            }
+            FidgetEvent.OverdriveChime -> {
+                recoilScaleVel = (recoilScaleVel + 0.54f).coerceIn(-1.0f, 1.0f)
+            }
+        }
+    }
+
     fun switchBank(bank: MonolithBank, events: MutableList<FidgetEvent>) {
         if (activeBank == bank) return
         val dir = if (bank.ordinal > activeBank.ordinal) 1f else -1f
@@ -280,8 +336,9 @@ class MonolithPhysicsEngine {
         return Vec3(x1, y2, z2)
     }
 
-    fun effectiveYaw(): Float = yaw + sensorTiltX * 0.085f + sensor.gyroParallaxYaw
-    fun effectivePitch(): Float = pitch + sensorTiltY * 0.085f + sensor.gyroParallaxPitch
+    fun effectiveYaw(): Float = yaw + sensorTiltX * 0.085f + sensor.gyroParallaxYaw + recoilYaw
+    fun effectivePitch(): Float = pitch + sensorTiltY * 0.085f + sensor.gyroParallaxPitch + recoilPitch
+    fun effectiveFocalScale(baseFocalScale: Float): Float = baseFocalScale * (1f + recoilScale)
 
     /** Projects a 3D point in local monolith coordinates [-1, 1] onto screen pixels. */
     fun projectPoint(
@@ -873,6 +930,26 @@ class MonolithPhysicsEngine {
         // 13. Bank E (M-05 SENSÖR) true analog sensor-native instruments
         if (bankE.step(dt, activeBank == MonolithBank.BANK_E, activeFace, sensor, bankB, events)) {
             isMoving = true
+        }
+
+        // 14. Critically-damped 3D chassis micro-recoil spring integration (snaps back crisp in ~65ms)
+        if (abs(recoilYaw) > 0.0004f || abs(recoilYawVel) > 0.004f ||
+            abs(recoilPitch) > 0.0004f || abs(recoilPitchVel) > 0.004f ||
+            abs(recoilScale) > 0.0004f || abs(recoilScaleVel) > 0.004f
+        ) {
+            val k = 380f
+            val d = 27f
+            recoilYawVel += (-recoilYaw * k - recoilYawVel * d) * dt
+            recoilPitchVel += (-recoilPitch * k - recoilPitchVel * d) * dt
+            recoilScaleVel += (-recoilScale * k - recoilScaleVel * d) * dt
+            recoilYaw = (recoilYaw + recoilYawVel * dt).coerceIn(-0.075f, 0.075f)
+            recoilPitch = (recoilPitch + recoilPitchVel * dt).coerceIn(-0.075f, 0.075f)
+            recoilScale = (recoilScale + recoilScaleVel * dt).coerceIn(-0.042f, 0.042f)
+            isMoving = true
+        } else {
+            recoilYaw = 0f; recoilYawVel = 0f
+            recoilPitch = 0f; recoilPitchVel = 0f
+            recoilScale = 0f; recoilScaleVel = 0f
         }
 
         // Keep rendering smoothly while gyro parallax settles or BÜLÜB is tilted

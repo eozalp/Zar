@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.system.HomeWidgetEntry
+import com.example.ui.components.HapticStrength
 import com.example.ui.fidget.FidgetEvent
 import com.example.ui.fidget.MonolithBank
 import com.example.ui.fidget.MonolithFace
@@ -515,6 +516,26 @@ class FidgetPhysicsEngineTest {
         assertTrue(engine.bankE.seismicGain != initialGain)
         engine.bankE.injectSeismicTapImpulse(engine.bankB, events)
         assertTrue(engine.bankE.seismicPeakG >= 2.0f)
+    }
+
+    @Test
+    fun physicalRecoilAndHapticStrengthCycleCleanly() {
+        assertEquals(HapticStrength.LIGHT, HapticStrength.OFF.next())
+        assertEquals(HapticStrength.HEAVY, HapticStrength.LIGHT.next())
+        assertEquals(HapticStrength.MAX, HapticStrength.HEAVY.next())
+        assertEquals(HapticStrength.OFF, HapticStrength.MAX.next())
+        assertTrue(HapticStrength.MAX.scale > HapticStrength.HEAVY.scale)
+
+        val engine = MonolithPhysicsEngine()
+        val events = mutableListOf<FidgetEvent>()
+        engine.applyPhysicalImpulse(FidgetEvent.SwitchChanged(true))
+        assertTrue(engine.step(0.016f, events))
+        assertTrue(abs(engine.recoilPitch) > 0.001f || abs(engine.recoilScale) > 0.001f)
+
+        // Critically damped spring settles back to rest cleanly
+        repeat(60) { engine.step(0.016f, events) }
+        assertEquals(0f, engine.recoilPitch, 0.002f)
+        assertEquals(0f, engine.recoilScale, 0.002f)
     }
 }
 
