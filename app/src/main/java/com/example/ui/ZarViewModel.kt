@@ -875,6 +875,19 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openFidget() {
+        _uiState.update {
+            it.copy(
+                currentScreen = ZarScreen.FIDGET,
+                showHomeLongPressMenu = false
+            )
+        }
+    }
+
+    fun closeFidget() {
+        _uiState.update { it.copy(currentScreen = ZarScreen.HOME) }
+    }
+
     fun openCreaturePreview(item: OsCreatureItem) {
         creaturePreviewJob?.cancel()
         _uiState.update { it.copy(activeCreaturePreview = item) }
@@ -1089,10 +1102,10 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleEscape() {
         val state = _uiState.value
-        if (state.currentScreen == ZarScreen.STUDIO) {
-            closeStudio()
-        } else {
-            handleHomeBack()
+        when (state.currentScreen) {
+            ZarScreen.STUDIO -> closeStudio()
+            ZarScreen.FIDGET -> closeFidget()
+            ZarScreen.HOME -> handleHomeBack()
         }
     }
 
@@ -2537,6 +2550,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 clearInput()
                 openQuickSketch()
                 "Karalama Tahtası"
+            }
+            PipeActionFacet.FIDGET -> {
+                clearInput()
+                openFidget()
+                "ZAR M-01 Fidget"
             }
             PipeActionFacet.SNIPPETS -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 1)) }
@@ -4495,6 +4513,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             HomeGestureAction.QUICK_SKETCH -> openQuickSketch()
+            HomeGestureAction.OPEN_FIDGET -> openFidget()
             HomeGestureAction.CLIPBOARD_VAULT -> {
                 _uiState.update { it.copy(feedbackCard = InlineFeedbackCard.ClipboardVaultCard(initialTab = 0)) }
             }

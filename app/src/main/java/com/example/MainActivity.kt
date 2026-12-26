@@ -87,6 +87,7 @@ import com.example.ui.components.QuickSketchOverlay
 import com.example.ui.components.WallpaperStudioSheet
 import com.example.ui.components.WidgetPickerSheet
 import com.example.ui.components.rememberZarSmartKeyboardController
+import com.example.ui.fidget.BraunFidgetScreen
 import com.example.ui.theme.ZarTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -474,6 +475,26 @@ private fun ZarAppRoot(
                 transitionSpec = {
                     if (!useSpring) {
                         fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+                    } else if (targetState == ZarScreen.FIDGET) {
+                        (slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { it } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) { -it / 4 } + fadeOut(tween(150)))
+                    } else if (initialState == ZarScreen.FIDGET && targetState == ZarScreen.HOME) {
+                        (slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) { it } + fadeOut(tween(150)))
                     } else if (targetState == ZarScreen.STUDIO) {
                         (slideInHorizontally(
                             animationSpec = spring(
@@ -510,6 +531,13 @@ private fun ZarAppRoot(
                         CommandStudioScreen(
                             state = state,
                             viewModel = viewModel
+                        )
+                    }
+                    ZarScreen.FIDGET -> {
+                        BraunFidgetScreen(
+                            initialHapticEnabled = state.preferences.hapticFeedback,
+                            initialSoundEnabled = state.preferences.tactileSoundEnabled,
+                            onClose = viewModel::closeFidget
                         )
                     }
                 }

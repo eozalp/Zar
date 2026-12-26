@@ -174,6 +174,60 @@ class ZarHapticController(
         ZarTactileAudioEngine.play(view.context, TactileSoundKind.SAFETY_LOCK, soundEnabled)
     }
 
+    /** Crisp watch-gear tick with velocity-scaled audio pitch (flywheel & meshed gears). */
+    fun tickPitched(pitchScale: Float) {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                HapticFeedbackConstants.CLOCK_TICK
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.TICK, soundEnabled, pitchScale)
+    }
+
+    /** Crisp steel ball-bearing impact / magnetic dimple lock. */
+    fun ballClink(pitchScale: Float = 1.0f) {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                HapticFeedbackConstants.CLOCK_TICK
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.BALL_CLINK, soundEnabled, pitchScale)
+    }
+
+    /** Heavy magnetic face-snap / Leica selector ratchet clunk. */
+    fun ratchetClunk(pitchScale: Float = 1.0f) {
+        if (enabled) {
+            val constant = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                    HapticFeedbackConstants.TOGGLE_ON
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    HapticFeedbackConstants.CONFIRM
+                else -> HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.RATCHET_CLUNK, soundEnabled, pitchScale)
+    }
+
+    /** Watchmaker hairspring recoil / pendulum release feedback. */
+    fun springBoing() {
+        if (enabled) {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.GESTURE_END
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            view.performHapticFeedback(constant)
+        }
+        ZarTactileAudioEngine.play(view.context, TactileSoundKind.SPRING_BOING, soundEnabled)
+    }
+
     /** Classic long-press feedback for contextual previews and hold menus. */
     fun longPress() {
         if (!enabled) return
@@ -182,9 +236,12 @@ class ZarHapticController(
 }
 
 @Composable
-fun rememberZarHaptics(enabled: Boolean): ZarHapticController {
+fun rememberZarHaptics(
+    enabled: Boolean,
+    soundEnabledOverride: Boolean? = null
+): ZarHapticController {
     val view = LocalView.current
-    val soundEnabled = LocalZarTactileSoundEnabled.current
+    val soundEnabled = soundEnabledOverride ?: LocalZarTactileSoundEnabled.current
     LaunchedEffect(soundEnabled) {
         if (soundEnabled) {
             ZarTactileAudioEngine.warmUp(view.context)

@@ -247,6 +247,7 @@ enum class PipeActionFacet(val token: String, val label: String) {
     APK_EXPORT(".apk", "APK Dışa Aktar"),
     WORKSPACES(".alan", "Çalışma Alanı"),
     QUICK_SKETCH(".çiz", "Karalama Tahtası"),
+    FIDGET(".fidget", "Braun 3B Fidget"),
     SNIPPETS(".şablon", "Şablonlar"),
     PIPE_SMS(".m", "Mesaja Aktar"),
     PIPE_WHATSAPP(".w", "WhatsApp'a Aktar"),

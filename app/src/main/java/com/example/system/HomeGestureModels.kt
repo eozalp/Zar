@@ -208,6 +208,11 @@ enum class HomeGestureAction(
         subtitle = "Hızlı çizim yap, PNG kaydet veya tek tıkla paylaş",
         category = GestureActionCategory.NAVIGATION
     ),
+    OPEN_FIDGET(
+        title = "Braun 3B Fidget (ZAR M-01)",
+        subtitle = "6 yüzlü yekpare 3B mekanik Braun kontrol enstrümanı (.fidget)",
+        category = GestureActionCategory.NAVIGATION
+    ),
     CLIPBOARD_VAULT(
         title = "Pano Geçmişi & Şablonlar (.pano)",
         subtitle = "Son 20 kopyalanan öğe ve kalıcı şablonlar",
@@ -263,7 +268,7 @@ data class HomeGestureConfig(
             HomeGestureTrigger.LONG_PRESS to GestureBinding(HomeGestureAction.HOME_MENU),
             HomeGestureTrigger.SWIPE_DOWN to GestureBinding(HomeGestureAction.NOTIFICATION_SHADE),
             HomeGestureTrigger.SWIPE_UP to GestureBinding(HomeGestureAction.FOCUS_SEARCH),
-            HomeGestureTrigger.SWIPE_LEFT to GestureBinding(HomeGestureAction.OPEN_CAMERA),
+            HomeGestureTrigger.SWIPE_LEFT to GestureBinding(HomeGestureAction.OPEN_FIDGET),
             HomeGestureTrigger.SWIPE_RIGHT to GestureBinding(HomeGestureAction.TOGGLE_TORCH),
             HomeGestureTrigger.TWO_FINGER_SWIPE_DOWN to GestureBinding(HomeGestureAction.QUICK_SETTINGS),
             HomeGestureTrigger.TWO_FINGER_SWIPE_UP to GestureBinding(HomeGestureAction.OPEN_STUDIO)

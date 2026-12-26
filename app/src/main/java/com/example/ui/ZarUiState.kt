@@ -36,7 +36,7 @@ import com.example.system.PingReport
 import com.example.system.SafFileItem
 import com.example.system.StorageMountOption
 
-enum class ZarScreen { HOME, STUDIO }
+enum class ZarScreen { HOME, STUDIO, FIDGET }
 
 @Immutable
 sealed class UniversalMatch {

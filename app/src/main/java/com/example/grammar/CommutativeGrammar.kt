@@ -289,6 +289,7 @@ object CommutativeGrammar {
                             ".ping" -> pipeActions.add(PipeActionFacet.PING)
                             ".alan", ".space", ".spaces" -> pipeActions.add(PipeActionFacet.WORKSPACES)
                             ".ciz", ".sketch", ".tahta" -> pipeActions.add(PipeActionFacet.QUICK_SKETCH)
+                            ".fidget", ".m01", ".kup" -> pipeActions.add(PipeActionFacet.FIDGET)
                             ".sablon", ".sablonlar", ".snippet", ".snippets" -> pipeActions.add(PipeActionFacet.SNIPPETS)
                         }
                         continue
@@ -568,7 +569,7 @@ object CommutativeGrammar {
                     PipeActionFacet.GRAMMAR_RULE, PipeActionFacet.SHORTCUT_ADD, PipeActionFacet.HELP,
                     PipeActionFacet.HISTORY, PipeActionFacet.REFRESH,
                     PipeActionFacet.NETWORK_INFO, PipeActionFacet.PING, PipeActionFacet.APK_EXPORT,
-                    PipeActionFacet.WORKSPACES, PipeActionFacet.QUICK_SKETCH
+                    PipeActionFacet.WORKSPACES, PipeActionFacet.QUICK_SKETCH, PipeActionFacet.FIDGET
                 )
             } -> CommandDomain.SYSTEM
             pipeActions.contains(PipeActionFacet.TO_QR) -> CommandDomain.QR
@@ -596,7 +597,7 @@ object CommutativeGrammar {
         ".pano", ".panolar", ".clip", ".clipboard", ".sablon", ".sablonlar", ".snippet", ".snippets" -> CommandDomain.CLIPBOARD
         ".qr", ".karekod" -> CommandDomain.QR
         ".i", ".intent", ".act" -> CommandDomain.INTENT
-        ".k", ".sys", ".sistem", ".cmd", ".makro", ".macro", ".durum", ".status", ".disa", ".export", ".ice", ".import", ".baslatici", ".launcher", ".izin", ".izinler", ".perm", ".perms", ".permissions", ".kural", ".kurallar", ".rule", ".rules", ".gecmis", ".history", ".yenile", ".refresh", ".reload", ".yardim", ".help", ".?", ".net", ".ag", ".ip", ".ping", ".alan", ".space", ".spaces", ".ciz", ".sketch", ".tahta" -> CommandDomain.SYSTEM
+        ".k", ".sys", ".sistem", ".cmd", ".makro", ".macro", ".durum", ".status", ".disa", ".export", ".ice", ".import", ".baslatici", ".launcher", ".izin", ".izinler", ".perm", ".perms", ".permissions", ".kural", ".kurallar", ".rule", ".rules", ".gecmis", ".history", ".yenile", ".refresh", ".reload", ".yardim", ".help", ".?", ".net", ".ag", ".ip", ".ping", ".alan", ".space", ".spaces", ".ciz", ".sketch", ".tahta", ".fidget", ".m01", ".kup" -> CommandDomain.SYSTEM
         else -> null
     }
 
@@ -833,6 +834,7 @@ object CommutativeGrammar {
         ".apk" -> if (currentDomain != CommandDomain.FILES) PipeActionFacet.APK_EXPORT else null
         ".alan", ".space", ".spaces" -> PipeActionFacet.WORKSPACES
         ".ciz", ".sketch", ".tahta" -> PipeActionFacet.QUICK_SKETCH
+        ".fidget", ".m01", ".kup" -> PipeActionFacet.FIDGET
         ".sablon", ".sablonlar", ".snippet", ".snippets" -> PipeActionFacet.SNIPPETS
         ".m", ".mesaj" -> if (currentDomain != CommandDomain.SMS) PipeActionFacet.PIPE_SMS else null
         ".w", ".wp" -> if (currentDomain != CommandDomain.WHATSAPP) PipeActionFacet.PIPE_WHATSAPP else null
@@ -883,6 +885,7 @@ object CommutativeGrammar {
         ".apk" -> PipeActionFacet.APK_EXPORT
         ".alan", ".space", ".spaces" -> PipeActionFacet.WORKSPACES
         ".ciz", ".sketch", ".tahta" -> PipeActionFacet.QUICK_SKETCH
+        ".fidget", ".m01", ".kup" -> PipeActionFacet.FIDGET
         ".sablon", ".sablonlar", ".snippet", ".snippets" -> PipeActionFacet.SNIPPETS
         else -> null
     }

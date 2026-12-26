@@ -98,6 +98,7 @@ fun HomeLongPressMenuSheet(
     onOpenStorageMount: () -> Unit,
     onOpenAppDrawer: () -> Unit,
     onOpenQuickSketch: () -> Unit = {},
+    onOpenFidget: () -> Unit = {},
     onCycleWorkspace: () -> Unit = {},
     onOpenStudio: () -> Unit
 ) {
@@ -133,6 +134,13 @@ fun HomeLongPressMenuSheet(
                 subtitle = "Hızlı çizim yap, PNG kaydet veya tek tıkla paylaş",
                 tag = "home_menu_quick_sketch",
                 onClick = { onDismiss(); onOpenQuickSketch() }
+            )
+            MenuActionCard(
+                icon = Icons.Default.Layers,
+                title = "Braun 3B Fidget (ZAR M-01)",
+                subtitle = "6 yüzlü yekpare 3B mekanik enstrüman (Sola Kaydır / .fidget)",
+                tag = "home_menu_fidget",
+                onClick = { onDismiss(); onOpenFidget() }
             )
             MenuActionCard(
                 icon = Icons.Default.Apps,

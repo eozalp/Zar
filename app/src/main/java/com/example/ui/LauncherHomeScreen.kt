@@ -1017,6 +1017,7 @@ fun LauncherHomeScreen(
             onOpenStorageMount = viewModel::openStorageMountSheet,
             onOpenAppDrawer = viewModel::openAppDrawer,
             onOpenQuickSketch = viewModel::openQuickSketch,
+            onOpenFidget = viewModel::openFidget,
             onCycleWorkspace = { viewModel.cycleWorkspace(1) },
             onOpenStudio = viewModel::openStudio
         )

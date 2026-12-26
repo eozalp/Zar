@@ -1,0 +1,1128 @@
+package com.example.ui.fidget
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.Surface
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.ZarHapticController
+import com.example.ui.components.braunSignalOrange
+import com.example.ui.components.frostedMicroGrain
+import com.example.ui.components.rememberZarHaptics
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalZarVisualStyle
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+private enum class TouchCaptureMode {
+    NONE,
+    ORBIT_3D,
+    FLYWHEEL,
+    FADER_A,
+    FADER_B,
+    PLUNGER,
+    EJECT_LATCH,
+    STEEL_BALLS,
+    GEAR_PRIMARY,
+    RATCHET_DIAL,
+    PENDULUM,
+    EDGE_BACK_SWIPE
+}
+
+/**
+ * ZAR M-01 — Braun / Dieter Rams Monolithic 3D Mechanical Fidget Instrument Screen.
+ *
+ * Features a real-time 3D rotatable 6-face machined monolith in the upper/center stage paired
+ * with an ergonomic single-hand Braun control deck in the lower thumb zone.
+ */
+@Composable
+fun BraunFidgetScreen(
+    initialHapticEnabled: Boolean,
+    initialSoundEnabled: Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onClose)
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
+    val visualStyle = LocalZarVisualStyle.current
+    val isDark = visualStyle.isDark
+    val signalOrange = braunSignalOrange()
+
+    // Instant on-deck physical mute/lock switches
+    var soundOn by remember(initialSoundEnabled) { mutableStateOf(initialSoundEnabled) }
+    var hapticsOn by remember(initialHapticEnabled) { mutableStateOf(initialHapticEnabled) }
+    var isFaceLocked by remember { mutableStateOf(false) }
+
+    val zarHaptics = rememberZarHaptics(enabled = hapticsOn, soundEnabledOverride = soundOn)
+    val latestHaptics by rememberUpdatedState(zarHaptics)
+    val latestOnClose by rememberUpdatedState(onClose)
+
+    val engine = remember { MonolithPhysicsEngine() }
+    LaunchedEffect(isFaceLocked) {
+        engine.isFaceLocked = isFaceLocked
+        if (isFaceLocked) {
+            engine.targetSnapFace = engine.findDominantFace()
+        }
+    }
+
+    // Draw-phase frame invalidation trigger (read ONLY inside Canvas DrawScope -> 0 outer recompositions!)
+    var frameCounter by remember { mutableLongStateOf(0L) }
+    var wakeToken by remember { mutableIntStateOf(0) }
+
+    // Discrete telemetry snapshots (recompose header only when numbers/face actually change)
+    var activeFaceUi by remember { mutableStateOf(MonolithFace.VOLAN) }
+    var rpmUi by remember { mutableIntStateOf(0) }
+    var tensionPctUi by remember { mutableIntStateOf(18) }
+    var clickCountUi by remember { mutableIntStateOf(0) }
+    var activeSwitchesUi by remember { mutableIntStateOf(2) }
+    var breathDriveUi by remember { mutableStateOf(false) }
+
+    val palette = remember(isDark, signalOrange) {
+        BraunMonolithPalette.forTheme(isDark, signalOrange)
+    }
+
+    val dispatchEvents: (List<FidgetEvent>) -> Unit = remember {
+        { events ->
+            val h = latestHaptics
+            for (ev in events) {
+                when (ev) {
+                    is FidgetEvent.Tick -> h.tickPitched(ev.pitch)
+                    is FidgetEvent.SwitchChanged -> if (ev.isOn) h.switchOn() else h.switchOff()
+                    FidgetEvent.TapeKey -> h.tapeKey()
+                    FidgetEvent.Eject -> h.eject()
+                    is FidgetEvent.BallClink -> h.ballClink(ev.pitch)
+                    is FidgetEvent.RatchetClunk -> h.ratchetClunk(ev.pitch)
+                    FidgetEvent.SpringBoing -> h.springBoing()
+                    is FidgetEvent.FaceCrossed -> h.ratchetClunk(0.95f)
+                }
+            }
+        }
+    }
+
+    // Lifecycle-safe Accelerometer Listener with DisplayManager rotation remapping
+    DisposableEffect(context, lifecycleOwner) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        val accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val rawX = event.values.getOrElse(0) { 0f }
+                val rawY = event.values.getOrElse(1) { 0f }
+                val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                    ?: Surface.ROTATION_0
+                val (screenAx, screenAy) = when (rotation) {
+                    Surface.ROTATION_90 -> -rawY to rawX
+                    Surface.ROTATION_180 -> -rawX to -rawY
+                    Surface.ROTATION_270 -> rawY to -rawX
+                    else -> rawX to rawY
+                }
+                // Tilt right -> positive X; tilt forward -> positive Y
+                val normX = (-screenAx / 6.2f).coerceIn(-1f, 1f)
+                val normY = ((screenAy - 4.2f) / 6.2f).coerceIn(-1f, 1f)
+                engine.updateSensorTilt(normX, normY)
+                if (engine.activeFace == MonolithFace.BULUB || abs(normX) > 0.08f || abs(normY) > 0.08f) {
+                    frameCounter += 1L
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        fun register() {
+            if (accelSensor != null) {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+        }
+
+        fun unregister() {
+            sensorManager?.unregisterListener(listener)
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> register()
+                Lifecycle.Event.ON_PAUSE -> unregister()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            register()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregister()
+        }
+    }
+
+    // 60-120fps Frame-Synced Physics Loop (sleeps automatically when monolith is completely idle)
+    LaunchedEffect(Unit) {
+        val frameEvents = ArrayList<FidgetEvent>(8)
+        var lastNanos = 0L
+        while (true) {
+            val moving = withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f)
+                lastNanos = now
+                frameEvents.clear()
+                val active = engine.step(dt, frameEvents)
+                if (frameEvents.isNotEmpty()) {
+                    dispatchEvents(frameEvents)
+                }
+                frameCounter += 1L
+
+                // Sync discrete header telemetry without unnecessary recompositions
+                if (activeFaceUi != engine.activeFace) activeFaceUi = engine.activeFace
+                val curRpm = engine.flywheelRpm
+                if (rpmUi != curRpm) rpmUi = curRpm
+                val curTension = (engine.springTension * 100f).roundToInt()
+                if (tensionPctUi != curTension) tensionPctUi = curTension
+                if (clickCountUi != engine.odometerCount) clickCountUi = engine.odometerCount
+                val curSw = engine.activeSwitchCount
+                if (activeSwitchesUi != curSw) activeSwitchesUi = curSw
+                if (breathDriveUi != engine.escapementDriveOn) breathDriveUi = engine.escapementDriveOn
+
+                active
+            }
+            if (!moving) {
+                lastNanos = 0L
+                val snapWake = wakeToken
+                while (snapWake == wakeToken && !engine.isOrbitDragging && !engine.escapementDriveOn) {
+                    delay(48L)
+                }
+            }
+        }
+    }
+
+    val stageBgBrush = remember(isDark) {
+        if (isDark) {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFF21242B), Color(0xFF131519), Color(0xFF0C0D10))
+            )
+        } else {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFFF7F5F0), Color(0xFFEBE7DF), Color(0xFFDFDAD0))
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(stageBgBrush)
+            .frostedMicroGrain(alpha = if (isDark) 0.025f else 0.032f, cornerRadius = 0.dp)
+            .testTag("braun_fidget_screen")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp)
+                .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // 1. TOP BRAUN INSTRUMENT TELEMETRY HEADER
+            BraunFidgetHeader(
+                activeFace = activeFaceUi,
+                rpm = rpmUi,
+                tensionPct = tensionPctUi,
+                clicks = clickCountUi,
+                signalOrange = signalOrange,
+                isDark = isDark,
+                onBack = onClose
+            )
+
+            // 2. CENTER 3D MONOLITH STAGE (Interactive 6-Face 3D Sculptural Engine)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("fidget_monolith_stage"),
+                contentAlignment = Alignment.Center
+            ) {
+                val edgeSwipeZonePx = with(density) { 28.dp.toPx() }
+                val backSwipeTriggerPx = with(density) { 78.dp.toPx() }
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(isFaceLocked) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val cx = w * 0.5f
+                                val cy = h * 0.48f
+                                val focalScale = minOf(w, h) * 1.18f
+
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
+                                val gestureEvents = ArrayList<FidgetEvent>(4)
+
+                                val dominant = engine.findDominantFace()
+                                val uvHit = engine.unprojectTouchToFaceUV(
+                                    face = dominant,
+                                    sx = down.position.x,
+                                    sy = down.position.y,
+                                    centerX = cx,
+                                    centerY = cy,
+                                    focalScale = focalScale
+                                )
+                                val normalZ = engine.rotate3D(dominant.normal).z
+
+                                var mode = TouchCaptureMode.NONE
+                                var lastAngle = 0f
+                                var angularVel = 0f
+                                var lastTimeMs = down.uptimeMillis
+                                var ratchetAccumU = 0f
+                                var lastPos = down.position
+
+                                if (down.position.x < edgeSwipeZonePx) {
+                                    mode = TouchCaptureMode.EDGE_BACK_SWIPE
+                                } else if (uvHit != null && normalZ > 0.62f) {
+                                    val (u, v) = uvHit
+                                    mode = routeFaceTouchDown(
+                                        engine = engine,
+                                        face = dominant,
+                                        u = u,
+                                        v = v,
+                                        events = gestureEvents
+                                    )
+                                    when (mode) {
+                                        TouchCaptureMode.FLYWHEEL -> {
+                                            lastAngle = atan2(v, u)
+                                            engine.flywheelVel = 0f
+                                        }
+                                        TouchCaptureMode.GEAR_PRIMARY -> {
+                                            lastAngle = atan2(v + 0.22f, u + 0.23f)
+                                            engine.primaryGearVel = 0f
+                                        }
+                                        TouchCaptureMode.PENDULUM -> {
+                                            val ang = atan2(u, (v + 0.56f).coerceAtLeast(0.08f))
+                                            engine.dragPendulumTo(ang)
+                                        }
+                                        TouchCaptureMode.NONE -> {
+                                            mode = TouchCaptureMode.ORBIT_3D
+                                        }
+                                        else -> Unit
+                                    }
+                                } else {
+                                    mode = TouchCaptureMode.ORBIT_3D
+                                }
+
+                                if (gestureEvents.isNotEmpty()) {
+                                    dispatchEvents(gestureEvents)
+                                    gestureEvents.clear()
+                                }
+                                wakeToken += 1
+                                frameCounter += 1L
+
+                                var totalDx = 0f
+                                var totalDy = 0f
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) break
+
+                                    val pos = change.position
+                                    val dx = pos.x - lastPos.x
+                                    val dy = pos.y - lastPos.y
+                                    totalDx += dx
+                                    totalDy += dy
+                                    val dtSec = ((change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)) / 1000f
+                                    lastTimeMs = change.uptimeMillis
+                                    lastPos = pos
+                                    velocityTracker.addPosition(change.uptimeMillis, pos)
+
+                                    when (mode) {
+                                        TouchCaptureMode.EDGE_BACK_SWIPE -> {
+                                            if (totalDx > backSwipeTriggerPx && abs(totalDx) > abs(totalDy) * 1.3f) {
+                                                latestHaptics.eject()
+                                                latestOnClose()
+                                                break
+                                            }
+                                        }
+                                        TouchCaptureMode.ORBIT_3D -> {
+                                            if (!engine.isFaceLocked) {
+                                                engine.applyOrbitDrag(
+                                                    deltaYaw = dx / (focalScale * 0.34f),
+                                                    deltaPitch = -dy / (focalScale * 0.34f),
+                                                    events = gestureEvents
+                                                )
+                                            } else if (totalDx > backSwipeTriggerPx * 1.25f && abs(totalDx) > abs(totalDy) * 1.6f) {
+                                                latestHaptics.eject()
+                                                latestOnClose()
+                                                break
+                                            }
+                                        }
+                                        TouchCaptureMode.FLYWHEEL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second, curUv.first)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                angularVel = angularVel * 0.45f + (delta / dtSec) * 0.55f
+                                                engine.spinFlywheelBy(delta, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.FADER_A, TouchCaptureMode.FADER_B -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((curUv.first + 0.60f) / 1.20f).coerceIn(0f, 1f)
+                                                engine.setFader(mode == TouchCaptureMode.FADER_A, norm, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.STEEL_BALLS -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null && hypot(dx, dy) > 1.5f) {
+                                                val vx = (dx / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.012f)
+                                                val vy = (dy / (focalScale * 0.14f)) / dtSec.coerceAtLeast(0.012f)
+                                                engine.impulseBallsAt(curUv.first, curUv.second, vx * 0.14f, vy * 0.14f, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.GEAR_PRIMARY -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second + 0.22f, curUv.first + 0.23f)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                angularVel = angularVel * 0.45f + (delta / dtSec) * 0.55f
+                                                engine.spinPrimaryGearBy(delta, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.RATCHET_DIAL -> {
+                                            ratchetAccumU += dx
+                                            val stepPx = 46f
+                                            if (abs(ratchetAccumU) >= stepPx) {
+                                                val dir = if (ratchetAccumU > 0f) 1 else -1
+                                                ratchetAccumU -= dir * stepPx
+                                                engine.stepRatchetSelector(dir, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.PENDULUM -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.first, (curUv.second + 0.56f).coerceAtLeast(0.08f))
+                                                engine.dragPendulumTo(ang)
+                                            }
+                                        }
+                                        TouchCaptureMode.EJECT_LATCH -> {
+                                            if (totalDx > 36f && engine.ejectLeverPull < 0.2f) {
+                                                engine.triggerEjectReset(gestureEvents)
+                                            }
+                                        }
+                                        else -> Unit
+                                    }
+
+                                    if (gestureEvents.isNotEmpty()) {
+                                        dispatchEvents(gestureEvents)
+                                        gestureEvents.clear()
+                                    }
+                                    change.consume()
+                                    wakeToken += 1
+                                    frameCounter += 1L
+                                }
+
+                                // Gesture release: apply physical momentum & spring returns
+                                val vel = velocityTracker.calculateVelocity()
+                                when (mode) {
+                                    TouchCaptureMode.ORBIT_3D -> {
+                                        engine.releaseOrbitFling(
+                                            velYaw = vel.x / (focalScale * 0.36f),
+                                            velPitch = -vel.y / (focalScale * 0.36f)
+                                        )
+                                    }
+                                    TouchCaptureMode.FLYWHEEL -> {
+                                        engine.releaseFlywheelFling(angularVel)
+                                    }
+                                    TouchCaptureMode.GEAR_PRIMARY -> {
+                                        engine.releaseGearFling(angularVel)
+                                    }
+                                    TouchCaptureMode.PLUNGER -> {
+                                        engine.releaseAllPlungers()
+                                    }
+                                    TouchCaptureMode.PENDULUM -> {
+                                        engine.releasePendulum(gestureEvents)
+                                    }
+                                    else -> Unit
+                                }
+                                if (gestureEvents.isNotEmpty()) {
+                                    dispatchEvents(gestureEvents)
+                                    gestureEvents.clear()
+                                }
+                                wakeToken += 1
+                                frameCounter += 1L
+                            }
+                        }
+                ) {
+                    // Read draw-phase counter so ONLY this Canvas invalidates at 60-120fps
+                    @Suppress("UNUSED_VARIABLE")
+                    val tick = frameCounter
+
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.48f
+                    val focalScale = minOf(size.width, size.height) * 1.18f
+
+                    // Subtle studio calibration crosshairs on backdrop
+                    val crossColor = palette.inkSubtle.copy(alpha = if (isDark) 0.14f else 0.18f)
+                    drawLine(crossColor, Offset(cx - 18f, cy), Offset(cx + 18f, cy), strokeWidth = 1f)
+                    drawLine(crossColor, Offset(cx, cy - 18f), Offset(cx, cy + 18f), strokeWidth = 1f)
+
+                    // Ground shadow + depth-sorted visible 3D faces
+                    drawMonolithGroundShadow(engine, cx, cy, focalScale, palette)
+                    val visibleFaces = engine.computeVisibleFaces(cx, cy, focalScale)
+                    for (proj in visibleFaces) {
+                        drawMonolithFace(
+                            engine = engine,
+                            projection = proj,
+                            centerX = cx,
+                            centerY = cy,
+                            focalScale = focalScale,
+                            palette = palette,
+                            isDark = isDark
+                        )
+                    }
+                }
+
+                // Subtle bottom-of-stage active face hint pill (non-blocking)
+                val hintText = when (activeFaceUi) {
+                    MonolithFace.VOLAN -> "Volanı parmağınla fırlat • Yay tansiyonu kur"
+                    MonolithFace.SALTER -> "4 şalteri çıtlat • İkiz sürgüleri kaydır"
+                    MonolithFace.KLIK -> "ET66 tuşlarına bas • Alttan sıfırla"
+                    MonolithFace.BULUB -> "Telefonu eğ veya çelik bilyeleri fırlat"
+                    MonolithFace.CARK -> "İkiz çarkı çevir • 6-duraklı mandalı tıkla"
+                    MonolithFace.SARKAC -> if (breathDriveUi) "4-4-4-4 ritmik nefes eşapmanı aktif" else "Sarkacı çekip bırak • Nefes modunu aç"
+                }
+                Text(
+                    text = hintText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        letterSpacing = 0.2.sp
+                    ),
+                    color = palette.inkSubtle.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
+                )
+            }
+
+            // 3. LOWER INTEGRATED SINGLE-HAND BRAUN CONTROL DECK (Thumb Zone)
+            BraunControlDeck(
+                activeFace = activeFaceUi,
+                soundOn = soundOn,
+                hapticsOn = hapticsOn,
+                isFaceLocked = isFaceLocked,
+                activeSwitches = activeSwitchesUi,
+                signalOrange = signalOrange,
+                isDark = isDark,
+                onSelectFace = { face ->
+                    val ev = ArrayList<FidgetEvent>(2)
+                    engine.snapToFace(face, ev)
+                    dispatchEvents(ev)
+                    activeFaceUi = face
+                    wakeToken += 1
+                    frameCounter += 1L
+                },
+                onOrbitScrub = { deltaYaw ->
+                    val ev = ArrayList<FidgetEvent>(2)
+                    val prevLock = engine.isFaceLocked
+                    engine.isFaceLocked = false
+                    engine.applyOrbitDrag(deltaYaw, 0f, ev)
+                    engine.isFaceLocked = prevLock
+                    dispatchEvents(ev)
+                    wakeToken += 1
+                    frameCounter += 1L
+                },
+                onOrbitScrubEnd = {
+                    engine.isOrbitDragging = false
+                    engine.targetSnapFace = engine.findDominantFace()
+                    wakeToken += 1
+                    frameCounter += 1L
+                },
+                onToggleSound = {
+                    soundOn = !soundOn
+                    if (soundOn) zarHaptics.switchOn() else zarHaptics.switchOff()
+                },
+                onToggleHaptics = {
+                    hapticsOn = !hapticsOn
+                    zarHaptics.switchOn()
+                },
+                onToggleLock = {
+                    isFaceLocked = !isFaceLocked
+                    if (isFaceLocked) zarHaptics.safetyLock() else zarHaptics.switchOff()
+                },
+                onMechanicalUnwind = {
+                    val ev = ArrayList<FidgetEvent>(2)
+                    engine.triggerMechanicalUnwind(ev)
+                    dispatchEvents(ev)
+                    wakeToken += 1
+                    frameCounter += 1L
+                }
+            )
+        }
+    }
+}
+
+private fun routeFaceTouchDown(
+    engine: MonolithPhysicsEngine,
+    face: MonolithFace,
+    u: Float,
+    v: Float,
+    events: MutableList<FidgetEvent>
+): TouchCaptureMode {
+    return when (face) {
+        MonolithFace.VOLAN -> {
+            if (hypot(u, v) <= 0.74f) TouchCaptureMode.FLYWHEEL else TouchCaptureMode.NONE
+        }
+        MonolithFace.SALTER -> {
+            when {
+                v in -0.68f..0.06f -> {
+                    val cols = floatArrayOf(-0.56f, -0.19f, 0.19f, 0.56f)
+                    var bestIdx = -1
+                    var bestDist = 0.22f
+                    for (i in cols.indices) {
+                        val d = abs(u - cols[i])
+                        if (d < bestDist) {
+                            bestDist = d
+                            bestIdx = i
+                        }
+                    }
+                    if (bestIdx != -1) {
+                        engine.flipToggle(bestIdx, events)
+                        TouchCaptureMode.PLUNGER
+                    } else TouchCaptureMode.NONE
+                }
+                v in 0.16f..0.49f -> {
+                    engine.setFader(true, ((u + 0.60f) / 1.20f).coerceIn(0f, 1f), events)
+                    TouchCaptureMode.FADER_A
+                }
+                v in 0.50f..0.82f -> {
+                    engine.setFader(false, ((u + 0.60f) / 1.20f).coerceIn(0f, 1f), events)
+                    TouchCaptureMode.FADER_B
+                }
+                else -> TouchCaptureMode.NONE
+            }
+        }
+        MonolithFace.KLIK -> {
+            when {
+                v in -0.10f..0.44f -> {
+                    val idx = when {
+                        u < -0.24f -> 0
+                        u <= 0.24f -> 1
+                        else -> 2
+                    }
+                    engine.pressPlunger(idx, events)
+                    TouchCaptureMode.PLUNGER
+                }
+                v in 0.48f..0.84f -> {
+                    engine.triggerEjectReset(events)
+                    TouchCaptureMode.EJECT_LATCH
+                }
+                else -> TouchCaptureMode.NONE
+            }
+        }
+        MonolithFace.BULUB -> {
+            if (hypot(u, v) <= 0.76f) TouchCaptureMode.STEEL_BALLS else TouchCaptureMode.NONE
+        }
+        MonolithFace.CARK -> {
+            when {
+                v in -0.74f..0.24f -> TouchCaptureMode.GEAR_PRIMARY
+                v in 0.28f..0.82f -> {
+                    engine.stepRatchetSelector(if (u >= 0f) 1 else -1, events)
+                    TouchCaptureMode.RATCHET_DIAL
+                }
+                else -> TouchCaptureMode.NONE
+            }
+        }
+        MonolithFace.SARKAC -> {
+            when {
+                v in 0.54f..0.84f && abs(u) <= 0.62f -> {
+                    engine.toggleEscapementDrive(events)
+                    TouchCaptureMode.PLUNGER
+                }
+                v in -0.64f..0.52f -> TouchCaptureMode.PENDULUM
+                else -> TouchCaptureMode.NONE
+            }
+        }
+    }
+}
+
+@Composable
+private fun BraunFidgetHeader(
+    activeFace: MonolithFace,
+    rpm: Int,
+    tensionPct: Int,
+    clicks: Int,
+    signalOrange: Color,
+    isDark: Boolean,
+    onBack: () -> Unit
+) {
+    val cardColor = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.88f) else Color(0xFFFAF8F4).copy(alpha = 0.90f)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Back pill with >= 48dp accessible touch target
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .testTag("fidget_back_button")
+                    .semantics { contentDescription = "Ana ekrana dön" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    tint = signalOrange,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = "ZAR · M-01",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${activeFace.code} ${activeFace.label}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp
+                        ),
+                        color = signalOrange
+                    )
+                }
+            }
+
+            // Live Mechanical Telemetry Readouts
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                TelemetryCell(label = "RPM", value = rpm.toString().padStart(3, '0'), highlight = rpm > 0, accent = signalOrange)
+                TelemetryCell(label = "YAY", value = "$tensionPct%", highlight = tensionPct > 35, accent = signalOrange)
+                TelemetryCell(label = "KLİK", value = clicks.toString().padStart(4, '0'), highlight = clicks > 0, accent = signalOrange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryCell(
+    label: String,
+    value: String,
+    highlight: Boolean,
+    accent: Color
+) {
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 9.sp,
+                letterSpacing = 0.6.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp
+            ),
+            color = if (highlight) accent else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun BraunControlDeck(
+    activeFace: MonolithFace,
+    soundOn: Boolean,
+    hapticsOn: Boolean,
+    isFaceLocked: Boolean,
+    activeSwitches: Int,
+    signalOrange: Color,
+    isDark: Boolean,
+    onSelectFace: (MonolithFace) -> Unit,
+    onOrbitScrub: (Float) -> Unit,
+    onOrbitScrubEnd: () -> Unit,
+    onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit,
+    onToggleLock: () -> Unit,
+    onMechanicalUnwind: () -> Unit
+) {
+    val deckBg = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.94f) else Color(0xFFF9F7F2).copy(alpha = 0.95f)
+    val deckBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+    val slotBg = if (isDark) Color(0xFF101216) else Color(0xFFE7E3DA)
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = deckBg,
+        border = BorderStroke(1.dp, deckBorder),
+        shadowElevation = if (isDark) 6.dp else 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("fidget_control_deck")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Row 1: 6-Face Direct Braun Selector Buttons (One-Thumb Instant Face Switch)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                MonolithFace.entries.forEach { face ->
+                    val selected = face == activeFace
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) signalOrange else slotBg,
+                        border = if (selected) null else BorderStroke(0.75.dp, deckBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectFace(face) }
+                            .testTag("fidget_face_btn_${face.code}")
+                            .semantics { contentDescription = "Yüz ${face.code} ${face.label}" }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = face.code,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                ),
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = face.label.take(4),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 8.sp,
+                                    letterSpacing = 0.3.sp
+                                ),
+                                color = if (selected) Color.White.copy(alpha = 0.90f)
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Row 2: Knurled 3D Orbit Thumb-Wheel Scrub Strip (Spin the 3D Monolith with 1 Thumb!)
+            var scrubPhase by remember { mutableStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(slotBg)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = onOrbitScrubEnd,
+                            onDragCancel = onOrbitScrubEnd
+                        ) { change, dragAmount ->
+                            change.consume()
+                            scrubPhase = (scrubPhase + dragAmount) % 24f
+                            onOrbitScrub(dragAmount * 0.0115f)
+                        }
+                    }
+                    .testTag("fidget_orbit_scrub_bar")
+                    .semantics { contentDescription = "3B monoliti yatay döndürme tekeri" },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val spacing = 16f
+                    val count = (size.width / spacing).toInt() + 2
+                    val startX = (scrubPhase % spacing)
+                    val tickColor = if (isDark) Color(0xFF6B7280) else Color(0xFF7B776F)
+                    for (i in -1..count) {
+                        val x = startX + i * spacing
+                        if (x in 12f..(size.width - 12f)) {
+                            val distFromMid = abs(x - size.width * 0.5f) / (size.width * 0.5f)
+                            val alpha = (1f - distFromMid * 0.65f).coerceIn(0.18f, 0.85f)
+                            val h = if (i % 4 == 0) size.height * 0.44f else size.height * 0.26f
+                            drawLine(
+                                color = tickColor.copy(alpha = alpha),
+                                start = Offset(x, size.height * 0.5f - h * 0.5f),
+                                end = Offset(x, size.height * 0.5f + h * 0.5f),
+                                strokeWidth = if (i % 4 == 0) 2.4f else 1.5f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                    // Center Braun signal-orange pointer hairline
+                    drawLine(
+                        color = signalOrange,
+                        start = Offset(size.width * 0.5f, 6f),
+                        end = Offset(size.width * 0.5f, size.height - 6f),
+                        strokeWidth = 3.2f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "◀ 3B ÇEVİR",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                    Text(
+                        text = "LED $activeSwitches/4 ▶",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                }
+            }
+
+            // Row 3: 4 Physical Braun Hardware Switches (SES, TİT, KİLİT, BOŞALT)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DeckToggleKey(
+                    label = if (soundOn) "SES AÇIK" else "SESSİZ",
+                    icon = if (soundOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    active = soundOn,
+                    accent = Color(0xFF22C55E),
+                    slotBg = slotBg,
+                    border = deckBorder,
+                    testTag = "fidget_sound_toggle",
+                    onClick = onToggleSound,
+                    modifier = Modifier.weight(1f)
+                )
+                DeckToggleKey(
+                    label = if (hapticsOn) "TİTREŞİM" else "TİT KAPALI",
+                    icon = Icons.Default.Vibration,
+                    active = hapticsOn,
+                    accent = Color(0xFF22C55E),
+                    slotBg = slotBg,
+                    border = deckBorder,
+                    testTag = "fidget_haptic_toggle",
+                    onClick = onToggleHaptics,
+                    modifier = Modifier.weight(1f)
+                )
+                DeckToggleKey(
+                    label = if (isFaceLocked) "YÜZ KİLİT" else "3B SERBEST",
+                    icon = if (isFaceLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    active = isFaceLocked,
+                    accent = signalOrange,
+                    slotBg = slotBg,
+                    border = deckBorder,
+                    testTag = "fidget_lock_toggle",
+                    onClick = onToggleLock,
+                    modifier = Modifier.weight(1f)
+                )
+                DeckToggleKey(
+                    label = "BOŞALT",
+                    icon = Icons.Default.Refresh,
+                    active = true,
+                    accent = signalOrange,
+                    slotBg = signalOrange.copy(alpha = if (isDark) 0.22f else 0.14f),
+                    border = signalOrange.copy(alpha = 0.45f),
+                    testTag = "fidget_unwind_button",
+                    onClick = onMechanicalUnwind,
+                    modifier = Modifier.weight(0.9f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckToggleKey(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    accent: Color,
+    slotBg: Color,
+    border: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(13.dp),
+        color = slotBg,
+        border = BorderStroke(1.dp, border),
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+            .semantics { contentDescription = label }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (active) accent else MaterialTheme.colorScheme.outlineVariant)
+                )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp
+                ),
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

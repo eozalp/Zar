@@ -32,7 +32,13 @@ enum class TactileSoundKind {
     /** Spring-loaded cassette eject latch ("kır-çıt-tok"). */
     EJECT,
     /** Authoritative twin steel safety-bolt latch ("kı-çıt"). */
-    SAFETY_LOCK
+    SAFETY_LOCK,
+    /** High-Q chrome steel ball-bearing impact / magnetic dimple lock ("tink!"). */
+    BALL_CLINK,
+    /** Heavy brass gear / 90-degree monolith face-snap magnetic lock ("kı-tok!"). */
+    RATCHET_CLUNK,
+    /** Watchmaker hairspring recoil / damped pendulum release ("vıın-tık"). */
+    SPRING_BOING
 }
 
 /**
@@ -47,7 +53,7 @@ enum class TactileSoundKind {
  */
 object ZarTactileAudioEngine {
     private const val SAMPLE_RATE = 44_100
-    private const val CACHE_VERSION = "v3"
+    private const val CACHE_VERSION = "v4"
 
     private val initialized = AtomicBoolean(false)
     private val initializing = AtomicBoolean(false)
@@ -106,10 +112,19 @@ object ZarTactileAudioEngine {
         }
     }
 
-    fun play(context: Context?, kind: TactileSoundKind, enabled: Boolean) {
+    fun play(
+        context: Context?,
+        kind: TactileSoundKind,
+        enabled: Boolean,
+        pitchScale: Float = 1.0f
+    ) {
         if (!enabled || context == null) return
         val now = System.currentTimeMillis()
-        val minGap = if (kind == TactileSoundKind.TICK) 24L else 14L
+        val minGap = when (kind) {
+            TactileSoundKind.TICK -> 18L
+            TactileSoundKind.BALL_CLINK -> 22L
+            else -> 14L
+        }
         val prev = lastPlayedMs.get()
         if (now - prev < minGap) return
         lastPlayedMs.set(now)
@@ -129,7 +144,8 @@ object ZarTactileAudioEngine {
         val isReady = synchronized(loadedIds) { sid in loadedIds }
         if (!isReady) return
 
-        val (vol, rate) = when (kind) {
+        val clampedPitch = pitchScale.coerceIn(0.65f, 1.65f)
+        val (vol, baseRate) = when (kind) {
             // Subtle organic micro-variation in pitch (+/- 2%) makes rapid wheel ticks feel truly analog!
             TactileSoundKind.TICK -> 0.72f to (0.985f + ((now % 7L) * 0.005f))
             TactileSoundKind.SWITCH_ON -> 0.88f to 1.0f
@@ -137,9 +153,13 @@ object ZarTactileAudioEngine {
             TactileSoundKind.TAPE_KEY -> 0.78f to 1.0f
             TactileSoundKind.EJECT -> 0.90f to 1.0f
             TactileSoundKind.SAFETY_LOCK -> 0.92f to 1.0f
+            TactileSoundKind.BALL_CLINK -> 0.74f to (0.96f + ((now % 9L) * 0.01f))
+            TactileSoundKind.RATCHET_CLUNK -> 0.90f to 1.0f
+            TactileSoundKind.SPRING_BOING -> 0.76f to 1.0f
         }
+        val finalRate = (baseRate * clampedPitch).coerceIn(0.5f, 2.0f)
         runCatching {
-            pool.play(sid, vol, vol, 1, 0, rate)
+            pool.play(sid, vol, vol, 1, 0, finalRate)
         }
     }
 
@@ -230,6 +250,41 @@ object ZarTactileAudioEngine {
                     steel + lockBody + low
                 } else 0.0
                 bolt1 + bolt2
+            }
+        }
+        TactileSoundKind.BALL_CLINK -> {
+            // 38ms chrome steel ball-bearing impact / magnetic dimple snap ("tink!")
+            buildWave(durationMs = 38, masterGain = 0.86) { t, noise ->
+                val contact = exp(-t * 2100.0) * noise * 0.82
+                val steel1 = exp(-t * 165.0) * sin(2.0 * PI * 4420.0 * t) * 0.78
+                val steel2 = exp(-t * 240.0) * sin(2.0 * PI * 7180.0 * t) * 0.48
+                val brassDish = exp(-t * 290.0) * sin(2.0 * PI * 1920.0 * t) * 0.36
+                contact + steel1 + steel2 + brassDish
+            }
+        }
+        TactileSoundKind.RATCHET_CLUNK -> {
+            // 54ms heavy magnetic face-snap / Leica selector detent ("kı-tok!")
+            buildWave(durationMs = 54, masterGain = 0.94) { t, noise ->
+                val tooth = exp(-t * 1300.0) * (noise * 0.85 + sin(2.0 * PI * 2700.0 * t) * 0.55)
+                val t2 = t - 0.008
+                val magnetSeat = if (t2 >= 0.0) {
+                    val body = exp(-t2 * 165.0) * sin(2.0 * PI * 540.0 * t2) * 0.88
+                    val sub = exp(-t2 * 120.0) * sin(2.0 * PI * 215.0 * t2) * 0.76
+                    val ring = exp(-t2 * 410.0) * sin(2.0 * PI * 3380.0 * t2) * 0.44
+                    body + sub + ring
+                } else 0.0
+                tooth + magnetSeat
+            }
+        }
+        TactileSoundKind.SPRING_BOING -> {
+            // 76ms subtle damped watchmaker hairspring recoil / pendulum release
+            buildWave(durationMs = 76, masterGain = 0.82) { t, noise ->
+                val release = exp(-t * 1400.0) * noise * 0.55
+                val sweep = 620.0 + 380.0 * exp(-t * 28.0)
+                val coil = exp(-t * 58.0) * sin(2.0 * PI * sweep * t) * 0.75
+                val harmonic = exp(-t * 95.0) * sin(2.0 * PI * (sweep * 2.02) * t) * 0.34
+                val chassis = exp(-t * 180.0) * sin(2.0 * PI * 290.0 * t) * 0.45
+                release + coil + harmonic + chassis
             }
         }
     }
