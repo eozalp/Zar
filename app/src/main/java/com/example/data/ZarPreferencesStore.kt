@@ -56,9 +56,6 @@ data class ZarPreferences(
     val eyecandyEffectsEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
     val tactileSoundEnabled: Boolean = true,
-    val edgeWheelEnabled: Boolean = false,
-    val edgeWheelVerticalPosition: Float = 0.66f,
-    val edgeWheelSensitivity: Float = 1.0f,
     val wifiPreferHttps: Boolean = true,
     val wifiRequirePin: Boolean = false,
     val contactsPermissionAskedBefore: Boolean = false,
@@ -114,9 +111,6 @@ class ZarPreferencesStore(private val context: Context) {
         val EYECANDY_EFFECTS_ENABLED = booleanPreferencesKey("eyecandy_effects_enabled")
         val HAPTIC = booleanPreferencesKey("haptic_feedback")
         val TACTILE_SOUND = booleanPreferencesKey("tactile_sound_enabled")
-        val EDGE_WHEEL_ENABLED = booleanPreferencesKey("edge_wheel_enabled")
-        val EDGE_WHEEL_VERTICAL_POS = floatPreferencesKey("edge_wheel_vertical_pos")
-        val EDGE_WHEEL_SENSITIVITY = floatPreferencesKey("edge_wheel_sensitivity")
         val CONTACT_DEFAULT_CHANNELS = stringPreferencesKey("contact_default_channels_v1")
         val WIFI_HTTPS = booleanPreferencesKey("wifi_prefer_https")
         val WIFI_PIN = booleanPreferencesKey("wifi_require_pin")
@@ -193,9 +187,6 @@ class ZarPreferencesStore(private val context: Context) {
             eyecandyEffectsEnabled = prefs[Keys.EYECANDY_EFFECTS_ENABLED] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             tactileSoundEnabled = prefs[Keys.TACTILE_SOUND] ?: true,
-            edgeWheelEnabled = prefs[Keys.EDGE_WHEEL_ENABLED] ?: false,
-            edgeWheelVerticalPosition = (prefs[Keys.EDGE_WHEEL_VERTICAL_POS] ?: 0.66f).coerceIn(0.20f, 0.86f),
-            edgeWheelSensitivity = (prefs[Keys.EDGE_WHEEL_SENSITIVITY] ?: 1.0f).coerceIn(0.65f, 1.50f),
             wifiPreferHttps = prefs[Keys.WIFI_HTTPS] ?: true,
             wifiRequirePin = prefs[Keys.WIFI_PIN] ?: false,
             contactsPermissionAskedBefore = prefs[Keys.CONTACTS_ASKED] ?: false,
@@ -333,18 +324,6 @@ class ZarPreferencesStore(private val context: Context) {
 
     suspend fun setTactileSoundEnabled(enabled: Boolean) {
         context.zarDataStore.edit { it[Keys.TACTILE_SOUND] = enabled }
-    }
-
-    suspend fun setEdgeWheelEnabled(enabled: Boolean) {
-        context.zarDataStore.edit { it[Keys.EDGE_WHEEL_ENABLED] = enabled }
-    }
-
-    suspend fun setEdgeWheelVerticalPosition(position: Float) {
-        context.zarDataStore.edit { it[Keys.EDGE_WHEEL_VERTICAL_POS] = position.coerceIn(0.20f, 0.86f) }
-    }
-
-    suspend fun setEdgeWheelSensitivity(sensitivity: Float) {
-        context.zarDataStore.edit { it[Keys.EDGE_WHEEL_SENSITIVITY] = sensitivity.coerceIn(0.65f, 1.50f) }
     }
 
     suspend fun setContactDefaultChannel(contactId: String, actionId: String?) {

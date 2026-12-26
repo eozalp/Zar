@@ -620,9 +620,6 @@ private fun ZarAppRoot(
             ) {
                 val file = state.activePreviewFile ?: lastPreviewFile
                 if (file != null) {
-                    BackHandler(enabled = state.activePreviewFile != null) {
-                        viewModel.closeFilePreview()
-                    }
                     UniversalFilePreviewOverlay(
                         file = file,
                         content = state.previewContent,

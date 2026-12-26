@@ -167,7 +167,8 @@ import com.example.ui.components.ContactCommandRow
 import com.example.ui.components.ContextualScreenRimOverlay
 import com.example.ui.components.DuplicateFilesCardView
 import com.example.ui.components.DynamicStatusPill
-import com.example.ui.components.FolderNavigationBar
+import com.example.ui.components.FileControlDock
+import com.example.ui.components.FileEmptyStateCard
 import com.example.ui.components.GraduatedFileRow
 import com.example.ui.components.GraduatedFolderRow
 import com.example.ui.components.HomeLongPressMenuSheet
@@ -472,10 +473,19 @@ fun LauncherHomeScreen(
         }
     }
 
-    // Compact clock string for Living Status Island when Home keyboard opens
-    val compactClockText = remember(isHomeImeOpen) {
-        if (!isHomeImeOpen) null
-        else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    // Compact clock string for Living Status Island when Home keyboard opens — ticks cleanly on exact minute boundaries (0 cost when IME closed)
+    val compactClockFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val compactClockText by produceState<String?>(initialValue = null, isHomeImeOpen) {
+        if (!isHomeImeOpen) {
+            value = null
+            return@produceState
+        }
+        while (true) {
+            val nowMs = System.currentTimeMillis()
+            value = compactClockFormatter.format(Date(nowMs))
+            val msUntilNextMinute = (60_000L - (nowMs % 60_000L)).coerceIn(500L, 60_000L)
+            delay(msUntilNextMinute)
+        }
     }
     val isTorchLiveOn = state.hardwareToggleStates[HardwareToggleId.TORCH] == true
 
@@ -661,6 +671,7 @@ fun LauncherHomeScreen(
                         } else {
                             val tunableResultCount = when {
                                 state.fileMatches.isNotEmpty() -> state.fileMatches.size
+                                state.folderMatches.isNotEmpty() -> state.folderMatches.size
                                 state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size.coerceAtMost(10)
                                 state.contactActionMatches.isNotEmpty() && state.commandPlan?.primary != null -> state.contactActionMatches.size.coerceAtMost(8)
                                 state.inputText.isNotBlank() && state.universalMatches.isNotEmpty() -> state.universalMatches.size.coerceAtMost(10)
@@ -1632,15 +1643,14 @@ private fun ActiveContentArea(
         val hasContacts = state.contactActionMatches.isNotEmpty() && intent != null
 
         when {
-            state.fileMatches.isNotEmpty() && intent?.domain == CommandDomain.FILES -> {
-                val beforeFiles = headerPrefix +
+            (state.fileMatches.isNotEmpty() || state.folderMatches.isNotEmpty()) && intent?.domain == CommandDomain.FILES -> {
+                val beforeRows = headerPrefix +
                     (if (hasUniversal) 1 else 0) +
                     (if (hasCreatures) 1 else 0) +
                     (if (state.contactActionMatches.isNotEmpty()) 1 else 0) +
-                    1 + // file_band_selector
-                    (if (state.folderStack.isNotEmpty()) 1 else 0) +
-                    state.folderMatches.size
-                val targetIndex = (beforeFiles + sel).coerceAtLeast(0)
+                    1 + // unified file_control_dock
+                    (if (state.fileMatches.isNotEmpty()) state.folderMatches.size else 0)
+                val targetIndex = (beforeRows + sel).coerceAtLeast(0)
                 val visible = listState.layoutInfo.visibleItemsInfo
                 val targetInfo = visible.firstOrNull { it.index == targetIndex }
                 val vpStart = listState.layoutInfo.viewportStartOffset
@@ -1726,8 +1736,10 @@ private fun ActiveContentArea(
         ?: if (visualStyle.translucentSurfaces && visualStyle.isWallpaperBackdrop) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
         } else null
-    val fileSearchHighlight = remember(intent?.freeWords) {
-        intent?.freeWords?.joinToString(" ").orEmpty()
+    val fileSearchHighlight = remember(intent?.freeWords, intent?.quotedPayloads) {
+        val positiveWords = intent?.freeWords.orEmpty().filterNot { it.trim().startsWith("-") }
+        val phrases = intent?.quotedPayloads.orEmpty()
+        (positiveWords + phrases).joinToString(" ").trim()
     }
     val contactQuickActions = remember(state.preferences.quickActions) {
         state.preferences.enabledActionsFor(QuickActionTarget.CONTACT)
@@ -1738,6 +1750,7 @@ private fun ActiveContentArea(
     val fileQuickActions = remember(state.preferences.quickActions) {
         state.preferences.enabledActionsFor(QuickActionTarget.FILE)
     }
+    val isFilesDomainActive = intent?.domain == CommandDomain.FILES
 
     LazyColumn(
         state = listState,
@@ -1746,10 +1759,13 @@ private fun ActiveContentArea(
             .fadingVerticalEdges(topFadeHeight = 16.dp, bottomFadeHeight = 10.dp)
             .clipToBounds()
             .nestedScroll(dismissImeScroll)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (isFilesDomainActive) 12.dp else 16.dp),
         reverseLayout = thumbFirst,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, if (thumbFirst) Alignment.Bottom else Alignment.Top)
+        contentPadding = PaddingValues(top = 10.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(
+            if (isFilesDomainActive) 4.dp else 8.dp,
+            if (thumbFirst) Alignment.Bottom else Alignment.Top
+        )
     ) {
         // 1. Contextual permission / folder prompts — closest to thumb when action is blocked
         if (!state.hasContactsPermission &&
@@ -2063,128 +2079,50 @@ private fun ActiveContentArea(
                     }
                 }
             } else {
-                // Vintage Radio Mechanical Band Selector for Files (TÜM · IMG · VID · DOC · KOD) + Sort Toggle (right at thumb edge)
-                item(key = "file_band_selector") {
-                    val fileBands = remember { listOf("TÜM", "IMG", "VID", "DOC", "KOD") }
-                    val bandTokens = remember { listOf("", ".img", ".vid", ".doc", ".code") }
-                    val activeBandIdx = when {
-                        com.example.grammar.FileFilterFacet.IMAGE in intent.fileFilters -> 1
-                        com.example.grammar.FileFilterFacet.VIDEO in intent.fileFilters -> 2
-                        com.example.grammar.FileFilterFacet.DOCUMENT in intent.fileFilters -> 3
-                        com.example.grammar.FileFilterFacet.CODE in intent.fileFilters -> 4
-                        else -> 0
+                // Unified Thumb-Zone File Control Dock (Breadcrumbs/Status + 7-Way Sort + Multi-Filter + Actions + 6-Band Category Rail)
+                item(key = "file_control_dock") {
+                    val totalMatchedBytes = remember(state.fileMatches) {
+                        state.fileMatches.sumOf { it.sizeBytes }
                     }
-                    val isSizeSort = intent.sort == com.example.grammar.SortFacet.SIZE_DESC
-                    val fileSortHaptics = rememberZarHaptics(state.preferences.hapticFeedback)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BraunBandSelector(
-                            labels = fileBands,
-                            selectedIndex = activeBandIdx,
-                            hapticEnabled = state.preferences.hapticFeedback,
-                            onSelectIndex = { idx ->
-                                val baseParts = state.inputText
-                                    .trim()
-                                    .split(Regex("\\s+"))
-                                    .filterNot { tok ->
-                                        val lower = tok.lowercase()
-                                        lower in setOf(".img", ".vid", ".doc", ".code", ".aud", ".resim", ".video", ".belge", ".kod")
-                                    }
-                                    .toMutableList()
-                                if (baseParts.isEmpty() || !baseParts.first().startsWith(".")) {
-                                    baseParts.add(0, ".d")
-                                }
-                                val chosenToken = bandTokens[idx]
-                                if (chosenToken.isNotEmpty()) {
-                                    baseParts.add(1, chosenToken)
-                                }
-                                viewModel.onInputChanged(baseParts.joinToString(" ") + " ")
-                            },
-                            testTag = "file_filter_band_selector",
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(11.dp))
-                                .clickable {
-                                    if (!isSizeSort) fileSortHaptics.switchOn() else fileSortHaptics.switchOff()
-                                    val parts = state.inputText
-                                        .trim()
-                                        .split(Regex("\\s+"))
-                                        .filterNot { it.lowercase() in setOf(".big", ".size", ".boyut", ".new", ".yeni") }
-                                        .toMutableList()
-                                    if (parts.isEmpty() || !parts.first().startsWith(".")) {
-                                        parts.add(0, ".d")
-                                    }
-                                    if (!isSizeSort) parts.add(".size")
-                                    viewModel.onInputChanged(parts.joinToString(" ") + " ")
-                                }
-                                .testTag("file_sort_toggle_btn"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(11.dp),
-                                color = if (isSizeSort) braunSignalOrange().copy(alpha = 0.16f)
-                                else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.84f),
-                                border = BorderStroke(
-                                    0.85.dp,
-                                    if (isSizeSort) braunSignalOrange().copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.size(width = 40.dp, height = 36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.SwapVert,
-                                        contentDescription = if (isSizeSort) "Boyuta göre sıralı" else "Tarihe göre sıralı",
-                                        tint = if (isSizeSort) braunSignalOrange() else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    if (isSizeSort) {
-                                        BraunIndicatorLed(
-                                            isOn = true,
-                                            size = 4.5.dp,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = 4.dp, end = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    val hasSearchQuery = intent.freeWords.isNotEmpty() ||
+                        intent.quotedPayloads.isNotEmpty() ||
+                        intent.globPatterns.isNotEmpty()
+                    FileControlDock(
+                        fileCount = state.fileMatches.size,
+                        folderCount = state.folderMatches.size,
+                        totalBytes = totalMatchedBytes,
+                        activeFilters = intent.fileFilters,
+                        activeSort = intent.sort,
+                        hasSearchQuery = hasSearchQuery,
+                        folderStack = state.folderStack,
+                        copiedItemLabel = state.copiedItemLabel,
+                        hapticEnabled = state.preferences.hapticFeedback,
+                        onSelectCategory = viewModel::setFileCategoryFilter,
+                        onSelectSort = viewModel::setFileSort,
+                        onToggleSecondaryFilter = viewModel::toggleFileModifierFilter,
+                        onRemoveFilter = viewModel::removeFileFilter,
+                        onClearAllFilters = viewModel::clearAllFileFilters,
+                        onNavigateBack = viewModel::navigateFolderUp,
+                        onJumpToFolderIndex = viewModel::jumpToFolderBreadcrumb,
+                        onExitToRoot = viewModel::exitFolderNavigation,
+                        onPasteCopied = viewModel::pasteCopiedIntoCurrentFolder,
+                        onClearCopied = viewModel::clearCopiedBuffer,
+                        onCreateSubfolder = viewModel::openCreateFolderDialog,
+                        onZipCurrentFolder = viewModel::zipCurrentFolder,
+                        onServeWifi = {
+                            if (state.folderStack.isNotEmpty()) viewModel.serveCurrentFolderWifi()
+                            else viewModel.serveFilteredFilesWifi()
+                        },
+                        onMountFolder = viewModel::openStorageMountSheet
+                    )
                 }
 
-                // Thumb-zone Folder Navigation Bar (Back + Breadcrumbs + New Folder + ZIP + Wi-Fi + Paste)
-                if (state.folderStack.isNotEmpty()) {
-                    item(key = "folder_nav_bar_item") {
-                        FolderNavigationBar(
-                            folderStack = state.folderStack,
-                            copiedItemLabel = state.copiedItemLabel,
-                            onNavigateBack = viewModel::navigateFolderUp,
-                            onJumpToIndex = viewModel::jumpToFolderBreadcrumb,
-                            onExitToRoot = viewModel::exitFolderNavigation,
-                            onPasteCopied = viewModel::pasteCopiedIntoCurrentFolder,
-                            onClearCopied = viewModel::clearCopiedBuffer,
-                            onCreateSubfolder = viewModel::openCreateFolderDialog,
-                            onZipCurrentFolder = viewModel::zipCurrentFolder,
-                            onServeCurrentFolderWifi = viewModel::serveCurrentFolderWifi
-                        )
-                    }
-                }
-
-                // Folders right near thumb (tap to browse inside & keep typing below to filter/search)
+                // Compact Folders near thumb (tap to enter; active sort & filters preserved!)
                 if (state.folderMatches.isNotEmpty()) {
-                    itemsIndexed(state.folderMatches, key = { _, folder -> "dir_${folder.id}" }) { _, folder ->
+                    itemsIndexed(state.folderMatches, key = { _, folder -> "dir_${folder.id}" }) { idx, folder ->
                         GraduatedFolderRow(
                             folder = folder,
-                            isSelected = false,
+                            isSelected = state.fileMatches.isEmpty() && idx == state.selectedIndex,
                             hapticEnabled = state.preferences.hapticFeedback,
                             highlightQuery = fileSearchHighlight,
                             highlightEnabled = state.preferences.highlightMatchText,
@@ -2199,13 +2137,14 @@ private fun ActiveContentArea(
                     }
                 }
 
-                // Files with 5-stage graduated left-swipe (Paylaş -> Kopyala -> Wi-Fi -> Taşı/Ad -> Sil with small-icon confirm)
+                // Compact High-Density Files with 5-stage graduated left-swipe (no flicker on sort/filter)
                 itemsIndexed(state.fileMatches, key = { _, f -> f.documentUri.toString() }) { idx, file ->
                     GraduatedFileRow(
                         file = file,
                         isSelected = idx == state.selectedIndex,
                         hapticEnabled = state.preferences.hapticFeedback,
                         showThumbnails = state.preferences.showFileThumbnails,
+                        showFolderContext = state.folderStack.isEmpty(),
                         highlightQuery = fileSearchHighlight,
                         highlightEnabled = state.preferences.highlightMatchText,
                         fileQuickActions = fileQuickActions,
@@ -2219,82 +2158,22 @@ private fun ActiveContentArea(
                         onActionWifiServe = { viewModel.serveSingleFileWifi(file) },
                         onActionMoveOrRename = { viewModel.openFileHoldMenu(file) },
                         onConfirmedDelete = { viewModel.deleteFileDirectly(file) },
-                        modifier = (if (useSpring) Modifier.animateItem() else Modifier)
-                            .cascadeRevealItem(index = idx, revealKey = file.documentUri)
+                        modifier = if (useSpring) Modifier.animateItem() else Modifier
                     )
                 }
 
-                if (state.folderStack.isNotEmpty() && state.folderMatches.isEmpty() && state.fileMatches.isEmpty() && !state.isIndexingFiles) {
-                    item(key = "empty_folder_hint") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Bu klasörde eşleşen dosya veya alt klasör yok.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                            )
-                        }
-                    }
-                }
-
-                item(key = "file_bar") {
-                    val fileBarHaptics = rememberZarHaptics(state.preferences.hapticFeedback)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val summary = when {
-                            state.isIndexingFiles -> "Taranıyor..."
-                            state.folderMatches.isNotEmpty() -> "${state.folderMatches.size} klasör · ${state.fileMatches.size} dosya"
-                            else -> "${state.fileMatches.size} dosya"
-                        }
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (state.folderMatches.isEmpty() && state.fileMatches.isEmpty() && !state.isIndexingFiles) {
+                    item(key = "empty_file_state") {
+                        val hasFiltersOrSearch = intent.fileFilters.isNotEmpty() ||
+                            intent.sort != null ||
+                            intent.freeWords.isNotEmpty() ||
+                            intent.quotedPayloads.isNotEmpty() ||
+                            intent.globPatterns.isNotEmpty()
+                        FileEmptyStateCard(
+                            hasFiltersOrSearch = hasFiltersOrSearch,
+                            inFolderName = state.folderStack.lastOrNull()?.name,
+                            onClearFilters = viewModel::clearAllFileFilters
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    fileBarHaptics.tapeKey()
-                                    viewModel.openStorageMountSheet()
-                                },
-                                modifier = Modifier.testTag("open_sd_storage_bar_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SdStorage,
-                                    contentDescription = "SD kart ve klasörler",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            if (state.fileMatches.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        fileBarHaptics.tapeKey()
-                                        viewModel.serveFilteredFilesWifi()
-                                    },
-                                    modifier = Modifier.testTag("serve_filtered_wifi_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.WifiTethering,
-                                        contentDescription = "Wi-Fi ile paylaş",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 

@@ -63,9 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,6 +81,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.system.FileCategory
 import com.example.system.SafFileItem
+import com.example.ui.components.ZarKinematics
 import com.example.ui.components.frostedMicroGrain
 import com.example.ui.components.glassGlossSheen
 import com.example.ui.components.rememberZarHaptics
@@ -320,13 +323,16 @@ fun PinnedPreviewOverlay(
                         scaleY = gooeyScaleY
                     }
                     .pointerInput(file.documentUri, containerW, containerH, cardW, cardH) {
+                        val velocityTracker = VelocityTracker()
                         detectDragGestures(
                             onDragStart = {
+                                velocityTracker.resetTracking()
                                 isDraggingPip = true
                                 edgeDetentFired = false
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 offsetX += dragAmount.x
                                 offsetY += dragAmount.y
                                 val pastEdge = offsetX < -edgeTrigger || offsetX + cardW > containerW + edgeTrigger
@@ -344,20 +350,31 @@ fun PinnedPreviewOverlay(
                                 offsetY = offsetY.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
                             },
                             onDragEnd = {
+                                val vel = velocityTracker.calculateVelocity()
                                 isDraggingPip = false
                                 edgeDetentFired = false
+                                val projected = ZarKinematics.projectCoastOffset(
+                                    position = Offset(offsetX, offsetY),
+                                    velocityPxPerSec = Offset(vel.x, vel.y),
+                                    friction = 5.0f,
+                                    maxThrowPx = 420f
+                                )
+                                val flickDockLeft = offsetX < -edgeTrigger ||
+                                    (offsetX < marginPx * 2f && vel.x < -1150f)
+                                val flickDockRight = offsetX + cardW > containerW + edgeTrigger ||
+                                    (offsetX + cardW > containerW - marginPx * 2f && vel.x > 1150f)
                                 when {
-                                    offsetX < -edgeTrigger -> {
+                                    flickDockLeft -> {
                                         haptics.stage2Lock()
                                         dockedEdge = DockedEdge.LEFT
                                     }
-                                    offsetX + cardW > containerW + edgeTrigger -> {
+                                    flickDockRight -> {
                                         haptics.stage2Lock()
                                         dockedEdge = DockedEdge.RIGHT
                                     }
                                     else -> {
-                                        offsetX = offsetX.coerceIn(marginPx, (containerW - cardW - marginPx).coerceAtLeast(marginPx))
-                                        offsetY = offsetY.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
+                                        offsetX = projected.x.coerceIn(marginPx, (containerW - cardW - marginPx).coerceAtLeast(marginPx))
+                                        offsetY = projected.y.coerceIn(topSafePx, (containerH - cardH - bottomSafePx).coerceAtLeast(topSafePx))
                                     }
                                 }
                             }
@@ -393,25 +410,31 @@ fun PinnedPreviewOverlay(
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = file.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Text(
+                            text = file.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
                             Text(
                                 text = when (cardMode) {
-                                    PinnedCardMode.COMPACT -> "Çift tık: büyüt · kenara it: gizle"
-                                    PinnedCardMode.READING -> "Okuma modu · çift tık: hayalet"
-                                    PinnedCardMode.GHOST -> "Hayalet cam · çift tık: kompakt"
+                                    PinnedCardMode.COMPACT -> "1×"
+                                    PinnedCardMode.READING -> "2×"
+                                    PinnedCardMode.GHOST -> "◐"
                                 },
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
                         IconButton(
@@ -459,6 +482,7 @@ fun PinnedPreviewOverlay(
                         PinnedPreviewBody(
                             file = file,
                             content = content,
+                            hapticEnabled = hapticEnabled,
                             onSelectPdfPage = onSelectPdfPage
                         )
                     }
@@ -472,10 +496,12 @@ fun PinnedPreviewOverlay(
 internal fun PinnedPreviewBody(
     file: SafFileItem,
     content: FilePreviewContent,
+    hapticEnabled: Boolean = true,
     onSelectPdfPage: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val zarHaptics = rememberZarHaptics(hapticEnabled)
     when (content) {
         is FilePreviewContent.ImageContent -> {
             val dataModel: Any = remember(file.documentUri, file.localPath) {
@@ -518,7 +544,12 @@ internal fun PinnedPreviewBody(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             IconButton(
-                                onClick = { if (content.currentPage > 0) onSelectPdfPage(content.currentPage - 1) },
+                                onClick = {
+                                    if (content.currentPage > 0) {
+                                        zarHaptics.tick()
+                                        onSelectPdfPage(content.currentPage - 1)
+                                    }
+                                },
                                 enabled = content.currentPage > 0
                             ) {
                                 Icon(
@@ -530,10 +561,16 @@ internal fun PinnedPreviewBody(
                             Text(
                                 text = "${content.currentPage + 1}/${content.pageCount}",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.SemiBold
                             )
                             IconButton(
-                                onClick = { if (content.currentPage < content.pageCount - 1) onSelectPdfPage(content.currentPage + 1) },
+                                onClick = {
+                                    if (content.currentPage < content.pageCount - 1) {
+                                        zarHaptics.tick()
+                                        onSelectPdfPage(content.currentPage + 1)
+                                    }
+                                },
                                 enabled = content.currentPage < content.pageCount - 1
                             ) {
                                 Icon(
@@ -632,6 +669,68 @@ internal fun PinnedPreviewBody(
                         text = "$hex  $ascii",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        is FilePreviewContent.VideoContent -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF101216))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Movie,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = buildString {
+                        if (content.resolution.isNotBlank()) {
+                            append(content.resolution)
+                        }
+                        if (content.durationMs > 0L) {
+                            if (isNotEmpty()) append(" · ")
+                            append(formatDuration(content.durationMs))
+                        }
+                    }.ifBlank { file.formattedSize },
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        is FilePreviewContent.ArchiveContent -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "${content.totalEntries} öğe · ${file.formattedSize}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                content.entries.take(4).forEach { entry ->
+                    Text(
+                        text = entry.name,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

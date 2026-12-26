@@ -45,6 +45,8 @@ object InstantCalculator {
     private val phoneLikeGuardRegex = Regex(
         """^(?:\+\d[\d\s\-()]{5,}|0\d{2,3}[\s\-]\d{3}[\s\-]?\d{2}[\s\-]?\d{2}|\(\d{3}\)\s*\d{3}[\s\-]\d{4}|\d{3}-\d{3}-\d{4})$"""
     )
+    private val yuzdeRegex = Regex("""^(\d+(?:\.\d+)?)\s+yuzde\s+(\d+(?:\.\d+)?)$""")
+    private val whitespaceRegex = Regex("\\s+")
 
     fun evaluate(rawInput: String): CalcResult? {
         val trimmed = rawInput.trim()
@@ -64,7 +66,7 @@ object InstantCalculator {
             .replace(',', '.')
 
         // Handle "25 yuzde 480" -> 25% of 480
-        val yuzdeMatch = Regex("""^(\d+(?:\.\d+)?)\s+yuzde\s+(\d+(?:\.\d+)?)$""").matchEntire(prepared)
+        val yuzdeMatch = yuzdeRegex.matchEntire(prepared)
         if (yuzdeMatch != null) {
             val pct = yuzdeMatch.groupValues[1].toDoubleOrNull() ?: return null
             val base = yuzdeMatch.groupValues[2].toDoubleOrNull() ?: return null
@@ -93,7 +95,7 @@ object InstantCalculator {
 
     private fun tryUnitConversion(trimmed: String): CalcResult? {
         val norm = ZarTokenizer.normalize(trimmed).replace(',', '.')
-        val parts = norm.split(Regex("\\s+")).filter { it != "to" && it != "icin" }
+        val parts = norm.split(whitespaceRegex).filter { it != "to" && it != "icin" }
         if (parts.size != 3) return null
         val amount = parts[0].toDoubleOrNull() ?: return null
         val from = parts[1]

@@ -112,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.grammar.FileCommandMutator
 import com.example.grammar.ProactivePrediction
 import com.example.grammar.RawTokenKind
 import com.example.grammar.TokenChip
@@ -324,19 +325,25 @@ fun CommandCapsuleBar(
             if (liveText.isNotEmpty() && showCommandFan) showCommandFan = false
         }
         val isFileBandMode = remember(liveText) {
-            val trimmed = liveText.trim().lowercase()
-            trimmed == ".d" || trimmed.startsWith(".d ") || trimmed.startsWith(".dosya")
+            FileCommandMutator.isFileDomainInput(liveText)
         }
         val filteredNextChips = remember(prediction.nextTokenChips, isFileBandMode) {
             if (!isFileBandMode) prediction.nextTokenChips
             else prediction.nextTokenChips.filterNot { chip ->
                 val tok = chip.displayLabel.trim().lowercase()
-                tok in setOf(".img", ".vid", ".doc", ".code", ".size", ".big", ".new", ".resim", ".video", ".belge", ".kod", ".boyut", ".yeni")
+                tok in setOf(
+                    ".img", ".vid", ".doc", ".code", ".zip", ".aud",
+                    ".resim", ".video", ".belge", ".kod", ".arsiv", ".sesdosya",
+                    ".size", ".smallest", ".big", ".huge", ".small", ".empty",
+                    ".new", ".old", ".today", ".week", ".month", ".az", ".za", ".type", ".tur", ".dup",
+                    ".boyut", ".yeni", ".eski", ".bugün", ".bugun", ".hafta", ".ay", ".yinelenen",
+                    "wi-fi sun", ".sun"
+                )
             }
         }
         val showDotQuickMenu = dotQuickMenuEnabled && liveText == "." && !showCommandFan
-        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size, filteredNextChips.size) {
-            if (prediction.intentBadges.size >= 2 || filteredNextChips.isNotEmpty() || !liveText.startsWith(".") || liveText.length < 2) null
+        val dotSyntaxWhisper = remember(liveText, prediction.intentBadges.size, filteredNextChips.size, isFileBandMode) {
+            if (isFileBandMode || prediction.intentBadges.size >= 2 || filteredNextChips.isNotEmpty() || !liveText.startsWith(".") || liveText.length < 2) null
             else resolveDotSyntaxWhisper(liveText)
         }
         val contextSummary = remember(prediction.intentBadges, isFileBandMode) {
@@ -1402,12 +1409,14 @@ internal fun extractLiveTokenPills(raw: String): List<LiveTokenPill> {
     return result
 }
 
+private val MULTI_SPACE_REGEX = Regex(" {2,}")
+
 internal fun removeTokenRange(raw: String, startIndex: Int, endIndex: Int): String {
     val safeStart = startIndex.coerceIn(0, raw.length)
     val safeEnd = endIndex.coerceIn(safeStart, raw.length)
     val before = raw.substring(0, safeStart)
     val after = raw.substring(safeEnd)
-    return (before + after).replace(Regex(" {2,}"), " ").trimStart()
+    return (before + after).replace(MULTI_SPACE_REGEX, " ").trimStart()
 }
 
 private val HEX_COLOR_REGEX = Regex("""#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b""")

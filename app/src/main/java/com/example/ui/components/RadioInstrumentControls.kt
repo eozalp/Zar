@@ -1,8 +1,10 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -155,22 +160,29 @@ fun RadioTunerScrollWheel(
     val latestOnExecute by rememberUpdatedState(onExecuteSelected)
     val latestOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
 
+    val scope = rememberCoroutineScope()
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
-    var drumPhasePx by remember { mutableFloatStateOf(0f) }
+    var isCoasting by remember { mutableStateOf(false) }
+    val drumPhase = remember { Animatable(0f) }
     var carryPx by remember { mutableFloatStateOf(0f) }
     var autoCruiseDir by remember { mutableIntStateOf(0) }
+    var coastJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(isDragging) {
-        latestOnScrubbingChanged(isDragging)
+    val isScrubActive = isDragging || isCoasting
+    LaunchedEffect(isScrubActive) {
+        latestOnScrubbingChanged(isScrubActive)
     }
     DisposableEffect(Unit) {
-        onDispose { latestOnScrubbingChanged(false) }
+        onDispose {
+            coastJob?.cancel()
+            latestOnScrubbingChanged(false)
+        }
     }
 
     val stepPx = remember(density) { with(density) { 20.dp.toPx() } }
 
-    // Press-scoped Edge Auto-Cruise: runs strictly while thumb holds inside outer 18% zones.
+    // Press-scoped Edge Auto-Cruise: runs strictly while thumb holds inside outer 16% zones.
     LaunchedEffect(isDragging, autoCruiseDir) {
         if (!isDragging || autoCruiseDir == 0) return@LaunchedEffect
         delay(220L)
@@ -179,7 +191,7 @@ fun RadioTunerScrollWheel(
             val maxIdx = (latestTotal - 1).coerceAtLeast(0)
             val canStep = (autoCruiseDir > 0 && cur < maxIdx) || (autoCruiseDir < 0 && cur > 0)
             if (canStep) {
-                drumPhasePx += autoCruiseDir * stepPx * 0.72f
+                drumPhase.snapTo(drumPhase.value + autoCruiseDir * stepPx * 0.72f)
                 latestOnStep(autoCruiseDir)
                 zarHaptics.tick()
             } else {
@@ -248,11 +260,18 @@ fun RadioTunerScrollWheel(
                             }
                         },
                         onTap = { offset ->
+                            coastJob?.cancel()
+                            isCoasting = false
                             val delta = if (offset.x >= trackWidthPx * 0.5f) 1 else -1
                             val cur = latestSelected
                             val next = (cur + delta).coerceIn(0, (latestTotal - 1).coerceAtLeast(0))
                             if (next != cur) {
-                                drumPhasePx += delta * stepPx
+                                scope.launch {
+                                    drumPhase.animateTo(
+                                        targetValue = drumPhase.value + delta * stepPx,
+                                        animationSpec = ZarKinematics.tactileDetent()
+                                    )
+                                }
                                 latestOnStep(delta)
                                 zarHaptics.tick()
                             }
@@ -260,8 +279,12 @@ fun RadioTunerScrollWheel(
                     )
                 }
                 .pointerInput(totalCount, hapticEnabled) {
+                    val velocityTracker = VelocityTracker()
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            coastJob?.cancel()
+                            isCoasting = false
+                            velocityTracker.resetTracking()
                             isDragging = true
                             carryPx = 0f
                             val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
@@ -273,7 +296,8 @@ fun RadioTunerScrollWheel(
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            drumPhasePx += dragAmount
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            scope.launch { drumPhase.snapTo(drumPhase.value + dragAmount) }
                             carryPx += dragAmount
 
                             val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
@@ -295,9 +319,47 @@ fun RadioTunerScrollWheel(
                             }
                         },
                         onDragEnd = {
+                            val vx = velocityTracker.calculateVelocity().x
                             isDragging = false
-                            carryPx = 0f
                             autoCruiseDir = 0
+                            val coastDist = ZarKinematics.computeFlywheelCoastDistancePx(vx)
+                            if (abs(coastDist) >= stepPx * 0.65f) {
+                                coastJob?.cancel()
+                                coastJob = scope.launch {
+                                    isCoasting = true
+                                    var prevPhase = drumPhase.value
+                                    var coastCarry = carryPx
+                                    carryPx = 0f
+                                    try {
+                                        drumPhase.animateDecay(
+                                            initialVelocity = vx.coerceIn(-2200f, 2200f),
+                                            animationSpec = exponentialDecay(frictionMultiplier = 2.8f)
+                                        ) {
+                                            val delta = value - prevPhase
+                                            prevPhase = value
+                                            coastCarry += delta
+                                            val steps = (coastCarry / stepPx).toInt()
+                                            if (steps != 0) {
+                                                coastCarry -= steps * stepPx
+                                                val cur = latestSelected
+                                                val maxIdx = (latestTotal - 1).coerceAtLeast(0)
+                                                val next = (cur + steps).coerceIn(0, maxIdx)
+                                                if (next != cur) {
+                                                    latestOnStep(next - cur)
+                                                    zarHaptics.tick()
+                                                } else {
+                                                    // Hit list boundary: arrest flywheel with clean mechanical stop
+                                                    coastJob?.cancel()
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        isCoasting = false
+                                    }
+                                }
+                            } else {
+                                carryPx = 0f
+                            }
                         },
                         onDragCancel = {
                             isDragging = false
@@ -340,7 +402,7 @@ fun RadioTunerScrollWheel(
                 val halfW = (w - 14f) / 2f
                 val centerX = w / 2f
                 val ridgeCount = 24
-                val phaseRad = (drumPhasePx / (w.coerceAtLeast(120f) * 0.55f))
+                val phaseRad = (drumPhase.value / (w.coerceAtLeast(120f) * 0.55f))
                 val spacingRad = (PI.toFloat() / ridgeCount)
 
                 for (i in -ridgeCount..ridgeCount) {

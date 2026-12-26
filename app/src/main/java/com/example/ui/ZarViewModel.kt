@@ -22,6 +22,7 @@ import com.example.grammar.CommutativeIntent
 import com.example.grammar.ConnectivityFacet
 import com.example.grammar.ContactFilterFacet
 import com.example.grammar.FileFilterFacet
+import com.example.grammar.FileCommandMutator
 import com.example.grammar.PipeActionFacet
 import com.example.grammar.PowerActionFacet
 import com.example.grammar.ProactiveSuggester
@@ -56,11 +57,8 @@ import com.example.system.ClockWidgetConfig
 import com.example.system.ContactEntry
 import com.example.system.ContactsBridge
 import com.example.system.CustomQuickAction
-import com.example.system.DigitalWellbeingMonitor
 import com.example.system.FilePowerTools
 import com.example.system.QuickActionTarget
-import com.example.system.ZarAccessibilityBridge
-import com.example.system.ZarEdgeWheelService
 import com.example.system.buildContactActionVars
 import com.example.system.FileThumbnailCache
 import com.example.system.FolderEntry
@@ -342,10 +340,6 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val prefs = _uiState.value.preferences
-        // Keep the system-wide Analog Edge Wheel in sync when returning from Settings
-        if (prefs.edgeWheelEnabled) {
-            ZarEdgeWheelService.syncServiceState(getApplication(), enabled = true)
-        }
         if (prefs.clipboardHistoryEnabled) {
             viewModelScope.launch(Dispatchers.Default) {
                 val clip = runCatching { hardwareBridge.readClipboard() }.getOrNull()?.trim()
@@ -858,6 +852,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val count = when {
             state.fileMatches.isNotEmpty() -> state.fileMatches.size
+            state.folderMatches.isNotEmpty() -> state.folderMatches.size
             state.osCreatureMatches.isNotEmpty() -> state.osCreatureMatches.size.coerceAtMost(10)
             state.contactActionMatches.isNotEmpty() -> state.contactActionMatches.size.coerceAtMost(8)
             state.inputText.isNotBlank() && state.universalMatches.isNotEmpty() -> state.universalMatches.size.coerceAtMost(10)
@@ -1252,16 +1247,17 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val (folders, files) = if (intent.domain == CommandDomain.FILES) {
+                val fuzzy = prefsSnapshot.fuzzySearchEnabled
                 val hasFileOnlyFilter = intent.fileFilters.isNotEmpty() || intent.globPatterns.isNotEmpty()
                 if (inFolder) {
                     val matchedSubs = if (hasFileOnlyFilter) emptyList()
-                    else fileBridge.filterAndSortFolders(folderSubsSnapshot, intent)
-                    val matchedFiles = fileBridge.filterAndSort(folderFilesSnapshot, intent)
+                    else fileBridge.filterAndSortFolders(folderSubsSnapshot, intent, fuzzyEnabled = fuzzy)
+                    val matchedFiles = fileBridge.filterAndSort(folderFilesSnapshot, intent, fuzzyEnabled = fuzzy)
                     matchedSubs to matchedFiles
                 } else {
                     val matchedRoots = if (hasFileOnlyFilter) emptyList()
-                    else fileBridge.filterAndSortFolders(rootFoldersSnapshot, intent)
-                    val matchedFiles = fileBridge.filterAndSort(filesSnapshot, intent)
+                    else fileBridge.filterAndSortFolders(rootFoldersSnapshot, intent, fuzzyEnabled = fuzzy)
+                    val matchedFiles = fileBridge.filterAndSort(filesSnapshot, intent, fuzzyEnabled = fuzzy)
                     matchedRoots to matchedFiles
                 }
             } else {
@@ -1324,9 +1320,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             ) {
                 val uniqueApp = (universal.first() as UniversalMatch.AppMatch).app
                 val launchKey = "${uniqueApp.packageName}:$trimmed"
-                if (lastAutoLaunchedKey != launchKey && _uiState.value.inputText == raw) {
-                    lastAutoLaunchedKey = launchKey
-                    launchApp(uniqueApp)
+                withContext(Dispatchers.Main.immediate) {
+                    if (lastAutoLaunchedKey != launchKey && _uiState.value.inputText == raw) {
+                        lastAutoLaunchedKey = launchKey
+                        launchApp(uniqueApp)
+                    }
                 }
             }
         }
@@ -1351,27 +1349,30 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
         val fuzzyEnabled = _uiState.value.preferences.fuzzySearchEnabled
 
+        val isPrefixKind = { kind: SmartSearchMatcher.MatchKind ->
+            kind == SmartSearchMatcher.MatchKind.EXACT ||
+                kind == SmartSearchMatcher.MatchKind.STARTS_WITH ||
+                kind == SmartSearchMatcher.MatchKind.WORD_STARTS ||
+                kind == SmartSearchMatcher.MatchKind.INITIALS
+        }
+
         // Scenario 1: Exact, Prefix, Word-Prefix, Contains + Optional Fuzzy/Initials across Apps, Contacts, Macros, Shortcuts & Hardware Toggles
         // Weighted dynamically by New (install/recent) + Frequent usage stats!
-        for (macro in customCommandsCache) {
+        val macrosSnapshot = customCommandsCache
+        val usageSnapshot = usageMap
+        for (macro in macrosSnapshot) {
             val normTrigger = ZarTokenizer.normalize(macro.trigger)
             val normDesc = ZarTokenizer.normalize(macro.description)
             val triggerKind = SmartSearchMatcher.match(macro.trigger, normTrigger, normQ, fuzzyEnabled)
             val descContains = triggerKind == SmartSearchMatcher.MatchKind.NONE && normDesc.contains(normQ)
             if (triggerKind != SmartSearchMatcher.MatchKind.NONE || descContains) {
-                val stat = usageMap["macro:${macro.trigger}"]
+                val stat = usageSnapshot["macro:${macro.trigger}"]
                 val adaptive = ZarRepository.computeAdaptiveScore(stat, macro.createdAt, now)
                 val base = if (triggerKind != SmartSearchMatcher.MatchKind.NONE) triggerKind.baseScore + 8.0 else 42.0
-                val isStarts = triggerKind in setOf(
-                    SmartSearchMatcher.MatchKind.EXACT,
-                    SmartSearchMatcher.MatchKind.STARTS_WITH,
-                    SmartSearchMatcher.MatchKind.WORD_STARTS,
-                    SmartSearchMatcher.MatchKind.INITIALS
-                )
                 results += UniversalMatch.MacroMatch(
                     command = macro,
                     score = base + adaptive,
-                    isStartsWith = isStarts,
+                    isStartsWith = isPrefixKind(triggerKind),
                     isFrequent = (stat?.useCount ?: 0) >= 2,
                     isNew = (now - macro.createdAt) < 3L * 86_400_000L
                 )
@@ -2007,7 +2008,11 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val activeFilesPool = if (_uiState.value.folderStack.isNotEmpty()) activeFolderFiles else indexedFiles
-        val matches = fileBridge.filterAndSort(activeFilesPool, intent)
+        val matches = fileBridge.filterAndSort(
+            activeFilesPool,
+            intent,
+            fuzzyEnabled = _uiState.value.preferences.fuzzySearchEnabled
+        )
         if (PipeActionFacet.ZIP_CREATE in intent.pipeActions) {
             if (matches.isEmpty()) {
                 val curFolder = _uiState.value.folderStack.lastOrNull()
@@ -2119,7 +2124,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (indexedFiles.isEmpty()) {
+        val matchedFolders = _uiState.value.folderMatches
+        if (matchedFolders.isNotEmpty() && intent.pipeActions.isEmpty()) {
+            val targetFolder = matchedFolders.getOrNull(_uiState.value.selectedIndex) ?: matchedFolders.first()
+            enterFolder(targetFolder)
+            return targetFolder.name
+        }
+
+        if (indexedFiles.isEmpty() && _uiState.value.folderStack.isEmpty()) {
             _uiState.update {
                 it.copy(
                     feedbackCard = InlineFeedbackCard.StatusBanner(
@@ -3256,9 +3268,14 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
             val content = previewLoader.load(file, pdfPage = pageIndex)
             if (_uiState.value.activePreviewFile?.documentUri != file.documentUri) return@launch
             _uiState.update { it.copy(previewContent = content) }
-            if (content is FilePreviewContent.PdfContent && pageIndex + 1 < content.pageCount) {
+            if (content is FilePreviewContent.PdfContent && content.pageCount > 1) {
                 pdfPrefetchJob = viewModelScope.launch {
-                    previewLoader.prefetchPdfPage(file, pageIndex + 1)
+                    if (pageIndex + 1 < content.pageCount) {
+                        previewLoader.prefetchPdfPage(file, pageIndex + 1)
+                    }
+                    if (pageIndex - 1 >= 0) {
+                        previewLoader.prefetchPdfPage(file, pageIndex - 1)
+                    }
                 }
             }
         }
@@ -3547,10 +3564,30 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Folder Navigation, In-Folder Search/Filter & Graduated File/Folder Actions ----
 
+    fun setFileCategoryFilter(facet: FileFilterFacet?) {
+        onInputChanged(FileCommandMutator.setCategoryFilter(_uiState.value.inputText, facet))
+    }
+
+    fun toggleFileModifierFilter(facet: FileFilterFacet) {
+        onInputChanged(FileCommandMutator.toggleModifierFilter(_uiState.value.inputText, facet))
+    }
+
+    fun removeFileFilter(facet: FileFilterFacet) {
+        onInputChanged(FileCommandMutator.removeFilter(_uiState.value.inputText, facet))
+    }
+
+    fun setFileSort(sort: SortFacet) {
+        onInputChanged(FileCommandMutator.setSort(_uiState.value.inputText, sort))
+    }
+
+    fun clearAllFileFilters() {
+        onInputChanged(FileCommandMutator.clearAllFiltersAndSearch())
+    }
+
     fun enterFolder(folder: FolderEntry) {
         val nextStack = _uiState.value.folderStack + folder
-        // Keep `.d ` active in the command capsule so typing immediately searches/filters inside this folder
-        val nextInput = ".d "
+        // Preserve active sort & filters while clearing stale free-text query for the newly opened folder
+        val nextInput = FileCommandMutator.preserveFiltersForFolderNav(_uiState.value.inputText)
         _uiState.update {
             it.copy(
                 folderStack = nextStack,
@@ -3565,7 +3602,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         val currentStack = _uiState.value.folderStack
         if (currentStack.isEmpty()) return
         val nextStack = currentStack.dropLast(1)
-        val nextInput = ".d "
+        val nextInput = FileCommandMutator.preserveFiltersForFolderNav(_uiState.value.inputText)
         if (nextStack.isEmpty()) {
             folderLoadJob?.cancel()
             activeFolderSubfolders = emptyList()
@@ -3596,7 +3633,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in stack.indices) return
         val nextStack = stack.take(index + 1)
         val target = nextStack.last()
-        val nextInput = ".d "
+        val nextInput = FileCommandMutator.preserveFiltersForFolderNav(_uiState.value.inputText)
         _uiState.update {
             it.copy(
                 folderStack = nextStack,
@@ -3611,7 +3648,7 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
         folderLoadJob?.cancel()
         activeFolderSubfolders = emptyList()
         activeFolderFiles = emptyList()
-        val nextInput = ".d "
+        val nextInput = FileCommandMutator.preserveFiltersForFolderNav(_uiState.value.inputText)
         _uiState.update {
             it.copy(
                 folderStack = emptyList(),
@@ -3928,63 +3965,6 @@ class ZarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTactileSoundEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.preferencesStore.setTactileSoundEnabled(enabled) }
-    }
-
-    fun setEdgeWheelEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            val appCtx = getApplication<Application>()
-            if (enabled) {
-                if (ZarEdgeWheelService.canDrawOverlays(appCtx)) {
-                    repository.preferencesStore.setEdgeWheelEnabled(true)
-                    ZarEdgeWheelService.syncServiceState(appCtx, enabled = true, previewAfterStart = true)
-                    showStatus("Analog kenar tekerleği aktif")
-                } else {
-                    repository.preferencesStore.setEdgeWheelEnabled(true)
-                    ZarEdgeWheelService.openOverlayPermissionSettings(appCtx)
-                    showStatus("Tekerlek için \"Üstte göster\" iznini açın")
-                }
-            } else {
-                repository.preferencesStore.setEdgeWheelEnabled(false)
-                ZarEdgeWheelService.syncServiceState(appCtx, enabled = false)
-            }
-        }
-    }
-
-    fun setEdgeWheelVerticalPosition(position: Float) {
-        viewModelScope.launch {
-            repository.preferencesStore.setEdgeWheelVerticalPosition(position)
-        }
-    }
-
-    fun setEdgeWheelSensitivity(sensitivity: Float) {
-        viewModelScope.launch {
-            repository.preferencesStore.setEdgeWheelSensitivity(sensitivity)
-        }
-    }
-
-    fun openEdgeWheelOverlaySettings() {
-        ZarEdgeWheelService.openOverlayPermissionSettings(getApplication())
-    }
-
-    fun openEdgeWheelUsageAccessSettings() {
-        DigitalWellbeingMonitor.openUsageAccessSettings(getApplication())
-    }
-
-    fun openEdgeWheelAccessibilitySettings() {
-        ZarAccessibilityBridge.openAccessibilitySettings(getApplication())
-    }
-
-    fun openEdgeWheelWriteSettings() {
-        val appCtx = getApplication<Application>()
-        runCatching {
-            val intent = Intent(
-                android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                Uri.parse("package:${appCtx.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appCtx.startActivity(intent)
-        }
     }
 
     fun toggleContactDefaultChannel(contact: ContactEntry, action: CustomQuickAction) {

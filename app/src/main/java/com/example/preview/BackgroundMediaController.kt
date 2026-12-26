@@ -154,6 +154,10 @@ object BackgroundMediaEngine {
                 mp.setDataSource(ctx, file.documentUri)
             }
             mp.setOnPreparedListener { player ->
+                if (mediaPlayer !== player) {
+                    runCatching { player.release() }
+                    return@setOnPreparedListener
+                }
                 val dur = player.duration.coerceAtLeast(0)
                 if (startPositionMs in 1 until dur) {
                     runCatching { player.seekTo(startPositionMs) }
@@ -173,7 +177,8 @@ object BackgroundMediaEngine {
                 startTicker()
                 syncForegroundService(ctx)
             }
-            mp.setOnCompletionListener {
+            mp.setOnCompletionListener { player ->
+                if (mediaPlayer !== player) return@setOnCompletionListener
                 if (_state.value.hasNext) {
                     playNextSibling()
                 } else {
@@ -182,13 +187,14 @@ object BackgroundMediaEngine {
                     syncForegroundService(ctx)
                 }
             }
-            mp.setOnErrorListener { _, _, _ ->
+            mp.setOnErrorListener { player, _, _ ->
+                if (mediaPlayer !== player) return@setOnErrorListener true
                 stop()
                 true
             }
             mp.prepareAsync()
         }.onFailure {
-            stop()
+            if (mediaPlayer === mp) stop()
         }
     }
 

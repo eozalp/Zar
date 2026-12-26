@@ -175,6 +175,10 @@ object SmartInputEngine {
         return null
     }
 
+    private val isoDateGuardRegex = Regex("""^\d{4}[-./]\d{1,2}[-./]\d{1,2}$""")
+    private val dmyDateGuardRegex = Regex("""^\d{1,2}[-./]\d{1,2}[-./]\d{4}$""")
+    private val emergencyNumbers = setOf("112", "155", "110", "182")
+
     // 1. Phone Number Detection (Turkish, International, 444/0850, Emergency, + inline message!)
     private fun detectPhoneNumber(
         input: String,
@@ -182,9 +186,9 @@ object SmartInputEngine {
         contactQuickActions: List<CustomQuickAction>? = null
     ): SmartContextSuggestion? {
         // Avoid triggering on pure math expressions or dates like 2025-12-16
-        if (input.any { it in charArrayOf('*', '/', '=', 'x', 'X') }) return null
-        if (Regex("""^\d{4}[-./]\d{1,2}[-./]\d{1,2}$""").matches(input)) return null
-        if (Regex("""^\d{1,2}[-./]\d{1,2}[-./]\d{4}$""").matches(input)) return null
+        if (input.any { it == '*' || it == '/' || it == '=' || it == 'x' || it == 'X' }) return null
+        if (isoDateGuardRegex.matches(input)) return null
+        if (dmyDateGuardRegex.matches(input)) return null
 
         val match = phoneLeadRegex.matchEntire(input) ?: return null
         val rawNumber = match.groupValues[1].trim()
@@ -192,7 +196,7 @@ object SmartInputEngine {
 
         val hasPlus = rawNumber.startsWith("+")
         val digitsOnly = rawNumber.filter { it.isDigit() }
-        val isEmergency = digitsOnly in setOf("112", "155", "110", "182")
+        val isEmergency = digitsOnly in emergencyNumbers
         val isCallCenter = (digitsOnly.startsWith("444") && digitsOnly.length == 7) ||
             (digitsOnly.startsWith("0850") && digitsOnly.length == 11) ||
             (digitsOnly.startsWith("850") && digitsOnly.length == 10)

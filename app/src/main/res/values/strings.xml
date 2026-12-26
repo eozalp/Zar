@@ -32,6 +32,4 @@
     <string name="wellbeing_grant_usage_desc">Open usage access settings for Digital Wellbeing heatmap</string>
     <string name="wellbeing_heatmap_desc">24-hour phone usage heatmap</string>
     <string name="wellbeing_toggle_ratio_desc">Switch between full day and elapsed day percentage</string>
-    <string name="accessibility_wheel_label">Zar Analog Wheel Motor</string>
-    <string name="accessibility_wheel_description">Enables one-thumb vertical/horizontal scrolling, precision screen pointer clicking, and Back/Home/Recents actions from Zar\'s edge wheel.</string>
 </resources>

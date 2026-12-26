@@ -11,8 +11,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.data.MountedFolderEntity
 import com.example.grammar.CommutativeIntent
-import com.example.grammar.FileFilterFacet
-import com.example.grammar.SortFacet
+import com.example.grammar.FileSearchEngine
 import com.example.grammar.ZarTokenizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -465,68 +464,15 @@ class SafFileBridge(private val context: Context) {
         }
     }
 
-    fun filterAndSort(allFiles: List<SafFileItem>, intent: CommutativeIntent): List<SafFileItem> {
-        val now = System.currentTimeMillis()
-        var seq = allFiles.asSequence()
-
-        for (filter in intent.fileFilters) {
-            seq = when (filter) {
-                FileFilterFacet.BIG -> seq.filter { it.sizeBytes >= 5L * 1024L * 1024L }
-                FileFilterFacet.HUGE -> seq.filter { it.sizeBytes >= 50L * 1024L * 1024L }
-                FileFilterFacet.SMALL -> seq.filter { it.sizeBytes <= 1024L * 1024L }
-                FileFilterFacet.EMPTY -> seq.filter { it.sizeBytes == 0L }
-                FileFilterFacet.TODAY -> seq.filter { now - it.lastModified <= 24L * 3_600_000L }
-                FileFilterFacet.WEEK -> seq.filter { now - it.lastModified <= 7L * 24L * 3_600_000L }
-                FileFilterFacet.MONTH -> seq.filter { now - it.lastModified <= 30L * 24L * 3_600_000L }
-                FileFilterFacet.RECENT -> seq.filter { now - it.lastModified <= 30L * 24L * 3_600_000L }
-                FileFilterFacet.OLD -> seq.filter { now - it.lastModified >= 90L * 24L * 3_600_000L }
-                FileFilterFacet.IMAGE -> seq.filter { it.category == FileCategory.IMAGE }
-                FileFilterFacet.VIDEO -> seq.filter { it.category == FileCategory.VIDEO }
-                FileFilterFacet.AUDIO -> seq.filter { it.category == FileCategory.AUDIO }
-                FileFilterFacet.DOCUMENT -> seq.filter { it.category == FileCategory.PDF || it.category == FileCategory.TEXT_CODE }
-                FileFilterFacet.CODE -> seq.filter { it.category == FileCategory.TEXT_CODE }
-                FileFilterFacet.ARCHIVE -> seq.filter { it.category == FileCategory.ARCHIVE }
-                FileFilterFacet.DUPLICATES -> seq.filter { it.sizeBytes > 0L }
-            }
-        }
-
-        // Apply wildcard globs e.g. *.mp4, *.pdf, fatura*
-        if (intent.globPatterns.isNotEmpty()) {
-            val regexes = intent.globPatterns.map { pattern ->
-                val escaped = Regex.escape(ZarTokenizer.normalize(pattern))
-                    .replace("\\*", ".*")
-                    .replace("\\?", ".")
-                Regex("^$escaped$")
-            }
-            seq = seq.filter { file ->
-                regexes.any { r -> r.matches(file.normalizedName) || file.extension == r.pattern.removePrefix("^.*\\.").removeSuffix("$") }
-            }
-        }
-
-        // Apply free text search terms (matches filename, extension, or pre-normalized folder label)
-        val queryWords = intent.freeWords.map { ZarTokenizer.normalize(it) }.filter { it.isNotBlank() }
-        if (queryWords.isNotEmpty()) {
-            seq = seq.filter { file ->
-                queryWords.all { q -> file.normalizedName.contains(q) || file.extension == q || file.normalizedFolderLabel.contains(q) }
-            }
-        }
-
-        val filtered = seq.toList()
-        val effectiveSort = intent.sort ?: when {
-            FileFilterFacet.BIG in intent.fileFilters || FileFilterFacet.HUGE in intent.fileFilters -> SortFacet.SIZE_DESC
-            else -> null
-        }
-        return when (effectiveSort) {
-            SortFacet.AZ -> filtered.sortedBy { it.normalizedName }
-            SortFacet.ZA -> filtered.sortedByDescending { it.normalizedName }
-            SortFacet.NEWEST -> filtered.sortedByDescending { it.lastModified }
-            SortFacet.OLDEST -> filtered.sortedBy { it.lastModified }
-            SortFacet.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
-            SortFacet.SIZE_ASC -> filtered.sortedBy { it.sizeBytes }
-            SortFacet.TYPE -> filtered.sortedWith(compareBy<SafFileItem> { it.extension }.thenBy { it.normalizedName })
-            null -> filtered.sortedByDescending { it.lastModified }
-        }
-    }
+    fun filterAndSort(
+        allFiles: List<SafFileItem>,
+        intent: CommutativeIntent,
+        fuzzyEnabled: Boolean = true
+    ): List<SafFileItem> = FileSearchEngine.filterAndSortFiles(
+        allFiles = allFiles,
+        intent = intent,
+        fuzzyEnabled = fuzzyEnabled
+    )
 
     fun inspectSingleUri(uri: Uri): SafFileItem? {
         return runCatching {
@@ -925,23 +871,15 @@ class SafFileBridge(private val context: Context) {
             out
         }
 
-    fun filterAndSortFolders(folders: List<FolderEntry>, intent: CommutativeIntent): List<FolderEntry> {
-        var seq = folders.asSequence()
-        val queryWords = intent.freeWords.map { ZarTokenizer.normalize(it) }.filter { it.isNotBlank() }
-        if (queryWords.isNotEmpty()) {
-            seq = seq.filter { f ->
-                queryWords.all { q -> f.normalizedName.contains(q) || ZarTokenizer.normalize(f.subtitle).contains(q) }
-            }
-        }
-        val list = seq.toList()
-        return when (intent.sort) {
-            SortFacet.AZ -> list.sortedBy { it.normalizedName }
-            SortFacet.ZA -> list.sortedByDescending { it.normalizedName }
-            SortFacet.NEWEST -> list.sortedByDescending { it.lastModified }
-            SortFacet.OLDEST -> list.sortedBy { it.lastModified }
-            else -> list.sortedBy { it.normalizedName }
-        }
-    }
+    fun filterAndSortFolders(
+        folders: List<FolderEntry>,
+        intent: CommutativeIntent,
+        fuzzyEnabled: Boolean = true
+    ): List<FolderEntry> = FileSearchEngine.filterAndSortFolders(
+        folders = folders,
+        intent = intent,
+        fuzzyEnabled = fuzzyEnabled
+    )
 
     suspend fun createSubfolder(parent: FolderEntry, folderName: String): Result<FolderEntry> =
         withContext(Dispatchers.IO) {
@@ -1093,37 +1031,70 @@ class SafFileBridge(private val context: Context) {
 
         fun categorize(mime: String, ext: String): FileCategory {
             val m = mime.lowercase()
+            val e = ext.lowercase()
             return when {
-                m.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic") -> FileCategory.IMAGE
-                m.startsWith("video/") || ext in setOf("mp4", "mkv", "webm", "mov", "3gp", "avi") -> FileCategory.VIDEO
-                m.startsWith("audio/") || ext in setOf("mp3", "wav", "m4a", "ogg", "flac", "aac") -> FileCategory.AUDIO
-                m == "application/pdf" || ext == "pdf" -> FileCategory.PDF
-                ext in setOf("zip", "jar", "apk") || m == "application/zip" -> FileCategory.ARCHIVE
-                m.startsWith("text/") || ext in setOf(
+                m.startsWith("image/") || e in setOf(
+                    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "svg", "avif", "dng", "ico"
+                ) -> FileCategory.IMAGE
+                m.startsWith("video/") || e in setOf(
+                    "mp4", "mkv", "webm", "mov", "3gp", "avi", "m4v", "flv", "ts", "wmv"
+                ) -> FileCategory.VIDEO
+                m.startsWith("audio/") || e in setOf(
+                    "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "amr"
+                ) -> FileCategory.AUDIO
+                m == "application/pdf" || e == "pdf" -> FileCategory.PDF
+                e in setOf(
+                    "zip", "jar", "apk", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "aab"
+                ) || m in setOf(
+                    "application/zip", "application/x-rar-compressed", "application/x-7z-compressed",
+                    "application/gzip", "application/x-tar", "application/vnd.android.package-archive"
+                ) -> FileCategory.ARCHIVE
+                m.startsWith("text/") || e in setOf(
                     "txt", "md", "json", "csv", "xml", "yaml", "yml", "log",
-                    "kt", "java", "py", "js", "ts", "html", "css", "ini", "sh", "sql", "gradle"
+                    "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss",
+                    "ini", "sh", "bash", "zsh", "sql", "gradle", "c", "cpp", "h", "hpp",
+                    "rs", "go", "rb", "php", "swift", "dart", "vue", "toml", "properties", "conf", "cfg", "bat", "ps1"
                 ) -> FileCategory.TEXT_CODE
                 else -> FileCategory.OTHER
             }
         }
 
-        fun guessMimeFromExtension(ext: String): String = when (ext) {
+        fun guessMimeFromExtension(ext: String): String = when (ext.lowercase()) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "webp" -> "image/webp"
             "gif" -> "image/gif"
-            "mp4" -> "video/mp4"
+            "svg" -> "image/svg+xml"
+            "heic", "heif" -> "image/heic"
+            "avif" -> "image/avif"
+            "mp4", "m4v" -> "video/mp4"
             "mkv" -> "video/x-matroska"
             "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
             "mp3" -> "audio/mpeg"
             "wav" -> "audio/wav"
             "m4a" -> "audio/mp4"
+            "ogg", "opus" -> "audio/ogg"
+            "flac" -> "audio/flac"
             "pdf" -> "application/pdf"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "epub" -> "application/epub+zip"
+            "rtf" -> "application/rtf"
             "json" -> "application/json"
             "csv" -> "text/csv"
-            "html" -> "text/html"
-            "txt", "md", "log", "kt", "py", "js", "xml", "yaml" -> "text/plain"
+            "html", "htm" -> "text/html"
+            "txt", "md", "log", "kt", "kts", "java", "py", "js", "ts", "xml", "yaml", "yml",
+            "sh", "sql", "c", "cpp", "rs", "go", "toml", "ini", "conf" -> "text/plain"
             "zip" -> "application/zip"
+            "rar" -> "application/x-rar-compressed"
+            "7z" -> "application/x-7z-compressed"
+            "gz", "tgz" -> "application/gzip"
+            "apk" -> "application/vnd.android.package-archive"
             else -> "application/octet-stream"
         }
     }

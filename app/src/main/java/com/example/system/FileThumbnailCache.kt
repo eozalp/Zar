@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -48,9 +50,11 @@ object FileThumbnailCache {
         cache.get(key)?.let { return it }
 
         val decoded = decodeSemaphore.withPermit {
+            if (!currentCoroutineContext().isActive) return null
             // Re-check cache after waiting for permit in case another row decoded it
             cache.get(key)?.let { return it }
             withContext(Dispatchers.IO) {
+                if (!currentCoroutineContext().isActive) return@withContext null
                 runCatching {
                     when {
                         file.category == FileCategory.IMAGE -> decodeImageThumb(context, file)

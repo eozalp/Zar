@@ -40,9 +40,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -194,12 +194,19 @@ fun SwipeActionRow(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .graphicsLayer { translationX = offsetX.value }
                 .pointerInput(enabled, startAction != null, startSecondaryAction != null, endAction != null, endSecondaryAction != null) {
+                    val velocityTracker = VelocityTracker()
+                    var rawDragPx = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { armedStage = 0 },
-                        onHorizontalDrag = { _, dragAmount ->
-                            val rawNext = offsetX.value + dragAmount
+                        onDragStart = {
+                            armedStage = 0
+                            rawDragPx = offsetX.value
+                            velocityTracker.resetTracking()
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            rawDragPx += dragAmount
                             val minLimit = when {
                                 latestEndSecondary != null -> -maxDragPx
                                 latestEnd != null -> -stage2Px * 0.92f
@@ -210,12 +217,17 @@ fun SwipeActionRow(
                                 latestStart != null -> stage2Px * 0.92f
                                 else -> 0f
                             }
-                            val clamped = rawNext.coerceIn(minLimit, maxLimit)
+                            val damped = ZarKinematics.rubberBandRange(
+                                rawValue = rawDragPx,
+                                minLimit = minLimit,
+                                maxLimit = maxLimit,
+                                overshootPx = 38f
+                            )
                             val nextStage = when {
-                                clamped >= stage2Px && latestStartSecondary != null -> 2
-                                clamped >= stage1Px && latestStart != null -> 1
-                                clamped <= -stage2Px && latestEndSecondary != null -> -2
-                                clamped <= -stage1Px && latestEnd != null -> -1
+                                damped >= stage2Px && latestStartSecondary != null -> 2
+                                damped >= stage1Px && latestStart != null -> 1
+                                damped <= -stage2Px && latestEndSecondary != null -> -2
+                                damped <= -stage1Px && latestEnd != null -> -1
                                 else -> 0
                             }
                             if (nextStage != armedStage) {
@@ -225,9 +237,10 @@ fun SwipeActionRow(
                                 }
                             }
                             armedStage = nextStage
-                            scope.launch { offsetX.snapTo(clamped) }
+                            scope.launch { offsetX.snapTo(damped) }
                         },
                         onDragEnd = {
+                            val vx = velocityTracker.calculateVelocity().x.coerceIn(-2400f, 2400f)
                             val stage = armedStage
                             armedStage = 0
                             when (stage) {
@@ -251,10 +264,8 @@ fun SwipeActionRow(
                             scope.launch {
                                 offsetX.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
+                                    initialVelocity = vx * 0.35f,
+                                    animationSpec = ZarKinematics.weightedReturn()
                                 )
                             }
                         },
@@ -263,7 +274,7 @@ fun SwipeActionRow(
                             scope.launch {
                                 offsetX.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    animationSpec = ZarKinematics.weightedReturn()
                                 )
                             }
                         }

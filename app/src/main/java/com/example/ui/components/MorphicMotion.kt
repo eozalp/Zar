@@ -51,22 +51,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -202,7 +203,7 @@ fun RollingOdometerText(
 
 /**
  * Thin morphic shimmer hairline used only during active loading states (e.g. file preview load).
- * Unmounts immediately when loading finishes -> zero idle battery cost.
+ * Draw-phase isolated (reads animated phase exclusively inside drawBehind -> 0 recompositions/sec).
  */
 @Composable
 fun MorphicShimmerHairline(
@@ -211,7 +212,7 @@ fun MorphicShimmerHairline(
     height: Dp = 2.5.dp
 ) {
     val transition = rememberInfiniteTransition(label = "morphic_shimmer_line")
-    val phase by transition.animateFloat(
+    val phaseState = transition.animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
         animationSpec = infiniteRepeatable(
@@ -224,15 +225,18 @@ fun MorphicShimmerHairline(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(
-                Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        (phase - 0.35f).coerceIn(0f, 1f) to Color.Transparent,
-                        phase.coerceIn(0f, 1f) to color.copy(alpha = 0.85f),
-                        (phase + 0.35f).coerceIn(0f, 1f) to Color.Transparent
+            .drawBehind {
+                val phase = phaseState.value
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            (phase - 0.35f).coerceIn(0f, 1f) to Color.Transparent,
+                            phase.coerceIn(0f, 1f) to color.copy(alpha = 0.85f),
+                            (phase + 0.35f).coerceIn(0f, 1f) to Color.Transparent
+                        )
                     )
                 )
-            )
+            }
     )
 }
 
@@ -341,7 +345,6 @@ private object FrostedGrainCache {
         for (i in pixels.indices) {
             seed = (seed * 6364136223846793005L + 1442695040888963407L)
             val v = ((seed ushr 24) and 0xFFL).toInt()
-            // High-contrast micro-speckle: alpha encodes grain intensity on pure white/black pixels
             val lum = if (v > 128) 255 else 0
             val a = ((kotlin.math.abs(v - 128) * 2).coerceIn(0, 255) * 0.42f).toInt()
             pixels[i] = AndroidColor.argb(a, lum, lum, lum)
@@ -349,12 +352,17 @@ private object FrostedGrainCache {
         bmp.setPixels(pixels, 0, size, 0, 0, size, size)
         bmp.asImageBitmap()
     }
+
+    /** Single GPU repeating ShaderBrush — replaces 20-40 tiled drawImage calls + Path allocation! */
+    val repeatedBrush: ShaderBrush by lazy {
+        ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    }
 }
 
 /**
  * Frosted Micro-Grain Glass Overlay:
- * Stamps a subtle static sapphire-glass grain texture across translucent capsules, pills, and cards.
- * Automatically respects the global Studio eyecandy toggle.
+ * Stamps a subtle static sapphire-glass grain texture across translucent capsules, pills, and cards
+ * via a single cached GPU ShaderBrush drawRoundRect call (zero per-frame Path or loop allocations).
  */
 fun Modifier.frostedMicroGrain(
     cornerRadius: Dp = 24.dp,
@@ -363,31 +371,19 @@ fun Modifier.frostedMicroGrain(
 ): Modifier = composed {
     val style = LocalZarVisualStyle.current
     if (!enabled || !style.eyecandyEnabled || !style.translucentSurfaces) return@composed this
-    val tile = remember { FrostedGrainCache.tile }
     val resolvedAlpha = if (style.isDark) alpha * 1.15f else alpha * 0.85f
-    this.drawWithContent {
-        drawContent()
-        if (size.width <= 0f || size.height <= 0f) return@drawWithContent
-        val cr = cornerRadius.toPx()
-        val path = Path().apply {
-            addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(cr, cr)))
-        }
-        clipPath(path) {
-            val tileW = tile.width
-            val tileH = tile.height
-            var y = 0
-            while (y < size.height.toInt()) {
-                var x = 0
-                while (x < size.width.toInt()) {
-                    drawImage(
-                        image = tile,
-                        dstOffset = IntOffset(x, y),
-                        dstSize = IntSize(tileW, tileH),
-                        alpha = resolvedAlpha
-                    )
-                    x += tileW
-                }
-                y += tileH
+    this.drawWithCache {
+        val brush = FrostedGrainCache.repeatedBrush
+        val cr = cornerRadius.toPx().coerceAtMost(size.minDimension * 0.5f)
+        val corner = CornerRadius(cr, cr)
+        onDrawWithContent {
+            drawContent()
+            if (size.width > 0f && size.height > 0f) {
+                drawRoundRect(
+                    brush = brush,
+                    cornerRadius = corner,
+                    alpha = resolvedAlpha
+                )
             }
         }
     }
@@ -613,8 +609,8 @@ object AmbientColorExtractor {
 
 /**
  * Organic 4-Bar Audio Visualizer for Living Dynamic Status Island:
- * Animates smoothly ONLY while [isPlaying] is true; collapses cleanly to calm dots when paused
- * so idle/paused battery draw is strictly zero.
+ * 100% Draw-Phase Isolated Canvas — zero recompositions and zero layout passes at 60fps while playing,
+ * and completely unmounts the infinite transition when paused for strictly zero idle battery draw.
  */
 @Composable
 fun OrganicAudioWaveBars(
@@ -623,9 +619,10 @@ fun OrganicAudioWaveBars(
     modifier: Modifier = Modifier
 ) {
     val style = LocalZarVisualStyle.current
-    val phase = if (isPlaying && style.eyecandyEnabled) {
+    val activeWave = isPlaying && style.eyecandyEnabled
+    val phaseState = if (activeWave) {
         val inf = rememberInfiniteTransition(label = "organic_audio_wave")
-        val p by inf.animateFloat(
+        inf.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -634,36 +631,43 @@ fun OrganicAudioWaveBars(
             ),
             label = "audio_wave_phase"
         )
-        p
     } else {
-        0f
+        null
     }
+    val ampState = animateFloatAsState(
+        targetValue = if (activeWave) 1f else 0f,
+        animationSpec = ZarKinematics.oiledFlywheel(),
+        label = "audio_wave_amp"
+    )
+    val barColor = accentColor.copy(alpha = if (isPlaying) 0.92f else 0.45f)
 
-    Row(
-        modifier = modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Canvas(
+        modifier = modifier
+            .width(18.dp)
+            .height(16.dp)
     ) {
-        val offsets = remember { floatArrayOf(0f, 1.35f, 2.75f, 4.1f) }
-        val freq = remember { floatArrayOf(1f, 2f, 1f, 2f) }
+        val phase = phaseState?.value ?: 0f
+        val amp = ampState.value
+        val barW = 2.6.dp.toPx()
+        val gap = 2.5.dp.toPx()
+        val totalW = barW * 4f + gap * 3f
+        val startX = ((size.width - totalW) * 0.5f).coerceAtLeast(0f)
+        val maxH = size.height
+        val corner = CornerRadius(barW * 0.5f, barW * 0.5f)
+
+        val offsets = floatArrayOf(0f, 1.35f, 2.75f, 4.1f)
+        val freqs = floatArrayOf(1f, 2f, 1f, 2f)
         for (i in 0 until 4) {
-            val targetFrac = if (isPlaying && style.eyecandyEnabled) {
-                val wave = 0.5f + 0.5f * sin(phase * freq[i] + offsets[i])
-                (0.28f + 0.72f * wave).coerceIn(0.25f, 1f)
-            } else {
-                0.24f
-            }
-            val barHeight by animateFloatAsState(
-                targetValue = targetFrac,
-                animationSpec = if (isPlaying) tween(90) else spring(stiffness = Spring.StiffnessMediumLow),
-                label = "audio_bar_$i"
-            )
-            Box(
-                modifier = Modifier
-                    .width(2.6.dp)
-                    .height((15f * barHeight).dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = if (isPlaying) 0.92f else 0.45f))
+            val dynamicFrac = 0.28f + 0.72f * (0.5f + 0.5f * sin(phase * freqs[i] + offsets[i]))
+            val frac = 0.24f + (dynamicFrac - 0.24f) * amp
+            val h = (maxH * frac).coerceIn(barW, maxH)
+            val x = startX + i * (barW + gap)
+            val topY = (maxH - h) * 0.5f
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(x, topY),
+                size = Size(barW, h),
+                cornerRadius = corner
             )
         }
     }
@@ -712,10 +716,10 @@ fun ContextualScreenRimOverlay(
         }
     }
 
-    // Active-only ambient beacon animation (mounts ONLY while torch or Wi-Fi share is genuinely ON)
-    val beaconPhase = if (isTorchOn || isWifiSharing) {
+    // Active-only ambient beacon animation: hold State<Float> so phase is read ONLY inside Canvas DrawScope!
+    val beaconPhaseState = if (isTorchOn || isWifiSharing) {
         val inf = rememberInfiniteTransition(label = "contextual_rim_beacon")
-        val p by inf.animateFloat(
+        inf.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -724,18 +728,35 @@ fun ContextualScreenRimOverlay(
             ),
             label = "beacon_phase"
         )
-        p
     } else {
-        0f
+        null
     }
 
-    val hasAnythingToDraw = isTorchOn || isWifiSharing || copyProgress.value < 0.99f || washProgress.value < 0.99f
-    if (!hasAnythingToDraw) return
+    // Track whether one-shot effects are running without reading Animatable.value during composition
+    var copyActive by remember { mutableStateOf(false) }
+    var washActive by remember { mutableStateOf(false) }
+    LaunchedEffect(copyPulseNonce) {
+        if (copyPulseNonce > 0) {
+            copyActive = true
+            delay(460L)
+            copyActive = false
+        }
+    }
+    LaunchedEffect(workspaceWashNonce) {
+        if (workspaceWashNonce > 0) {
+            washActive = true
+            delay(600L)
+            washActive = false
+        }
+    }
+
+    if (!isTorchOn && !isWifiSharing && !copyActive && !washActive) return
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
+        val beaconPhase = beaconPhaseState?.value ?: 0f
 
         // 1. Torch Beacon Rim (warm golden top glow)
         if (isTorchOn) {
