@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -90,6 +91,7 @@ import com.example.ui.components.ZarHapticController
 import com.example.ui.components.braunSignalOrange
 import com.example.ui.components.frostedMicroGrain
 import com.example.ui.components.rememberZarHaptics
+import com.example.ui.fidget.builder.BraunWorkbenchScreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZarVisualStyle
 import kotlinx.coroutines.delay
@@ -173,6 +175,7 @@ fun BraunFidgetScreen(
     var activeFinish by remember { mutableStateOf(MonolithFinish.AUTO) }
     var gyroWeightUi by remember { mutableStateOf(true) }
     var showCatalogSheet by remember { mutableStateOf(false) }
+    var showWorkbench by remember { mutableStateOf(false) }
 
     val zarHaptics = rememberZarHaptics(
         enabled = hapticStrength.active,
@@ -468,6 +471,10 @@ fun BraunFidgetScreen(
                 onOpenCatalog = {
                     showCatalogSheet = true
                     zarHaptics.tickPitched(1.12f)
+                },
+                onOpenWorkbench = {
+                    showWorkbench = true
+                    zarHaptics.ratchetClunk(1.12f)
                 },
                 onBack = onClose
             )
@@ -1120,6 +1127,17 @@ fun BraunFidgetScreen(
                 onDismiss = { showCatalogSheet = false }
             )
         }
+
+        if (showWorkbench) {
+            BraunWorkbenchScreen(
+                soundOn = soundOn,
+                hapticStrength = hapticStrength,
+                onClose = {
+                    showWorkbench = false
+                    zarHaptics.switchOff()
+                }
+            )
+        }
     }
 }
 
@@ -1714,6 +1732,7 @@ private fun BraunFidgetHeader(
     onToggleGyroWeight: () -> Unit,
     onCycleFinish: () -> Unit,
     onOpenCatalog: () -> Unit,
+    onOpenWorkbench: () -> Unit,
     onBack: () -> Unit
 ) {
     val cardColor = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.88f) else Color(0xFFFAF8F4).copy(alpha = 0.90f)
@@ -1934,6 +1953,39 @@ private fun BraunFidgetHeader(
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = signalOrange,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenWorkbench)
+                        .testTag("fidget_workbench_button")
+                        .semantics { contentDescription = "Mekanik düzenek atölyesini aç" }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Build,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "ATÖLYE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 8.5.sp,
+                                letterSpacing = 0.4.sp
+                            ),
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
     }
