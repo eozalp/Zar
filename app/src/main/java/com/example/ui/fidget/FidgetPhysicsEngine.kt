@@ -188,6 +188,8 @@ class MonolithPhysicsEngine {
     val bankC: MonolithBankCState = MonolithBankCState()
     val bankD: MonolithBankDState = MonolithBankDState()
     val bankE: MonolithBankEState = MonolithBankEState()
+    val bankF: MonolithBankFState = MonolithBankFState()
+    val bankG: MonolithBankGState = MonolithBankGState()
     val sensor: MonolithSensorFusion = MonolithSensorFusion()
     var gyroWeightEnabled: Boolean = true
 
@@ -929,6 +931,16 @@ class MonolithPhysicsEngine {
 
         // 13. Bank E (M-05 SENSÖR) true analog sensor-native instruments
         if (bankE.step(dt, activeBank == MonolithBank.BANK_E, activeFace, sensor, bankB, events)) {
+            isMoving = true
+        }
+
+        // 13b. Bank F (M-06 KOKPİT) guarded switches, throttles, bolt-action, deadbolts, Zippo & EDC slider
+        if (bankF.step(dt, activeBank == MonolithBank.BANK_F, activeFace, sensor, bankB, events)) {
+            isMoving = true
+        }
+
+        // 13c. Bank G (M-07 YAYLAR) mechanical keyboard switches, Leica camera, pinball, diver bezel, rotary dial & spring bench
+        if (bankG.step(dt, activeBank == MonolithBank.BANK_G, activeFace, sensor, bankB, events)) {
             isMoving = true
         }
 

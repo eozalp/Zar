@@ -13,7 +13,9 @@ enum class MonolithBank(val code: String, val label: String) {
     BANK_B("M-02", "OYUN"),
     BANK_C("M-03", "HİPER"),
     BANK_D("M-04", "ZEKA"),
-    BANK_E("M-05", "SENSÖR")
+    BANK_E("M-05", "SENSÖR"),
+    BANK_F("M-06", "KOKPİT"),
+    BANK_G("M-07", "YAYLAR")
 }
 
 enum class MonolithFinish(val label: String) {
@@ -76,6 +78,22 @@ fun MonolithFace.descriptorFor(bank: MonolithBank): BankFaceDescriptor = when (b
         MonolithFace.BULUB -> BankFaceDescriptor("28", "CIVA", "Eğ, salla, çevir • 12 sıvı cıva damlası canlı akar")
         MonolithFace.CARK -> BankFaceDescriptor("29", "KUZEY", "Gerçek manyetometre pusulası + canlı µT alan ölçer")
         MonolithFace.SARKAC -> BankFaceDescriptor("30", "SİSMİK", "Dokun, salla, döndür • Canlı 3-eksen jiro/G-kuvveti çizici")
+    }
+    MonolithBank.BANK_F -> when (this) {
+        MonolithFace.VOLAN -> BankFaceDescriptor("31", "SİGORTA", "Önce kırmızı kapağı kaldır, şalteri kur, sonra ateşle!")
+        MonolithFace.SALTER -> BankFaceDescriptor("32", "GAZ KOLU", "İkiz jet gaz kollarını 5 duraktan geçirip AB'ye it!")
+        MonolithFace.KLIK -> BankFaceDescriptor("33", "SÜRGÜ", "Yaylı bolt-action sürgüyü çek, yana kilitle, fırlat!")
+        MonolithFace.BULUB -> BankFaceDescriptor("34", "KİLİT", "Ağır çelik sürgüleri kaydır veya orta mandalı çevir")
+        MonolithFace.CARK -> BankFaceDescriptor("35", "ZİPPO", "Kapağı çıtlatıp aç • Çakmak taşını çevirip alevi yak!")
+        MonolithFace.SARKAC -> BankFaceDescriptor("36", "SLİDER", "6 mıknatıslı titanyum EDC bloğunu kaydır ve çıtlat")
+    }
+    MonolithBank.BANK_G -> when (this) {
+        MonolithFace.VOLAN -> BankFaceDescriptor("37", "KLAVYE", "4 farklı mekanik switch: Mavi, Turuncu, Kırmızı, Yeşil")
+        MonolithFace.SALTER -> BankFaceDescriptor("38", "KAMERA", "Film kolunu kur, enstantane seç, deklanşöre bas!")
+        MonolithFace.KLIK -> BankFaceDescriptor("39", "PİNBOL", "Sarmal yayı aşağı çek-bırak • Bilyeyi çanlara fırlat!")
+        MonolithFace.BULUB -> BankFaceDescriptor("40", "BEZEL", "60-tık tek yönlü dalgıç bezeli • Sadece sola döner!")
+        MonolithFace.CARK -> BankFaceDescriptor("41", "KADRAN", "Numarayı durdurucuya çevir • Yaylı regülatör geri saysın")
+        MonolithFace.SARKAC -> BankFaceDescriptor("42", "YAYLAR", "Sarmal, çıtçıt yaprak (Belleville) ve spiral zemberek!")
     }
 }
 

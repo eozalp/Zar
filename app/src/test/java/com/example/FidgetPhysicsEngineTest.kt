@@ -3,6 +3,8 @@ package com.example
 import com.example.system.HomeWidgetEntry
 import com.example.ui.components.HapticStrength
 import com.example.ui.fidget.FidgetEvent
+import com.example.ui.fidget.MONOLITH_MECHANICAL_CATALOG
+import com.example.ui.fidget.MechTaxonomyCategory
 import com.example.ui.fidget.MonolithBank
 import com.example.ui.fidget.MonolithFace
 import com.example.ui.fidget.MonolithFinish
@@ -251,13 +253,15 @@ class FidgetPhysicsEngineTest {
             HomeWidgetEntry.createBuiltInBraunLightsOut(6),
             HomeWidgetEntry.createBuiltInBraunOrrery(7),
             HomeWidgetEntry.createBuiltInBraunLevel(8),
-            HomeWidgetEntry.createBuiltInBraunRotor(9)
+            HomeWidgetEntry.createBuiltInBraunRotor(9),
+            HomeWidgetEntry.createBuiltInBraunCockpit(10),
+            HomeWidgetEntry.createBuiltInBraunSwitches(11)
         )
 
         val encoded = HomeWidgetEntry.encodeList(entries)
         val decoded = HomeWidgetEntry.decodeList(encoded)
 
-        assertEquals(10, decoded.size)
+        assertEquals(12, decoded.size)
         assertTrue(decoded[0].isBuiltIn && decoded[0].isBuiltInBraunFidgetMini)
         assertTrue(decoded[1].isBuiltIn && decoded[1].isBuiltInBraunDice)
         assertTrue(decoded[2].isBuiltIn && decoded[2].isBuiltInBraunTimer)
@@ -268,6 +272,8 @@ class FidgetPhysicsEngineTest {
         assertTrue(decoded[7].isBuiltIn && decoded[7].isBuiltInBraunOrrery)
         assertTrue(decoded[8].isBuiltIn && decoded[8].isBuiltInBraunLevel)
         assertTrue(decoded[9].isBuiltIn && decoded[9].isBuiltInBraunRotor)
+        assertTrue(decoded[10].isBuiltIn && decoded[10].isBuiltInBraunCockpit)
+        assertTrue(decoded[11].isBuiltIn && decoded[11].isBuiltInBraunSwitches)
     }
 
     @Test
@@ -537,6 +543,127 @@ class FidgetPhysicsEngineTest {
         assertEquals(0f, engine.recoilPitch, 0.002f)
         assertEquals(0f, engine.recoilScale, 0.002f)
     }
+
+    @Test
+    fun bankFAndBankGDescriptorsAnd42MechanismCatalogAreComplete() {
+        val codesF = MonolithFace.entries.map { it.descriptorFor(MonolithBank.BANK_F).code }
+        val codesG = MonolithFace.entries.map { it.descriptorFor(MonolithBank.BANK_G).code }
+        assertEquals(listOf("31", "32", "33", "34", "35", "36"), codesF)
+        assertEquals(listOf("37", "38", "39", "40", "41", "42"), codesG)
+
+        // Verify exact 42-face catalog completeness: every (bank, face) pair appears exactly once!
+        assertEquals(42, MONOLITH_MECHANICAL_CATALOG.size)
+        val uniquePairs = MONOLITH_MECHANICAL_CATALOG.map { it.bank to it.face }.toSet()
+        assertEquals(42, uniquePairs.size)
+        for (cat in MechTaxonomyCategory.entries) {
+            assertTrue("Category ${cat.name} must contain mechanisms", MONOLITH_MECHANICAL_CATALOG.any { it.category == cat })
+        }
+    }
+
+    @Test
+    fun bankFCockpitSwitchesThrottleBoltDeadboltZippoAndSliderWork() {
+        val engine = MonolithPhysicsEngine()
+        val events = mutableListOf<FidgetEvent>()
+        engine.switchBank(MonolithBank.BANK_F, events)
+
+        // Face 31: 2-stage guarded missile switch arm -> launch cascade resets guards
+        engine.bankF.tapGuardedSwitch(0, engine.bankB, events)
+        assertTrue(engine.bankF.guardOpen[0])
+        assertFalse(engine.bankF.armedToggle[0])
+        engine.bankF.tapGuardedSwitch(0, engine.bankB, events)
+        assertTrue(engine.bankF.armedToggle[0])
+        engine.bankF.pressLaunchButton(engine.bankB, events)
+        assertEquals(1, engine.bankF.launchCount)
+        assertFalse(engine.bankF.armedToggle[0])
+        assertFalse(engine.bankF.guardOpen[0])
+
+        // Face 32: Jet throttle enters Afterburner detent with Eject event
+        events.clear()
+        engine.bankF.setThrottle(true, 0.95f, engine.bankB, events)
+        assertTrue(engine.bankF.throttleL >= 0.90f)
+        assertTrue(events.any { it is FidgetEvent.Eject })
+
+        // Face 33: Bolt-action J-slot locks and quick-releases with SpringBoing
+        events.clear()
+        engine.bankF.tapBoltQuickAction(engine.bankB, events)
+        assertTrue(engine.bankF.boltLocked)
+        engine.bankF.tapBoltQuickAction(engine.bankB, events)
+        assertFalse(engine.bankF.boltLocked)
+        assertTrue(events.any { it is FidgetEvent.SpringBoing })
+
+        // Face 34: Vault cam locks both deadbolts cleanly
+        engine.bankF.throwMasterVaultCam(engine.bankB, events)
+        assertEquals(1f, engine.bankF.boltTop, 0.01f)
+        assertEquals(1f, engine.bankF.boltBottom, 0.01f)
+
+        // Face 35: Zippo opens & sparks flame
+        engine.bankF.toggleZippoLid(engine.bankB, events)
+        assertTrue(engine.bankF.zippoOpen)
+        engine.bankF.flickFlintWheel(0.4f, engine.bankB, events)
+        assertTrue(engine.bankF.flameLit)
+
+        // Face 36: 6-magnet EDC slider snaps to grid node and counts click
+        engine.bankF.dragEdcSlider(0.32f, -0.32f, engine.bankB, events)
+        assertEquals(1, engine.bankF.sliderCol)
+        assertEquals(-1, engine.bankF.sliderRow)
+        assertTrue(engine.bankF.sliderClicks >= 1)
+    }
+
+    @Test
+    fun bankGSwitchesCameraPinballUnidirectionalBezelRotaryAndSpringBenchWork() {
+        val engine = MonolithPhysicsEngine()
+        val events = mutableListOf<FidgetEvent>()
+        engine.switchBank(MonolithBank.BANK_G, events)
+
+        // Face 37: All 4 mechanical switches actuate with distinct profiles
+        for (i in 0..3) {
+            engine.bankG.pressMechSwitch(i, engine.bankB, events)
+        }
+        assertEquals(4, engine.bankG.totalSwitchActuations)
+        engine.bankG.releaseAllMechSwitches(events)
+
+        // Face 38: Leica film advance cocks & shutter advances film frame
+        val startFrame = engine.bankG.filmFrame
+        engine.bankG.sweepFilmAdvance(0.95f, engine.bankB, events)
+        assertTrue(engine.bankG.filmCocked)
+        engine.bankG.pressCameraShutter(engine.bankB, events)
+        assertEquals(startFrame + 1, engine.bankG.filmFrame)
+        assertFalse(engine.bankG.filmCocked)
+
+        // Face 39: Pinball quick launch activates ball
+        engine.bankG.quickLaunchPinball(engine.bankB, events)
+        assertTrue(engine.bankG.pinBallActive)
+
+        // Face 40: Unidirectional 60-click Diver's Bezel blocks clockwise & allows counter-clockwise!
+        val beforeBezel = engine.bankG.bezelAngle
+        engine.bankG.spinBezelBy(+0.20f, engine.bankB, events) // illegal CW turn
+        assertEquals("Diver bezel must block clockwise rotation", beforeBezel, engine.bankG.bezelAngle, 0.0001f)
+        assertTrue(engine.bankG.bezelBlockFlash > 0.5f)
+        engine.bankG.spinBezelBy(-0.25f, engine.bankB, events) // valid CCW turn
+        assertTrue(engine.bankG.bezelAngle < beforeBezel)
+
+        // Face 41: Rotary dial quick-dials digit into 4-digit buffer and returns via governor
+        engine.activeFace = MonolithFace.CARK
+        engine.bankG.quickDialDigit(7, engine.bankB, events)
+        assertTrue(engine.bankG.dialedBuffer.endsWith("7"))
+        assertTrue(engine.bankG.rotaryReturning)
+        repeat(90) { engine.step(0.016f, events) }
+        assertFalse(engine.bankG.rotaryReturning)
+        assertEquals(0f, engine.bankG.rotaryAngle, 0.01f)
+
+        // Face 42: 3-Architecture Spring Bench (Helical Coil, Belleville Leaf, Clockwork Spiral)
+        engine.activeFace = MonolithFace.SARKAC
+        engine.bankG.dragHelicalCoil(0.75f, events)
+        engine.bankG.releaseHelicalCoil(engine.bankB, events)
+        val leafBefore = engine.bankG.leafInverted
+        engine.bankG.snapBellevilleLeaf(engine.bankB, events)
+        assertEquals(!leafBefore, engine.bankG.leafInverted)
+        engine.bankG.windSpiralSpring(0.85f, events)
+        engine.bankG.releaseSpiralSpring(engine.bankB, events)
+        repeat(80) { engine.step(0.016f, events) }
+        assertTrue(engine.bankG.spiralWind < 0.15f)
+    }
 }
+
 
 

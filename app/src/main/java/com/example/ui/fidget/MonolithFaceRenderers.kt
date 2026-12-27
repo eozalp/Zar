@@ -331,6 +331,8 @@ internal fun DrawScope.drawMonolithFace(
         MonolithBank.BANK_C -> drawBankCFace(engine, face, ::pt, shade, palette)
         MonolithBank.BANK_D -> drawBankDFace(engine, face, ::pt, shade, palette)
         MonolithBank.BANK_E -> drawBankEFace(engine, face, ::pt, shade, palette)
+        MonolithBank.BANK_F -> drawBankFFace(engine, face, ::pt, shade, palette)
+        MonolithBank.BANK_G -> drawBankGFace(engine, face, ::pt, shade, palette)
     }
 
     // Celebratory Overdrive golden/orange rim glow when hitting 100% Flow VU!

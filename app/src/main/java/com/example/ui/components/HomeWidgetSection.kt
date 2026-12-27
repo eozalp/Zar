@@ -355,6 +355,18 @@ private fun ResizableHomeWidgetCard(
                                 isEditing = isEditing,
                                 onLongPress = onLongPress
                             )
+                        } else if (entry.isBuiltInBraunCockpit) {
+                            BuiltInBraunCockpitWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
+                        } else if (entry.isBuiltInBraunSwitches) {
+                            BuiltInBraunSwitchesWidget(
+                                hapticEnabled = hapticEnabled,
+                                isEditing = isEditing,
+                                onLongPress = onLongPress
+                            )
                         } else if (hostView != null) {
                             AndroidView(
                                 factory = {

@@ -33,12 +33,16 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Refresh
@@ -119,6 +123,21 @@ private enum class TouchCaptureMode {
     ROTOR_SPIN,
     MAZE_NUDGE,
     MERCURY_SWIRL,
+    LAUNCH_BTN,
+    THROTTLE_L,
+    THROTTLE_R,
+    BOLT_ACTION,
+    DEADBOLT_TOP,
+    DEADBOLT_BOT,
+    ZIPPO_FLINT,
+    EDC_SLIDER,
+    MECH_KEY,
+    FILM_ADVANCE,
+    PINBALL_PLUNGER,
+    DIVER_BEZEL,
+    ROTARY_DIAL,
+    SPRING_COIL,
+    SPRING_SPIRAL,
     EDGE_BACK_SWIPE
 }
 
@@ -153,6 +172,7 @@ fun BraunFidgetScreen(
     var activeBankUi by remember { mutableStateOf(MonolithBank.BANK_A) }
     var activeFinish by remember { mutableStateOf(MonolithFinish.AUTO) }
     var gyroWeightUi by remember { mutableStateOf(true) }
+    var showCatalogSheet by remember { mutableStateOf(false) }
 
     val zarHaptics = rememberZarHaptics(
         enabled = hapticStrength.active,
@@ -445,6 +465,10 @@ fun BraunFidgetScreen(
                     activeFinish = activeFinish.next()
                     zarHaptics.ratchetClunk(1.08f)
                 },
+                onOpenCatalog = {
+                    showCatalogSheet = true
+                    zarHaptics.tickPitched(1.12f)
+                },
                 onBack = onClose
             )
 
@@ -537,6 +561,16 @@ fun BraunFidgetScreen(
                                         TouchCaptureMode.ROTOR_SPIN -> {
                                             lastAngle = atan2(v + 0.05f, u)
                                             engine.bankE.rotorVel = 0f
+                                        }
+                                        TouchCaptureMode.DIVER_BEZEL -> {
+                                            lastAngle = atan2(v, u)
+                                            engine.bankG.bezelVel = 0f
+                                        }
+                                        TouchCaptureMode.ROTARY_DIAL -> {
+                                            lastAngle = atan2(v - 0.12f, u)
+                                        }
+                                        TouchCaptureMode.ZIPPO_FLINT -> {
+                                            lastAngle = atan2(v + 0.20f, u - 0.24f)
                                         }
                                         TouchCaptureMode.NONE -> {
                                             mode = TouchCaptureMode.ORBIT_3D
@@ -753,6 +787,90 @@ fun BraunFidgetScreen(
                                                 )
                                             }
                                         }
+                                        TouchCaptureMode.THROTTLE_L, TouchCaptureMode.THROTTLE_R -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((0.58f - curUv.second) / 1.18f).coerceIn(0f, 1f)
+                                                engine.bankF.setThrottle(mode == TouchCaptureMode.THROTTLE_L, norm, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.BOLT_ACTION -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                engine.bankF.dragBolt(curUv.first, curUv.second, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.DEADBOLT_TOP, TouchCaptureMode.DEADBOLT_BOT -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((curUv.first + 0.56f) / 1.06f).coerceIn(0f, 1f)
+                                                engine.bankF.slideDeadbolt(mode == TouchCaptureMode.DEADBOLT_TOP, norm, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.ZIPPO_FLINT -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second + 0.20f, curUv.first - 0.24f)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                if (abs(delta) > 0.04f) {
+                                                    engine.bankF.flickFlintWheel(delta, engine.bankB, gestureEvents)
+                                                }
+                                            }
+                                        }
+                                        TouchCaptureMode.EDC_SLIDER -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                engine.bankF.dragEdcSlider(curUv.first, curUv.second, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.FILM_ADVANCE -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((curUv.first + 0.15f) / 0.80f).coerceIn(0f, 1f)
+                                                engine.bankG.sweepFilmAdvance(norm, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.PINBALL_PLUNGER -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((curUv.second - 0.22f) / 0.52f).coerceIn(0f, 1f)
+                                                engine.bankG.pullPinballPlunger(norm, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.DIVER_BEZEL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second, curUv.first)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                angularVel = angularVel * 0.45f + (delta / dtSec) * 0.55f
+                                                engine.bankG.spinBezelBy(delta, engine.bankB, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.ROTARY_DIAL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val ang = atan2(curUv.second - 0.12f, curUv.first)
+                                                val delta = engine.shortestAngleDelta(lastAngle, ang)
+                                                lastAngle = ang
+                                                engine.bankG.dragRotaryBy(delta)
+                                            }
+                                        }
+                                        TouchCaptureMode.SPRING_COIL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = (curUv.second / 0.54f).coerceIn(-0.95f, 0.95f)
+                                                engine.bankG.dragHelicalCoil(norm, gestureEvents)
+                                            }
+                                        }
+                                        TouchCaptureMode.SPRING_SPIRAL -> {
+                                            val curUv = engine.unprojectTouchToFaceUV(dominant, pos.x, pos.y, cx, cy, focalScale)
+                                            if (curUv != null) {
+                                                val norm = ((0.55f - curUv.second) / 1.10f).coerceIn(0f, 1f)
+                                                engine.bankG.windSpiralSpring(norm, gestureEvents)
+                                            }
+                                        }
                                         else -> Unit
                                     }
 
@@ -803,6 +921,49 @@ fun BraunFidgetScreen(
                                     }
                                     TouchCaptureMode.ROTOR_SPIN -> {
                                         engine.bankE.releaseRotorFling(angularVel)
+                                    }
+                                    TouchCaptureMode.LAUNCH_BTN -> {
+                                        engine.bankF.releaseLaunchButton()
+                                    }
+                                    TouchCaptureMode.BOLT_ACTION -> {
+                                        if (hypot(totalDx, totalDy) < 16f) {
+                                            engine.bankF.boltDragging = false
+                                            engine.bankF.tapBoltQuickAction(engine.bankB, gestureEvents)
+                                        } else {
+                                            engine.bankF.releaseBolt(engine.bankB, gestureEvents)
+                                        }
+                                    }
+                                    TouchCaptureMode.EDC_SLIDER -> {
+                                        engine.bankF.releaseEdcSlider(gestureEvents)
+                                    }
+                                    TouchCaptureMode.MECH_KEY -> {
+                                        engine.bankG.releaseAllMechSwitches(gestureEvents)
+                                    }
+                                    TouchCaptureMode.FILM_ADVANCE -> {
+                                        engine.bankG.releaseFilmAdvance()
+                                    }
+                                    TouchCaptureMode.PINBALL_PLUNGER -> {
+                                        if (hypot(totalDx, totalDy) < 14f) {
+                                            engine.bankG.quickLaunchPinball(engine.bankB, gestureEvents)
+                                        } else {
+                                            engine.bankG.releasePinballPlunger(engine.bankB, gestureEvents)
+                                        }
+                                    }
+                                    TouchCaptureMode.DIVER_BEZEL -> {
+                                        engine.bankG.releaseBezelFling(angularVel)
+                                    }
+                                    TouchCaptureMode.ROTARY_DIAL -> {
+                                        if (hypot(totalDx, totalDy) < 18f) {
+                                            engine.bankG.quickDialDigit(engine.bankG.rotarySelectedDigit, engine.bankB, gestureEvents)
+                                        } else {
+                                            engine.bankG.releaseRotaryDial(engine.bankB, gestureEvents)
+                                        }
+                                    }
+                                    TouchCaptureMode.SPRING_COIL -> {
+                                        engine.bankG.releaseHelicalCoil(engine.bankB, gestureEvents)
+                                    }
+                                    TouchCaptureMode.SPRING_SPIRAL -> {
+                                        engine.bankG.releaseSpiralSpring(engine.bankB, gestureEvents)
                                     }
                                     else -> Unit
                                 }
@@ -937,6 +1098,27 @@ fun BraunFidgetScreen(
                 }
                 didInitStrength = true
             }
+        }
+
+        if (showCatalogSheet) {
+            MonolithCatalogSheet(
+                activeBank = activeBankUi,
+                activeFace = activeFaceUi,
+                signalOrange = signalOrange,
+                isDark = isDark,
+                onSelectMechanism = { targetBank, targetFace ->
+                    val ev = ArrayList<FidgetEvent>(4)
+                    engine.switchBank(targetBank, ev)
+                    engine.snapToFace(targetFace, ev)
+                    dispatchEvents(ev)
+                    activeBankUi = targetBank
+                    activeFaceUi = targetFace
+                    showCatalogSheet = false
+                    wakeToken += 1
+                    frameCounter += 1L
+                },
+                onDismiss = { showCatalogSheet = false }
+            )
         }
     }
 }
@@ -1272,6 +1454,170 @@ private fun routeFaceTouchDown(
             }
         }
     }
+    if (engine.activeBank == MonolithBank.BANK_F) {
+        val f = engine.bankF
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                when {
+                    v in -0.74f..0.24f && abs(u) <= 0.78f -> {
+                        val idx = when {
+                            u < -0.24f -> 0
+                            u <= 0.24f -> 1
+                            else -> 2
+                        }
+                        f.tapGuardedSwitch(idx, b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in 0.30f..0.84f && abs(u) <= 0.44f -> {
+                        f.pressLaunchButton(b, events)
+                        TouchCaptureMode.LAUNCH_BTN
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SALTER -> {
+                when {
+                    v in 0.60f..0.82f && abs(u) <= 0.26f -> {
+                        f.toggleThrottleLink(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    abs(u) <= 0.74f && v in -0.72f..0.68f -> {
+                        val isLeft = u < 0f
+                        val norm = ((0.58f - v) / 1.18f).coerceIn(0f, 1f)
+                        f.setThrottle(isLeft, norm, b, events)
+                        if (isLeft) TouchCaptureMode.THROTTLE_L else TouchCaptureMode.THROTTLE_R
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.KLIK -> {
+                if (abs(u) <= 0.64f && abs(v) <= 0.76f) {
+                    f.boltDragging = true
+                    TouchCaptureMode.BOLT_ACTION
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.BULUB -> {
+                when {
+                    hypot(u, v) <= 0.28f -> {
+                        f.throwMasterVaultCam(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in -0.72f..-0.22f && abs(u) <= 0.76f -> {
+                        f.slideDeadbolt(true, ((u + 0.56f) / 1.06f).coerceIn(0f, 1f), b, events)
+                        TouchCaptureMode.DEADBOLT_TOP
+                    }
+                    v in 0.22f..0.72f && abs(u) <= 0.76f -> {
+                        f.slideDeadbolt(false, ((u + 0.56f) / 1.06f).coerceIn(0f, 1f), b, events)
+                        TouchCaptureMode.DEADBOLT_BOT
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.CARK -> {
+                when {
+                    f.zippoOpen && u in 0.04f..0.52f && v in -0.44f..0.06f -> {
+                        f.flickFlintWheel(0.35f, b, events)
+                        TouchCaptureMode.ZIPPO_FLINT
+                    }
+                    abs(u) <= 0.68f && abs(v) <= 0.76f -> {
+                        f.toggleZippoLid(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.SARKAC -> {
+                if (abs(u) <= 0.76f && abs(v) <= 0.76f) {
+                    f.dragEdcSlider(u, v, b, events)
+                    TouchCaptureMode.EDC_SLIDER
+                } else TouchCaptureMode.NONE
+            }
+        }
+    }
+    if (engine.activeBank == MonolithBank.BANK_G) {
+        val g = engine.bankG
+        val b = engine.bankB
+        return when (face) {
+            MonolithFace.VOLAN -> {
+                if (v in -0.36f..0.76f && abs(u) <= 0.74f) {
+                    val col = if (u < 0f) 0 else 1
+                    val row = if (v < 0.18f) 0 else 1
+                    g.pressMechSwitch(row * 2 + col, b, events)
+                    TouchCaptureMode.MECH_KEY
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.SALTER -> {
+                when {
+                    v in -0.76f..-0.24f && u < -0.18f -> {
+                        g.cycleShutterSpeed(events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    hypot(u - 0.44f, v + 0.50f) <= 0.22f -> {
+                        g.pressCameraShutter(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    v in -0.76f..-0.18f && u >= -0.18f -> TouchCaptureMode.FILM_ADVANCE
+                    hypot(u, v - 0.26f) <= 0.44f -> {
+                        g.pressCameraShutter(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.KLIK -> {
+                when {
+                    u >= 0.34f && v in -0.10f..0.80f -> {
+                        g.plungerDragging = true
+                        TouchCaptureMode.PINBALL_PLUNGER
+                    }
+                    abs(u) <= 0.74f && abs(v) <= 0.74f -> {
+                        g.quickLaunchPinball(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+            MonolithFace.BULUB -> {
+                if (hypot(u, v) <= 0.78f) TouchCaptureMode.DIVER_BEZEL else TouchCaptureMode.NONE
+            }
+            MonolithFace.CARK -> {
+                if (hypot(u, v - 0.12f) <= 0.68f) {
+                    val ang = atan2(v - 0.12f, u)
+                    // Pick nearest finger hole 1..10
+                    var bestDigit = 5
+                    var bestDist = Float.MAX_VALUE
+                    for (i in 1..10) {
+                        val a = -0.52f - (i - 1) * 0.42f
+                        val d = abs(engine.shortestAngleDelta(a, ang))
+                        if (d < bestDist) {
+                            bestDist = d
+                            bestDigit = i
+                        }
+                    }
+                    g.startRotaryDigit(bestDigit, events)
+                    TouchCaptureMode.ROTARY_DIAL
+                } else TouchCaptureMode.NONE
+            }
+            MonolithFace.SARKAC -> {
+                when {
+                    u < -0.25f && abs(v) <= 0.76f -> {
+                        g.dragHelicalCoil((v / 0.54f).coerceIn(-0.95f, 0.95f), events)
+                        TouchCaptureMode.SPRING_COIL
+                    }
+                    u in -0.25f..0.25f && abs(v) <= 0.76f -> {
+                        g.snapBellevilleLeaf(b, events)
+                        TouchCaptureMode.PLUNGER
+                    }
+                    u > 0.25f && abs(v) <= 0.76f -> {
+                        g.windSpiralSpring(((0.55f - v) / 1.10f).coerceIn(0f, 1f), events)
+                        TouchCaptureMode.SPRING_SPIRAL
+                    }
+                    else -> TouchCaptureMode.NONE
+                }
+            }
+        }
+    }
     return when (face) {
         MonolithFace.VOLAN -> {
             if (hypot(u, v) <= 0.74f) TouchCaptureMode.FLYWHEEL else TouchCaptureMode.NONE
@@ -1367,6 +1713,7 @@ private fun BraunFidgetHeader(
     isDark: Boolean,
     onToggleGyroWeight: () -> Unit,
     onCycleFinish: () -> Unit,
+    onOpenCatalog: () -> Unit,
     onBack: () -> Unit
 ) {
     val cardColor = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.88f) else Color(0xFFFAF8F4).copy(alpha = 0.90f)
@@ -1489,8 +1836,42 @@ private fun BraunFidgetHeader(
                                 fontSize = 9.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                         )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = signalOrange.copy(alpha = if (isDark) 0.22f else 0.14f),
+                        border = BorderStroke(0.75.dp, signalOrange.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenCatalog)
+                            .testTag("fidget_catalog_button")
+                            .semantics { contentDescription = "42 mekanizma kataloğunu aç" }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GridView,
+                                contentDescription = null,
+                                tint = signalOrange,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "42",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                ),
+                                color = signalOrange
+                            )
+                        }
                     }
 
                     if (activeBank == MonolithBank.BANK_E) {
@@ -1625,19 +2006,24 @@ private fun BraunControlDeck(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Row 0: Physical 5-Bank Selector (M-01 KLASİK · M-02 OYUN · M-03 HİPER · M-04 ZEKA · M-05 SENSÖR — 30 3D Faces!)
-            Row(
+            // Row 0: Horizontally Scrollable 7-Bank Selector (M-01..M-07 — 42 Interactive 3D Faces!)
+            val bankListState = rememberLazyListState()
+            LaunchedEffect(activeBank) {
+                bankListState.animateScrollToItem(activeBank.ordinal.coerceAtLeast(0))
+            }
+            LazyRow(
+                state = bankListState,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                MonolithBank.entries.forEach { bank ->
+                itemsIndexed(MonolithBank.entries) { _, bank ->
                     val selected = bank == activeBank
                     Surface(
                         shape = RoundedCornerShape(11.dp),
                         color = if (selected) signalOrange else slotBg,
                         border = if (selected) null else BorderStroke(0.75.dp, deckBorder),
                         modifier = Modifier
-                            .weight(1f)
+                            .width(72.dp)
                             .height(48.dp)
                             .clip(RoundedCornerShape(11.dp))
                             .clickable { onSwitchBank(bank) }
@@ -1664,7 +2050,7 @@ private fun BraunControlDeck(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 9.5.sp,
+                                        fontSize = 10.sp,
                                         letterSpacing = 0.2.sp
                                     ),
                                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -1675,7 +2061,7 @@ private fun BraunControlDeck(
                                 text = bank.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 7.5.sp,
+                                    fontSize = 8.sp,
                                     letterSpacing = 0.2.sp
                                 ),
                                 color = if (selected) Color.White.copy(alpha = 0.90f)

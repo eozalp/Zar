@@ -118,12 +118,19 @@ data class HomeWidgetEntry(
     val isBuiltInBraunRotor: Boolean
         get() = providerFlatName == BUILTIN_BRAUN_ROTOR_PROVIDER
 
+    val isBuiltInBraunCockpit: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_COCKPIT_PROVIDER
+
+    val isBuiltInBraunSwitches: Boolean
+        get() = providerFlatName == BUILTIN_BRAUN_SWITCHES_PROVIDER
+
     val isBuiltIn: Boolean
         get() = isBuiltInClock || isBuiltInToggles || isBuiltInWellbeing ||
             isBuiltInBraunFidgetMini || isBuiltInBraunDice || isBuiltInBraunTimer ||
             isBuiltInBraunSynthPop || isBuiltInBraunSequencer || isBuiltInBraunAbacus ||
             isBuiltInBraunLightsOut || isBuiltInBraunOrrery ||
-            isBuiltInBraunLevel || isBuiltInBraunRotor
+            isBuiltInBraunLevel || isBuiltInBraunRotor ||
+            isBuiltInBraunCockpit || isBuiltInBraunSwitches
 
     val clampedWidthFraction: Float
         get() = widthFraction.coerceIn(MIN_WIDTH_FRACTION, MAX_WIDTH_FRACTION)
@@ -159,6 +166,10 @@ data class HomeWidgetEntry(
         const val BUILTIN_BRAUN_LEVEL_ID = -12001
         const val BUILTIN_BRAUN_ROTOR_PROVIDER = "zar://builtin/braun_rotor"
         const val BUILTIN_BRAUN_ROTOR_ID = -13001
+        const val BUILTIN_BRAUN_COCKPIT_PROVIDER = "zar://builtin/braun_cockpit"
+        const val BUILTIN_BRAUN_COCKPIT_ID = -14001
+        const val BUILTIN_BRAUN_SWITCHES_PROVIDER = "zar://builtin/braun_switches"
+        const val BUILTIN_BRAUN_SWITCHES_ID = -15001
 
         fun createBuiltInClock(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
             appWidgetId = BUILTIN_CLOCK_WIDGET_ID - orderIndex,
@@ -309,6 +320,30 @@ data class HomeWidgetEntry(
             providerFlatName = BUILTIN_BRAUN_ROTOR_PROVIDER,
             label = "Braun Otomatik Rotor",
             heightDp = 152,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunCockpit(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_COCKPIT_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_COCKPIT_PROVIDER,
+            label = "Braun Kokpit Şalteri",
+            heightDp = 148,
+            fullWidth = true,
+            orderIndex = orderIndex,
+            frameStyle = WidgetFrameStyle.NONE,
+            clockConfig = ClockWidgetConfig(),
+            widthFraction = MAX_WIDTH_FRACTION
+        )
+
+        fun createBuiltInBraunSwitches(orderIndex: Int): HomeWidgetEntry = HomeWidgetEntry(
+            appWidgetId = BUILTIN_BRAUN_SWITCHES_ID - orderIndex,
+            providerFlatName = BUILTIN_BRAUN_SWITCHES_PROVIDER,
+            label = "Braun Mekanik Klavye",
+            heightDp = 136,
             fullWidth = true,
             orderIndex = orderIndex,
             frameStyle = WidgetFrameStyle.NONE,
@@ -623,6 +658,24 @@ class HomeWidgetController(private val context: Context) {
                 defaultHeightDp = 152,
                 isResizable = true,
                 isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_COCKPIT_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Mekanik",
+                widgetLabel = "Braun Kokpit Şalteri (3 Koruyuculu Füze Anahtarı)",
+                defaultHeightDp = 148,
+                isResizable = true,
+                isBuiltIn = true
+            ),
+            AvailableWidgetInfo(
+                providerFlatName = HomeWidgetEntry.BUILTIN_BRAUN_SWITCHES_PROVIDER,
+                packageName = context.packageName,
+                appLabel = "Zar · Braun Mekanik",
+                widgetLabel = "Braun Mekanik Klavye (4 Tip Switch & Sarmal Yay)",
+                defaultHeightDp = 136,
+                isResizable = true,
+                isBuiltIn = true
             )
         )
         val manager = appWidgetManager ?: return builtIn
@@ -695,6 +748,12 @@ class HomeWidgetController(private val context: Context) {
         }
         if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_ROTOR_PROVIDER) {
             return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunRotor(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_COCKPIT_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunCockpit(nextOrderIndex))
+        }
+        if (providerFlatName == HomeWidgetEntry.BUILTIN_BRAUN_SWITCHES_PROVIDER) {
+            return WidgetBindOutcome.BoundReady(HomeWidgetEntry.createBuiltInBraunSwitches(nextOrderIndex))
         }
 
         val manager = appWidgetManager ?: return WidgetBindOutcome.Failed("Widget yöneticisi kullanılamıyor")
