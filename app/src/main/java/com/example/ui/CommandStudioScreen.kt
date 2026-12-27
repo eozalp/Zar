@@ -348,7 +348,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dışa Aktar")
+                                Text("Dışa Aktar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = viewModel::triggerImportJson,
@@ -358,7 +358,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("İçe Aktar")
+                                Text("İçe Aktar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -418,7 +418,7 @@ fun CommandStudioScreen(
                                 ) {
                                     Icon(Icons.Default.SdStorage, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Tam SD İzni Ver", maxLines = 1)
+                                    Text("Tam SD İzni Ver", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             } else {
                                 FilledTonalButton(
@@ -429,7 +429,7 @@ fun CommandStudioScreen(
                                 ) {
                                     Icon(Icons.Default.SdStorage, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Download & SD Ekle", maxLines = 1)
+                                    Text("Download & SD", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             OutlinedButton(
@@ -440,7 +440,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("SAF Klasör", maxLines = 1)
+                                Text("SAF Klasör", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -539,7 +539,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Widget Ekle (${state.preferences.homeWidgets.size})", maxLines = 1)
+                                Text("Widget (${state.preferences.homeWidgets.size})", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             FilledTonalButton(
                                 onClick = viewModel::openWallpaperSheet,
@@ -549,7 +549,7 @@ fun CommandStudioScreen(
                             ) {
                                 Icon(Icons.Default.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Duvar Kağıdı", maxLines = 1)
+                                Text("Duvar Kağıdı", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         val hasClockWidget = state.preferences.homeWidgets.any { it.isBuiltInClock }

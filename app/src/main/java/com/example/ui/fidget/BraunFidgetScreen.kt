@@ -80,6 +80,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1023,14 +1024,18 @@ fun BraunFidgetScreen(
                     text = hintText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = JetBrainsMonoFontFamily,
-                        letterSpacing = 0.2.sp
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        letterSpacing = 0.1.sp
                     ),
-                    color = palette.inkSubtle.copy(alpha = 0.85f),
-                    maxLines = 1,
+                    color = palette.inkSubtle.copy(alpha = 0.88f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 6.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
 
@@ -1737,6 +1742,7 @@ private fun BraunFidgetHeader(
 ) {
     val cardColor = if (isDark) Color(0xFF1A1D22).copy(alpha = 0.88f) else Color(0xFFFAF8F4).copy(alpha = 0.90f)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val chipBg = if (isDark) Color(0xFF282C34) else Color(0xFFE7E3DA)
     val descriptor = activeFace.descriptorFor(activeBank)
 
     Surface(
@@ -1748,21 +1754,22 @@ private fun BraunFidgetHeader(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
+            // Row 1: Identity + Back on left, 3 crisp non-wrapping telemetry readouts on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Back pill with >= 48dp accessible touch target
                 Row(
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onBack)
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag("fidget_back_button")
                         .semantics { contentDescription = "Ana ekrana dön" },
                     verticalAlignment = Alignment.CenterVertically,
@@ -1774,15 +1781,18 @@ private fun BraunFidgetHeader(
                         tint = signalOrange,
                         modifier = Modifier.size(18.dp)
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "ZAR · ${activeBank.code}",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.4.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${descriptor.code} ${descriptor.label}",
@@ -1790,109 +1800,18 @@ private fun BraunFidgetHeader(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.sp
                             ),
-                            color = signalOrange
+                            color = signalOrange,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Live JİRO switch + Material finish cycler chip + live telemetry readouts
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(end = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (gyroWeightOn) signalOrange.copy(alpha = if (isDark) 0.24f else 0.14f)
-                        else if (isDark) Color(0xFF282C34) else Color(0xFFE7E3DA),
-                        border = BorderStroke(0.75.dp, if (gyroWeightOn) signalOrange.copy(alpha = 0.6f) else borderColor),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleGyroWeight)
-                            .testTag("fidget_gyro_toggle")
-                            .semantics { contentDescription = if (gyroWeightOn) "Jiroskop ağırlık hissi açık" else "Jiroskop ağırlık hissi kapalı" }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (gyroWeightOn) Color(0xFF22C55E) else MaterialTheme.colorScheme.outlineVariant)
-                            )
-                            Text(
-                                text = "JİRO",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                ),
-                                color = if (gyroWeightOn) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isDark) Color(0xFF282C34) else Color(0xFFE7E3DA),
-                        border = BorderStroke(0.75.dp, borderColor),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onCycleFinish)
-                            .testTag("fidget_finish_button")
-                            .semantics { contentDescription = "Kasa malzemesini değiştir: ${activeFinish.label}" }
-                    ) {
-                        Text(
-                            text = activeFinish.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = signalOrange.copy(alpha = if (isDark) 0.22f else 0.14f),
-                        border = BorderStroke(0.75.dp, signalOrange.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenCatalog)
-                            .testTag("fidget_catalog_button")
-                            .semantics { contentDescription = "42 mekanizma kataloğunu aç" }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GridView,
-                                contentDescription = null,
-                                tint = signalOrange,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "42",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                ),
-                                color = signalOrange
-                            )
-                        }
-                    }
-
                     if (activeBank == MonolithBank.BANK_E) {
                         TelemetryCell(label = "EĞİM", value = "${tiltDeg}°", highlight = tiltDeg <= 2, accent = Color(0xFF22C55E))
                         TelemetryCell(label = "YÖN", value = "${headingDeg.toString().padStart(3, '0')}°", highlight = true, accent = signalOrange)
@@ -1905,11 +1824,171 @@ private fun BraunFidgetHeader(
                 }
             }
 
-            // Braun Analog Segmented Flow VU Meter + Overdrive Counter
+            // Row 2: Symmetrical 4-Pill Instrument Action Strip (JİRO · Finish · 42 Catalog · ATÖLYE Builder)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (gyroWeightOn) signalOrange.copy(alpha = if (isDark) 0.24f else 0.14f) else chipBg,
+                    border = BorderStroke(0.75.dp, if (gyroWeightOn) signalOrange.copy(alpha = 0.6f) else borderColor),
+                    modifier = Modifier
+                        .weight(0.88f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleGyroWeight)
+                        .testTag("fidget_gyro_toggle")
+                        .semantics { contentDescription = if (gyroWeightOn) "Jiroskop ağırlık hissi açık" else "Jiroskop ağırlık hissi kapalı" }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (gyroWeightOn) Color(0xFF22C55E) else MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "JİRO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            ),
+                            color = if (gyroWeightOn) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = chipBg,
+                    border = BorderStroke(0.75.dp, borderColor),
+                    modifier = Modifier
+                        .weight(1.08f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCycleFinish)
+                        .testTag("fidget_finish_button")
+                        .semantics { contentDescription = "Kasa malzemesini değiştir: ${activeFinish.label}" }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = activeFinish.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = signalOrange.copy(alpha = if (isDark) 0.22f else 0.14f),
+                    border = BorderStroke(0.75.dp, signalOrange.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(0.84f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenCatalog)
+                        .testTag("fidget_catalog_button")
+                        .semantics { contentDescription = "42 mekanizma kataloğunu aç" }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GridView,
+                            contentDescription = null,
+                            tint = signalOrange,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "42",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            ),
+                            color = signalOrange,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = signalOrange,
+                    modifier = Modifier
+                        .weight(1.20f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenWorkbench)
+                        .testTag("fidget_workbench_button")
+                        .semantics { contentDescription = "Mekanik düzenek atölyesini aç" }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Build,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "ATÖLYE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.3.sp
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Row 3: Full-Width Braun Analog Segmented Flow VU Meter + Overdrive Counter
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1920,7 +1999,9 @@ private fun BraunFidgetHeader(
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = if (flowPct > 70) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (flowPct > 70) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Row(
                     modifier = Modifier
@@ -1951,41 +2032,10 @@ private fun BraunFidgetHeader(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 8.5.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = signalOrange,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable(onClick = onOpenWorkbench)
-                        .testTag("fidget_workbench_button")
-                        .semantics { contentDescription = "Mekanik düzenek atölyesini aç" }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Build,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "ATÖLYE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 8.5.sp,
-                                letterSpacing = 0.4.sp
-                            ),
-                            color = Color.White
-                        )
-                    }
-                }
             }
         }
     }
@@ -2003,19 +2053,23 @@ private fun TelemetryCell(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 9.sp,
-                letterSpacing = 0.6.sp
+                fontSize = 8.5.sp,
+                letterSpacing = 0.4.sp
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            maxLines = 1,
+            softWrap = false
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp
+                fontSize = 11.5.sp
             ),
-            color = if (highlight) accent else MaterialTheme.colorScheme.onSurface
+            color = if (highlight) accent else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -2147,7 +2201,9 @@ private fun BraunControlDeck(
                             .semantics { contentDescription = "Yüz ${desc.code} ${desc.label}" }
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 2.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -2156,20 +2212,24 @@ private fun BraunControlDeck(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 11.5.sp
                                 ),
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
-                                text = desc.label.take(4),
+                                text = desc.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 8.sp,
-                                    letterSpacing = 0.3.sp
+                                    fontSize = 7.5.sp,
+                                    letterSpacing = 0.sp
                                 ),
-                                color = if (selected) Color.White.copy(alpha = 0.90f)
+                                color = if (selected) Color.White.copy(alpha = 0.92f)
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -2203,11 +2263,13 @@ private fun BraunControlDeck(
                     val count = (size.width / spacing).toInt() + 2
                     val startX = (scrubPhase % spacing)
                     val tickColor = if (isDark) Color(0xFF6B7280) else Color(0xFF7B776F)
+                    val leftSafe = size.width * 0.27f
+                    val rightSafe = size.width * 0.73f
                     for (i in -1..count) {
                         val x = startX + i * spacing
-                        if (x in 12f..(size.width - 12f)) {
-                            val distFromMid = abs(x - size.width * 0.5f) / (size.width * 0.5f)
-                            val alpha = (1f - distFromMid * 0.65f).coerceIn(0.18f, 0.85f)
+                        if (x in leftSafe..rightSafe) {
+                            val distFromMid = abs(x - size.width * 0.5f) / (size.width * 0.25f)
+                            val alpha = (1f - distFromMid * 0.55f).coerceIn(0.22f, 0.85f)
                             val h = if (i % 4 == 0) size.height * 0.44f else size.height * 0.26f
                             drawLine(
                                 color = tickColor.copy(alpha = alpha),
@@ -2221,8 +2283,8 @@ private fun BraunControlDeck(
                     // Center Braun signal-orange pointer hairline
                     drawLine(
                         color = signalOrange,
-                        start = Offset(size.width * 0.5f, 6f),
-                        end = Offset(size.width * 0.5f, size.height - 6f),
+                        start = Offset(size.width * 0.5f, 7f),
+                        end = Offset(size.width * 0.5f, size.height - 7f),
                         strokeWidth = 3.2f,
                         cap = StrokeCap.Round
                     )
@@ -2230,7 +2292,7 @@ private fun BraunControlDeck(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2241,7 +2303,9 @@ private fun BraunControlDeck(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "LED $activeSwitches/4 ▶",
@@ -2250,7 +2314,9 @@ private fun BraunControlDeck(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -2258,7 +2324,7 @@ private fun BraunControlDeck(
             // Row 3: 4 Physical Braun Hardware Switches (SES, TİT, KİLİT, BOŞALT)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 DeckToggleKey(
                     label = if (soundOn) "SES AÇIK" else "SESSİZ",
@@ -2283,7 +2349,7 @@ private fun BraunControlDeck(
                     modifier = Modifier.weight(1f)
                 )
                 DeckToggleKey(
-                    label = if (isFaceLocked) "YÜZ KİLİT" else "3B SERBEST",
+                    label = if (isFaceLocked) "KİLİTLİ" else "SERBEST",
                     icon = if (isFaceLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                     active = isFaceLocked,
                     accent = signalOrange,
@@ -2302,7 +2368,7 @@ private fun BraunControlDeck(
                     border = signalOrange.copy(alpha = 0.45f),
                     testTag = "fidget_unwind_button",
                     onClick = onMechanicalUnwind,
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -2335,7 +2401,7 @@ private fun DeckToggleKey(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 3.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -2361,12 +2427,13 @@ private fun DeckToggleKey(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 8.5.sp,
+                    fontSize = 8.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp
+                    letterSpacing = 0.sp
                 ),
                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

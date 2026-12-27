@@ -321,14 +321,15 @@ fun BraunWorkbenchScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier
+                                .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onClose)
-                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
                                 .testTag("workbench_back_btn")
                                 .semantics { contentDescription = "Fidget paneline dön" },
                             verticalAlignment = Alignment.CenterVertically,
@@ -340,15 +341,18 @@ fun BraunWorkbenchScreen(
                                 tint = signalOrange,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "ZAR ATÖLYE",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.6.sp
+                                        letterSpacing = 0.4.sp
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${world.currentBlueprintName} · ${partCount}P/${linkCount}B",
@@ -358,6 +362,7 @@ fun BraunWorkbenchScreen(
                                     ),
                                     color = signalOrange,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -1103,9 +1108,11 @@ private fun ModeSegmentPill(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp
+                    fontSize = 9.sp
                 ),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1172,7 +1179,9 @@ private fun WorkbenchActionPill(
                     fontWeight = FontWeight.Bold,
                     fontSize = 9.5.sp
                 ),
-                color = fg
+                color = fg,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

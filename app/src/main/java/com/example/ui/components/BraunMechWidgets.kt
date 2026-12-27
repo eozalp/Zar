@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -97,10 +98,11 @@ fun BuiltInBraunCockpitWidget(
             // Header strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -116,9 +118,11 @@ fun BuiltInBraunCockpitWidget(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
-                            letterSpacing = 0.6.sp
+                            letterSpacing = 0.4.sp
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
@@ -128,7 +132,9 @@ fun BuiltInBraunCockpitWidget(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp
                     ),
-                    color = if (armedCount > 0) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (armedCount > 0) signalOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -361,7 +367,7 @@ fun BuiltInBraunSwitchesWidget(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -370,9 +376,12 @@ fun BuiltInBraunSwitchesWidget(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.4.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "${specs[lastIndex].name} ${specs[lastIndex].force} · ${totalClicks.toString().padStart(4, '0')}",
@@ -381,7 +390,9 @@ fun BuiltInBraunSwitchesWidget(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp
                     ),
-                    color = signalOrange
+                    color = signalOrange,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
